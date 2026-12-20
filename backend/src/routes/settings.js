@@ -1,0 +1,51 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { Setting } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+
+const router = Router();
+
+// GET /api/settings
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const rows = await Setting.find();
+    const map = {};
+    for (const r of rows) map[r.key] = r.value;
+    res.json({ success: true, data: map });
+  })
+);
+
+// PUT /api/settings
+router.put(
+  '/',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const schema = z.record(z.string(), z.union([z.string(), z.number()]));
+    const updates = schema.parse(req.body);
+    for (const [key, val] of Object.entries(updates)) {
+      await Setting.findOneAndUpdate(
+        { key },
+        { key, value: String(val) },
+        { upsert: true, new: true }
+      );
+    }
+    const rows = await Setting.find();
+    const map = {};
+    for (const r of rows) map[r.key] = r.value;
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'settings',
+      summary: `Updated settings keys: ${Object.keys(updates).join(', ')}`,
+      newData: updates,
+    });
+    res.json({ success: true, data: map });
+  })
+);
+
+export default router;

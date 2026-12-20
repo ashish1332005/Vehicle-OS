@@ -1,0 +1,355 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { Vehicle, VehicleReading, ServiceLog, Expense } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+import { daysUntil, round2, todayStr, currentMonthStr } from '../utils/helpers.js';
+
+const router = Router();
+
+const vehicleSchema = z.object({
+  name: z.string().min(1),
+  registrationNo: z.string().min(2),
+  type: z.enum(['jcb', 'tractor', 'dumper', 'trolley', 'other']).default('jcb'),
+  trackingMode: z.enum(['hours', 'km', 'both']).default('hours'),
+  currentHours: z.number().min(0).default(0),
+  currentKm: z.number().min(0).default(0),
+  engineOilIntervalHours: z.number().positive().default(500),
+  transmissionIntervalHours: z.number().positive().default(1000),
+  lastEngineOilServiceHours: z.number().min(0).default(0),
+  lastTransmissionServiceHours: z.number().min(0).default(0),
+  expectedFuelPerHour: z.number().positive().nullable().optional(),
+  expectedKmPerLitre: z.number().positive().nullable().optional(),
+  defaultHourlyRate: z.number().min(0).default(0),
+  defaultTripRate: z.number().min(0).default(0),
+  insuranceExpiry: z.string().nullable().optional(),
+  fitnessExpiry: z.string().nullable().optional(),
+  permitExpiry: z.string().nullable().optional(),
+  pucExpiry: z.string().nullable().optional(),
+  status: z.enum(['active', 'maintenance', 'inactive']).default('active'),
+  notes: z.string().nullable().optional(),
+});
+
+function enrichVehicle(doc) {
+  const v = typeof doc.toJSON === 'function' ? doc.toJSON() : { ...doc };
+  const engineHoursSince = round2((v.currentHours || 0) - (v.lastEngineOilServiceHours || 0));
+  const engineNextDueAt = round2((v.lastEngineOilServiceHours || 0) + (v.engineOilIntervalHours || 500));
+  const engineHoursRemaining = round2(engineNextDueAt - (v.currentHours || 0));
+
+  const transHoursSince = round2((v.currentHours || 0) - (v.lastTransmissionServiceHours || 0));
+  const transNextDueAt = round2((v.lastTransmissionServiceHours || 0) + (v.transmissionIntervalHours || 1000));
+  const transHoursRemaining = round2(transNextDueAt - (v.currentHours || 0));
+
+  const docAlerts = [];
+  const docFields = [
+    ['insurance', v.insuranceExpiry],
+    ['fitness', v.fitnessExpiry],
+    ['permit', v.permitExpiry],
+    ['puc', v.pucExpiry],
+  ];
+  for (const [docType, dateVal] of docFields) {
+    if (!dateVal) continue;
+    const days = daysUntil(dateVal);
+    if (days !== null && days <= 15) {
+      docAlerts.push({ docType, expiryDate: dateVal, daysRemaining: days, expired: days < 0 });
+    }
+  }
+
+  return {
+    ...v,
+    serviceStatus: {
+      engineOil: {
+        hoursSinceLast: engineHoursSince,
+        nextDueAtHours: engineNextDueAt,
+        hoursRemaining: engineHoursRemaining,
+        isDue: engineHoursRemaining <= 0,
+        isUpcoming: engineHoursRemaining > 0 && engineHoursRemaining <= 25,
+      },
+      transmission: {
+        hoursSinceLast: transHoursSince,
+        nextDueAtHours: transNextDueAt,
+        hoursRemaining: transHoursRemaining,
+        isDue: transHoursRemaining <= 0,
+        isUpcoming: transHoursRemaining > 0 && transHoursRemaining <= 25,
+      },
+    },
+    docAlerts,
+  };
+}
+
+// GET /api/vehicles
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const filter = {};
+    if (req.query.type) filter.type = req.query.type;
+    if (req.query.status) filter.status = req.query.status;
+    const rows = await Vehicle.find(filter).sort({ createdAt: -1 });
+    res.json({ success: true, count: rows.length, data: rows.map(enrichVehicle) });
+  })
+);
+
+// GET /api/vehicles/:id
+router.get(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const readings = await VehicleReading.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(30);
+    const serviceLogs = await ServiceLog.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(20);
+    res.json({
+      success: true,
+      data: {
+        ...enrichVehicle(vehicle),
+        recentReadings: readings.map((r) => r.toJSON()),
+        recentServiceLogs: serviceLogs.map((l) => l.toJSON()),
+      },
+    });
+  })
+);
+
+// POST /api/vehicles
+router.post(
+  '/',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const data = vehicleSchema.parse(req.body);
+    const created = await Vehicle.create({
+      ...data,
+      registrationNo: data.registrationNo.toUpperCase().trim(),
+    });
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'vehicle',
+      entityId: created._id,
+      summary: `Added vehicle ${created.name} (${created.registrationNo})`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: enrichVehicle(created) });
+  })
+);
+
+// PUT /api/vehicles/:id
+router.put(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Vehicle.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const data = vehicleSchema.partial().parse(req.body);
+    if (data.registrationNo) data.registrationNo = data.registrationNo.toUpperCase().trim();
+    const updated = await Vehicle.findByIdAndUpdate(req.params.id, data, { new: true });
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'vehicle',
+      entityId: updated._id,
+      summary: `Updated vehicle ${updated.name}`,
+      oldData: existing.toJSON(),
+      newData: updated.toJSON(),
+    });
+    res.json({ success: true, data: enrichVehicle(updated) });
+  })
+);
+
+// DELETE /api/vehicles/:id
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const existing = await Vehicle.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    existing.status = 'inactive';
+    await existing.save();
+    await logAudit({
+      user: req.user,
+      action: 'DEACTIVATE',
+      entityType: 'vehicle',
+      entityId: existing._id,
+      summary: `Deactivated vehicle ${existing.name}`,
+      oldData: existing.toJSON(),
+    });
+    res.json({ success: true, message: 'Vehicle marked inactive' });
+  })
+);
+
+// POST /api/vehicles/:id/readings
+router.post(
+  '/:id/readings',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const schema = z.object({
+      clientId: z.string().optional(),
+      date: z.string().default(todayStr()),
+      month: z.string().optional(),
+      readingType: z.enum(['opening', 'closing', 'daily', 'service']).default('daily'),
+      hoursReading: z.number().min(0).nullable().optional(),
+      kmReading: z.number().min(0).nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const created = await VehicleReading.create({
+      ...data,
+      vehicleId: vehicle._id,
+      month: data.month || data.date.slice(0, 7),
+    });
+    if (data.hoursReading != null && data.hoursReading > vehicle.currentHours) {
+      vehicle.currentHours = data.hoursReading;
+    }
+    if (data.kmReading != null && data.kmReading > vehicle.currentKm) {
+      vehicle.currentKm = data.kmReading;
+    }
+    await vehicle.save();
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'vehicle_reading',
+      entityId: created._id,
+      summary: `Logged ${data.readingType} reading for ${vehicle.name}`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// GET /api/vehicles/:id/monthly-usage
+router.get(
+  '/:id/monthly-usage',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const month = req.query.month || currentMonthStr();
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const readings = await VehicleReading.find({ vehicleId: vehicle._id, month }).sort({ date: 1, createdAt: 1 });
+    const opening = readings.find((r) => r.readingType === 'opening') || readings[0] || null;
+    const closing = [...readings].reverse().find((r) => r.readingType === 'closing') || readings[readings.length - 1] || null;
+
+    const totalHoursRun =
+      opening && closing && opening.hoursReading != null && closing.hoursReading != null
+        ? round2(Math.max(0, closing.hoursReading - opening.hoursReading))
+        : 0;
+    const totalKmRun =
+      opening && closing && opening.kmReading != null && closing.kmReading != null
+        ? round2(Math.max(0, closing.kmReading - opening.kmReading))
+        : 0;
+
+    res.json({
+      success: true,
+      data: {
+        vehicleId: String(vehicle._id),
+        vehicleName: vehicle.name,
+        month,
+        openingReading: opening ? opening.toJSON() : null,
+        closingReading: closing ? closing.toJSON() : null,
+        totalHoursRun,
+        totalKmRun,
+        readingsCount: readings.length,
+        readings: readings.map((r) => r.toJSON()),
+      },
+    });
+  })
+);
+
+// GET /api/vehicles/:id/service-logs
+router.get(
+  '/:id/service-logs',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const logs = await ServiceLog.find({ vehicleId: req.params.id })
+      .populate('vehicleId', 'name registrationNo')
+      .sort({ date: -1, createdAt: -1 });
+    const data = logs.map((l) => {
+      const obj = l.toJSON();
+      return {
+        ...obj,
+        vehicleName: obj.vehicleId?.name || null,
+        registrationNo: obj.vehicleId?.registrationNo || null,
+        vehicleId: obj.vehicleId?.id || obj.vehicleId,
+      };
+    });
+    res.json({ success: true, count: data.length, data });
+  })
+);
+
+// POST /api/vehicles/:id/service-logs
+router.post(
+  '/:id/service-logs',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const schema = z.object({
+      date: z.string().default(todayStr()),
+      serviceType: z.enum(['engine_oil', 'transmission', 'general', 'tyre', 'hydraulic', 'other']),
+      hoursAtService: z.number().min(0).optional(),
+      kmAtService: z.number().min(0).optional(),
+      cost: z.number().min(0).default(0),
+      vendorName: z.string().nullable().optional(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+      addToExpenses: z.boolean().default(true),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const hrs = data.hoursAtService ?? vehicle.currentHours;
+    const km = data.kmAtService ?? vehicle.currentKm;
+
+    if (data.addToExpenses && data.cost > 0) {
+      await Expense.create({
+        date: data.date,
+        categoryKey: 'oil_grease',
+        vehicleId: vehicle._id,
+        amount: round2(data.cost),
+        paymentMode: data.paymentMode,
+        vendorName: data.vendorName || undefined,
+        description: `Service: ${data.serviceType} @ ${hrs} hrs${data.notes ? ' - ' + data.notes : ''}`,
+        createdBy: req.user.id,
+      });
+    }
+
+    let nextDueHours = null;
+    if (data.serviceType === 'engine_oil') {
+      nextDueHours = round2(hrs + vehicle.engineOilIntervalHours);
+      vehicle.lastEngineOilServiceHours = hrs;
+    } else if (data.serviceType === 'transmission') {
+      nextDueHours = round2(hrs + vehicle.transmissionIntervalHours);
+      vehicle.lastTransmissionServiceHours = hrs;
+    }
+    vehicle.currentHours = Math.max(vehicle.currentHours, hrs);
+    vehicle.currentKm = Math.max(vehicle.currentKm, km);
+    await vehicle.save();
+
+    const created = await ServiceLog.create({
+      vehicleId: vehicle._id,
+      date: data.date,
+      serviceType: data.serviceType,
+      hoursAtService: hrs,
+      kmAtService: km,
+      cost: round2(data.cost),
+      vendorName: data.vendorName || undefined,
+      nextDueHours,
+      notes: data.notes || undefined,
+    });
+
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'service_log',
+      entityId: created._id,
+      summary: `Recorded ${data.serviceType} service for ${vehicle.name} at ${hrs} hrs`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+export default router;

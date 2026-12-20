@@ -1,0 +1,201 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../core/providers/app_data_provider.dart';
+import '../../../core/services/api_client.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/big_action_button.dart';
+import '../../../core/widgets/status_badge.dart';
+
+class LiveTimerScreen extends StatefulWidget {
+  const LiveTimerScreen({super.key});
+
+  @override
+  State<LiveTimerScreen> createState() => _LiveTimerScreenState();
+}
+
+class _LiveTimerScreenState extends State<LiveTimerScreen> {
+  String? _vehicleId;
+  String? _driverId;
+  String? _partyId;
+  bool _busy = false;
+
+  Future<void> _startTimer() async {
+    if (_vehicleId == null || _driverId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कृपया वाहन और ड्राइवर चुनें')),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ApiClient.post('/timers/start', body: {
+        'vehicleId': _vehicleId,
+        'driverId': _driverId,
+        'partyId': _partyId,
+        'billingMode': 'per_hour',
+      });
+      final data = context.read<AppDataProvider>();
+      await Future.wait([data.loadTimers(), data.loadDashboard()]);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('टाइमर शुरू हो गया!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stopTimer(String timerId) async {
+    setState(() => _busy = true);
+    try {
+      await ApiClient.post('/timers/$timerId/stop', body: {'autoCreateRent': true});
+      final data = context.read<AppDataProvider>();
+      await Future.wait([data.loadTimers(), data.loadRent(), data.loadDashboard()]);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('टाइमर बंद हुआ और किराया रिकॉर्ड सेव हो गया!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = context.watch<AppDataProvider>();
+    final running = data.runningTimers;
+
+    return RefreshIndicator(
+      onRefresh: () => data.loadTimers(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('नया मशीन टाइमर शुरू करें', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _vehicleId,
+                  decoration: const InputDecoration(labelText: 'वाहन चुनें'),
+                  items: data.vehicles
+                      .map((v) => DropdownMenuItem(value: v.id, child: Text('${v.name} (${v.registrationNo})')))
+                      .toList(),
+                  onChanged: (v) => setState(() => _vehicleId = v),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: _driverId,
+                  decoration: const InputDecoration(labelText: 'ड्राइवर चुनें'),
+                  items: data.drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))).toList(),
+                  onChanged: (v) => setState(() => _driverId = v),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String?>(
+                  value: _partyId,
+                  decoration: const InputDecoration(labelText: 'पार्टी चुनें'),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('-- बाद में चुनें --')),
+                    ...data.parties.map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayLabel, overflow: TextOverflow.ellipsis))),
+                  ],
+                  onChanged: (v) => setState(() => _partyId = v),
+                ),
+                const SizedBox(height: 14),
+                BigActionButton(
+                  label: 'START',
+                  icon: Icons.play_arrow_rounded,
+                  color: AppColors.success,
+                  loading: _busy,
+                  height: 62,
+                  onPressed: _startTimer,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text('चल रहे टाइमर (${running.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          if (running.isEmpty)
+            const AppCard(child: Text('अभी कोई मशीन चालू नहीं है।'))
+          else
+            ...running.map(
+              (t) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: AppCard(
+                  borderColor: AppColors.success,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(t.vehicleName,
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                          ),
+                          StatusBadge.success('RUNNING'),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text('ड्राइवर: ${t.driverName} • पार्टी: ${t.partyName ?? "-"}'),
+                      Text('शुरू समय: ${t.startTime.substring(0, 16).replaceAll('T', ' ')}',
+                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      const SizedBox(height: 12),
+                      BigActionButton(
+                        label: 'STOP',
+                        icon: Icons.stop_rounded,
+                        color: AppColors.danger,
+                        loading: _busy,
+                        height: 56,
+                        onPressed: () => _stopTimer(t.id),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 20),
+          const Text('टाइमर इतिहास (History)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          ...data.timers.where((t) => !t.isRunning).take(15).map(
+            (t) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: AppCard(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(t.vehicleName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${t.driverName} • ${t.durationHours ?? 0} hrs • ${t.tripsCount} trips',
+                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                      ],
+                    ),
+                    StatusBadge.info(t.status.toUpperCase()),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

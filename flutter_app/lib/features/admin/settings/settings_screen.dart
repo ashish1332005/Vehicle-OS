@@ -1,0 +1,140 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/api_client.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/language_switcher.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _bizCtrl = TextEditingController();
+  final _upiCtrl = TextEditingController();
+  final _expiryDaysCtrl = TextEditingController();
+  List<dynamic> _auditLogs = [];
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _bizCtrl.dispose();
+    _upiCtrl.dispose();
+    _expiryDaysCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await ApiClient.get('/settings');
+      final map = res['data'] as Map<String, dynamic>? ?? {};
+      _bizCtrl.text = map['business_name']?.toString() ?? '';
+      _upiCtrl.text = map['upi_id']?.toString() ?? '';
+      _expiryDaysCtrl.text = map['doc_expiry_alert_days']?.toString() ?? '15';
+      final auditRes = await ApiClient.get('/audit-logs', query: {'limit': '15'});
+      _auditLogs = auditRes['data'] as List<dynamic>? ?? [];
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> _saveSettings() async {
+    setState(() => _saving = true);
+    try {
+      await ApiClient.put('/settings', body: {
+        'business_name': _bizCtrl.text.trim(),
+        'upi_id': _upiCtrl.text.trim(),
+        'doc_expiry_alert_days': _expiryDaysCtrl.text.trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('सेटिंग्स सेव हो गईं!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<AuthProvider>().strings;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('भाषा सेटिंग्स (Language)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              SizedBox(height: 10),
+              LanguageSwitcher(),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('बिज़नेस एवं अलर्ट सेटिंग्स', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              TextField(controller: _bizCtrl, decoration: const InputDecoration(labelText: 'बिज़नेस का नाम')),
+              const SizedBox(height: 10),
+              TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'UPI ID (WhatsApp रिमाइंडर हेतु)')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _expiryDaysCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'डॉक्यूमेंट एक्सपायरी अलर्ट (दिन पहले)'),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton(
+                onPressed: _saving ? null : _saveSettings,
+                child: Text(_saving ? 'सेव हो रहा है...' : s.save),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        const Text('ऑडिट लॉग (Audit Logs — किसने कौन-सी एंट्री की)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        ..._auditLogs.map((raw) {
+          final log = Map<String, dynamic>.from(raw as Map);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${log['userName']} (${log['action']})',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  Text(log['summary']?.toString() ?? '', style: const TextStyle(fontSize: 13)),
+                  Text(log['createdAt']?.toString() ?? '',
+                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+}

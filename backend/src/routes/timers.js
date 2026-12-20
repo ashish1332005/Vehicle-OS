@@ -1,0 +1,216 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { TimerSession, Vehicle, RentEntry } from '../models/index.js';
+import { authenticate } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+import { round2, todayStr } from '../utils/helpers.js';
+
+const router = Router();
+
+function formatTimer(doc) {
+  const t = doc.toJSON();
+  return {
+    ...t,
+    vehicleName: t.vehicleId?.name || null,
+    registrationNo: t.vehicleId?.registrationNo || null,
+    defaultHourlyRate: t.vehicleId?.defaultHourlyRate || 0,
+    defaultTripRate: t.vehicleId?.defaultTripRate || 0,
+    vehicleId: t.vehicleId?.id || t.vehicleId,
+    driverName: t.driverId?.name || null,
+    driverId: t.driverId?.id || t.driverId,
+    partyName: t.partyId?.name || null,
+    partyVillage: t.partyId?.village || null,
+    partyId: t.partyId?.id || t.partyId || null,
+  };
+}
+
+// GET /api/timers
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const filter = {};
+    if (req.query.status) filter.status = req.query.status;
+    if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
+    if (req.query.driverId) filter.driverId = req.query.driverId;
+
+    const docs = await TimerSession.find(filter)
+      .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
+      .populate('driverId', 'name')
+      .populate('partyId', 'name village')
+      .sort({ createdAt: -1 })
+      .limit(100);
+
+    const rows = docs.map(formatTimer).sort((a, b) => {
+      if (a.status === 'running' && b.status !== 'running') return -1;
+      if (b.status === 'running' && a.status !== 'running') return 1;
+      return 0;
+    });
+    res.json({ success: true, count: rows.length, data: rows });
+  })
+);
+
+// POST /api/timers/start
+router.post(
+  '/start',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      clientId: z.string().optional(),
+      vehicleId: z.string().min(1),
+      driverId: z.string().optional(),
+      partyId: z.string().nullable().optional(),
+      startTime: z.string().optional(),
+      startReadingHours: z.number().min(0).nullable().optional(),
+      startReadingKm: z.number().min(0).nullable().optional(),
+      billingMode: z.enum(['per_trip', 'per_hour']).default('per_hour'),
+      rate: z.number().min(0).nullable().optional(),
+      location: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const vehicle = await Vehicle.findById(data.vehicleId);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    const driverId = data.driverId || req.user.driverId;
+    if (!driverId) return res.status(400).json({ success: false, error: 'driverId is required' });
+
+    const active = await TimerSession.findOne({ vehicleId: vehicle._id, status: 'running' });
+    if (active) {
+      return res.status(409).json({
+        success: false,
+        error: 'A timer is already running for this vehicle. Stop it first.',
+        activeTimerId: String(active._id),
+      });
+    }
+
+    const startTime = data.startTime || new Date().toISOString();
+    const rate = data.rate ?? (data.billingMode === 'per_trip' ? vehicle.defaultTripRate : vehicle.defaultHourlyRate);
+
+    const created = await TimerSession.create({
+      clientId: data.clientId || undefined,
+      vehicleId: vehicle._id,
+      driverId,
+      partyId: data.partyId || null,
+      startTime,
+      startReadingHours: data.startReadingHours ?? vehicle.currentHours,
+      billingMode: data.billingMode,
+      rate,
+      status: 'running',
+      location: data.location || undefined,
+      notes: data.notes || undefined,
+    });
+
+    const populated = await TimerSession.findById(created._id)
+      .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
+      .populate('driverId', 'name')
+      .populate('partyId', 'name village');
+    const row = formatTimer(populated);
+
+    await logAudit({
+      user: req.user,
+      action: 'TIMER_START',
+      entityType: 'timer_session',
+      entityId: row.id,
+      summary: `Started timer for ${row.vehicleName} (Driver: ${row.driverName})`,
+      newData: row,
+    });
+    res.status(201).json({ success: true, data: row });
+  })
+);
+
+// POST /api/timers/:id/stop
+router.post(
+  '/:id/stop',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const session = await TimerSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (session.status !== 'running') {
+      return res.status(400).json({ success: false, error: `Timer is already ${session.status}` });
+    }
+
+    const schema = z.object({
+      endTime: z.string().optional(),
+      endReadingHours: z.number().min(0).nullable().optional(),
+      endReadingKm: z.number().min(0).nullable().optional(),
+      tripsCount: z.number().int().positive().optional(),
+      partyId: z.string().nullable().optional(),
+      rate: z.number().min(0).optional(),
+      autoCreateRent: z.boolean().default(true),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const endTime = data.endTime || new Date().toISOString();
+
+    const startMs = new Date(session.startTime).getTime();
+    const endMs = new Date(endTime).getTime();
+    let durationHours = Math.max(0.01, (endMs - startMs) / (1000 * 60 * 60));
+
+    if (data.endReadingHours != null && session.startReadingHours != null && data.endReadingHours > session.startReadingHours) {
+      durationHours = data.endReadingHours - session.startReadingHours;
+    }
+    durationHours = round2(durationHours);
+
+    const tripsCount = data.tripsCount ?? session.tripsCount ?? 1;
+    const partyId = data.partyId ?? session.partyId;
+    const rate = data.rate ?? session.rate ?? 0;
+    const nextHours = data.endReadingHours ?? round2((session.startReadingHours || 0) + durationHours);
+
+    const maxUpdate = { currentHours: nextHours };
+    if (data.endReadingKm != null) maxUpdate.currentKm = data.endReadingKm;
+    await Vehicle.findByIdAndUpdate(session.vehicleId, { $max: maxUpdate });
+
+    let rentEntry = null;
+    let newStatus = 'completed';
+
+    if (data.autoCreateRent && partyId) {
+      const quantity = session.billingMode === 'per_trip' ? tripsCount : durationHours;
+      const totalAmount = round2(quantity * rate);
+      rentEntry = await RentEntry.create({
+        date: todayStr(),
+        vehicleId: session.vehicleId,
+        partyId,
+        driverId: session.driverId,
+        billingMode: session.billingMode,
+        quantity,
+        rate,
+        totalAmount,
+        startReading: session.startReadingHours,
+        endReading: nextHours,
+        location: session.location,
+        notes: data.notes ?? session.notes ?? 'Auto-created from Start/Stop Timer',
+        createdBy: req.user.id,
+      });
+      newStatus = 'billed';
+    }
+
+    session.endTime = endTime;
+    session.durationHours = durationHours;
+    session.tripsCount = tripsCount;
+    session.endReadingHours = nextHours;
+    session.partyId = partyId || null;
+    session.rate = rate;
+    session.status = newStatus;
+    if (data.notes) session.notes = data.notes;
+    await session.save();
+
+    await logAudit({
+      user: req.user,
+      action: 'TIMER_STOP',
+      entityType: 'timer_session',
+      entityId: session._id,
+      summary: `Stopped timer: ${durationHours} hrs, ${tripsCount} trip(s)${rentEntry ? `, billed Rs.${rentEntry.totalAmount}` : ''}`,
+      newData: { timer: session.toJSON(), rentEntry: rentEntry ? rentEntry.toJSON() : null },
+    });
+
+    res.json({
+      success: true,
+      data: session.toJSON(),
+      rentEntry: rentEntry ? rentEntry.toJSON() : null,
+    });
+  })
+);
+
+export default router;

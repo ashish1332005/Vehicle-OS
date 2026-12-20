@@ -1,0 +1,297 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { Party, RentEntry, Payment, Setting } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+import { getMessages } from '../config/i18n.js';
+import { buildUpiLink, normalizePhoneForWhatsApp, round2, todayStr } from '../utils/helpers.js';
+
+const router = Router();
+
+const partySchema = z.object({
+  name: z.string().min(1),
+  fatherName: z.string().nullable().optional(),
+  village: z.string().nullable().optional(),
+  mobile: z.string().nullable().optional(),
+  address: z.string().nullable().optional(),
+  gstNo: z.string().nullable().optional(),
+  openingBalance: z.number().default(0),
+  notes: z.string().nullable().optional(),
+});
+
+async function computePartyTotals(partyDoc) {
+  const party = typeof partyDoc.toJSON === 'function' ? partyDoc.toJSON() : { ...partyDoc };
+  const [rents, pays] = await Promise.all([
+    RentEntry.find({ partyId: party._id }).select('totalAmount'),
+    Payment.find({ partyId: party._id }).select('amount'),
+  ]);
+  const rentSum = rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+  const paySum = pays.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const totalWork = round2((party.openingBalance || 0) + rentSum);
+  const totalPaid = round2(paySum);
+  const dueAmount = round2(totalWork - totalPaid);
+  return {
+    ...party,
+    totalWork,
+    totalPaid,
+    dueAmount,
+    workCount: rents.length,
+    paymentCount: pays.length,
+    displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
+  };
+}
+
+// GET /api/parties/search?q=नारायण
+router.get(
+  '/search',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const village = String(req.query.village || '').trim();
+    const filter = {};
+    if (q) {
+      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: rx }, { fatherName: rx }, { village: rx }, { mobile: rx }];
+    }
+    if (village) {
+      filter.village = new RegExp(village.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    }
+    const rows = await Party.find(filter).sort({ name: 1, village: 1, fatherName: 1 }).limit(50);
+    const enriched = await Promise.all(rows.map(computePartyTotals));
+    res.json({
+      success: true,
+      query: q,
+      count: enriched.length,
+      data: enriched.map((p) => ({
+        id: p.id,
+        name: p.name,
+        fatherName: p.fatherName,
+        village: p.village,
+        mobile: p.mobile,
+        dueAmount: p.dueAmount,
+        displayLabel: p.displayLabel,
+      })),
+    });
+  })
+);
+
+// GET /api/parties
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const rows = await Party.find().sort({ name: 1 });
+    let data = await Promise.all(rows.map(computePartyTotals));
+    if (req.query.dueOnly === 'true') {
+      data = data.filter((p) => p.dueAmount > 0);
+    }
+    const totalDue = round2(data.reduce((s, p) => s + Math.max(0, p.dueAmount), 0));
+    res.json({ success: true, count: data.length, totalDue, data });
+  })
+);
+
+// GET /api/parties/:id/ledger
+router.get(
+  '/:id/ledger',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const party = await Party.findById(req.params.id);
+    if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
+    const { from, to } = req.query;
+    const dateFilter = {};
+    if (from || to) {
+      dateFilter.date = {};
+      if (from) dateFilter.date.$gte = from;
+      if (to) dateFilter.date.$lte = to;
+    }
+
+    const [rentDocs, payDocs] = await Promise.all([
+      RentEntry.find({ partyId: party._id, ...dateFilter }).populate('vehicleId', 'name registrationNo'),
+      Payment.find({ partyId: party._id, ...dateFilter }),
+    ]);
+
+    const rents = rentDocs.map((doc) => {
+      const r = doc.toJSON();
+      const vName = r.vehicleId?.name || 'Vehicle';
+      return {
+        entryType: 'rent',
+        id: r.id,
+        date: r.date,
+        debit: round2(r.totalAmount),
+        credit: 0,
+        description: `${vName} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}${r.location ? ` (${r.location})` : ''}`,
+        meta: r,
+      };
+    });
+
+    const payments = payDocs.map((doc) => {
+      const p = doc.toJSON();
+      return {
+        entryType: 'payment',
+        id: p.id,
+        date: p.date,
+        debit: 0,
+        credit: round2(p.amount),
+        description: `Payment Received (${String(p.paymentMode).toUpperCase()})${p.referenceNo ? ` Ref: ${p.referenceNo}` : ''}`,
+        meta: p,
+      };
+    });
+
+    const timeline = [...rents, ...payments].sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return a.entryType === 'rent' ? -1 : 1;
+    });
+
+    let runningBalance = round2(party.openingBalance || 0);
+    const enrichedTimeline = timeline.map((item) => {
+      runningBalance = round2(runningBalance + item.debit - item.credit);
+      return { ...item, runningBalance };
+    });
+
+    res.json({
+      success: true,
+      party: await computePartyTotals(party),
+      timeline: enrichedTimeline.reverse(),
+    });
+  })
+);
+
+// GET /api/parties/:id/whatsapp-statement
+router.get(
+  '/:id/whatsapp-statement',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const party = await Party.findById(req.params.id);
+    if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
+    const lang = req.query.lang || req.user.language || 'hi';
+    const msg = getMessages(lang);
+    const totals = await computePartyTotals(party);
+
+    const settingsDocs = await Setting.find({ key: { $in: ['business_name', 'upi_id', 'upi_name'] } });
+    const sMap = {};
+    for (const s of settingsDocs) sMap[s.key] = s.value;
+
+    const businessName = sMap.business_name || 'Shree Ganesh Earthmovers';
+    const upiId = sMap.upi_id || '';
+    const upiName = sMap.upi_name || businessName;
+
+    const upiLink =
+      upiId && totals.dueAmount > 0
+        ? buildUpiLink({ upiId, name: upiName, amount: totals.dueAmount, note: `Payment from ${party.name}` })
+        : null;
+
+    const lines = [
+      `*${businessName}*`,
+      `${msg.whatsappHeader} ${party.name}${party.village ? ` (${party.village})` : ''},`,
+      `${msg.whatsappStatement}`,
+      `• ${msg.totalWork}: ₹${totals.totalWork.toFixed(2)}`,
+      `• ${msg.totalPaid}: ₹${totals.totalPaid.toFixed(2)}`,
+      `• *${msg.dueAmount}: ₹${totals.dueAmount.toFixed(2)}*`,
+    ];
+    if (upiLink) {
+      lines.push(`\n${msg.payViaUpi}: ${upiId}`);
+      lines.push(upiLink);
+    }
+    if (totals.dueAmount > 0) lines.push(`\n${msg.thankYou}`);
+
+    const messageText = lines.join('\n');
+    const phone = normalizePhoneForWhatsApp(party.mobile);
+    const whatsappUrl = phone
+      ? `https://wa.me/${phone}?text=${encodeURIComponent(messageText)}`
+      : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+
+    res.json({
+      success: true,
+      data: { party: totals, language: lang, messageText, upiLink, whatsappUrl },
+    });
+  })
+);
+
+// POST /api/parties
+router.post(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const data = partySchema.parse(req.body);
+    const created = await Party.create({
+      ...data,
+      name: data.name.trim(),
+      fatherName: data.fatherName?.trim() || undefined,
+      village: data.village?.trim() || undefined,
+      mobile: data.mobile?.trim() || undefined,
+    });
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'party',
+      entityId: created._id,
+      summary: `Added party ${created.name}${created.village ? ` (${created.village})` : ''}`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: await computePartyTotals(created) });
+  })
+);
+
+// PUT /api/parties/:id
+router.put(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const existing = await Party.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Party not found' });
+    const data = partySchema.partial().parse(req.body);
+    const updated = await Party.findByIdAndUpdate(req.params.id, data, { new: true });
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'party',
+      entityId: updated._id,
+      summary: `Updated party ${updated.name}`,
+      oldData: existing.toJSON(),
+      newData: updated.toJSON(),
+    });
+    res.json({ success: true, data: await computePartyTotals(updated) });
+  })
+);
+
+// POST /api/parties/:id/payments
+router.post(
+  '/:id/payments',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const party = await Party.findById(req.params.id);
+    if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
+    const schema = z.object({
+      clientId: z.string().optional(),
+      date: z.string().default(todayStr()),
+      amount: z.number().positive(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+      referenceNo: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const created = await Payment.create({
+      ...data,
+      partyId: party._id,
+      amount: round2(data.amount),
+      createdBy: req.user.id,
+    });
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'payment',
+      entityId: created._id,
+      summary: `Received Rs.${created.amount} (${created.paymentMode}) from ${party.name}`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({
+      success: true,
+      data: created.toJSON(),
+      partyTotals: await computePartyTotals(party),
+    });
+  })
+);
+
+export default router;

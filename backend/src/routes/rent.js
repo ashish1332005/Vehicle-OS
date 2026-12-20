@@ -1,0 +1,164 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { RentEntry, Vehicle } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+import { groupByDate, round2, todayStr } from '../utils/helpers.js';
+
+const router = Router();
+
+const rentSchema = z.object({
+  clientId: z.string().optional(),
+  date: z.string().default(todayStr()),
+  vehicleId: z.string().min(1),
+  partyId: z.string().min(1),
+  driverId: z.string().nullable().optional(),
+  billingMode: z.enum(['per_trip', 'per_hour', 'per_day', 'fixed']).default('per_hour'),
+  quantity: z.number().positive(),
+  rate: z.number().min(0),
+  startReading: z.number().min(0).nullable().optional(),
+  endReading: z.number().min(0).nullable().optional(),
+  location: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+});
+
+function formatRent(doc) {
+  const r = doc.toJSON();
+  return {
+    ...r,
+    vehicleName: r.vehicleId?.name || null,
+    registrationNo: r.vehicleId?.registrationNo || null,
+    vehicleType: r.vehicleId?.type || null,
+    vehicleId: r.vehicleId?.id || r.vehicleId,
+    partyName: r.partyId?.name || null,
+    partyFatherName: r.partyId?.fatherName || null,
+    partyVillage: r.partyId?.village || null,
+    partyMobile: r.partyId?.mobile || null,
+    partyId: r.partyId?.id || r.partyId,
+    driverName: r.driverId?.name || null,
+    driverId: r.driverId?.id || r.driverId || null,
+    createdByName: r.createdBy?.name || null,
+  };
+}
+
+// GET /api/rent
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const filter = {};
+    if (req.query.from || req.query.to) {
+      filter.date = {};
+      if (req.query.from) filter.date.$gte = req.query.from;
+      if (req.query.to) filter.date.$lte = req.query.to;
+    }
+    if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
+    if (req.query.partyId) filter.partyId = req.query.partyId;
+    if (req.query.driverId) filter.driverId = req.query.driverId;
+
+    const docs = await RentEntry.find(filter)
+      .populate('vehicleId', 'name registrationNo type')
+      .populate('partyId', 'name fatherName village mobile')
+      .populate('driverId', 'name')
+      .populate('createdBy', 'name')
+      .sort({ date: -1, createdAt: -1 });
+
+    const rows = docs.map(formatRent);
+    const totalAmount = round2(rows.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+    const totalQuantity = round2(rows.reduce((s, r) => s + Number(r.quantity || 0), 0));
+
+    if (req.query.clustered === 'false') {
+      return res.json({ success: true, summary: { count: rows.length, totalAmount, totalQuantity }, data: rows });
+    }
+    res.json({
+      success: true,
+      summary: { count: rows.length, totalAmount, totalQuantity },
+      clusters: groupByDate(rows, 'date'),
+      data: rows,
+    });
+  })
+);
+
+// POST /api/rent
+router.post(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const data = rentSchema.parse(req.body);
+    const totalAmount = round2(data.quantity * data.rate);
+    const created = await RentEntry.create({
+      ...data,
+      driverId: data.driverId || null,
+      totalAmount,
+      createdBy: req.user.id,
+    });
+    if (data.endReading != null) {
+      await Vehicle.findByIdAndUpdate(data.vehicleId, { $max: { currentHours: data.endReading } });
+    }
+    const populated = await RentEntry.findById(created._id)
+      .populate('vehicleId', 'name registrationNo type')
+      .populate('partyId', 'name fatherName village mobile')
+      .populate('driverId', 'name');
+    const row = formatRent(populated);
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'rent',
+      entityId: row.id,
+      summary: `Added rent Rs.${row.totalAmount} for ${row.partyName} (${row.vehicleName})`,
+      newData: row,
+    });
+    res.status(201).json({ success: true, data: row });
+  })
+);
+
+// PUT /api/rent/:id
+router.put(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const existing = await RentEntry.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Rent entry not found' });
+    const data = rentSchema.partial().parse(req.body);
+    const quantity = data.quantity ?? existing.quantity;
+    const rate = data.rate ?? existing.rate;
+    const updated = await RentEntry.findByIdAndUpdate(
+      req.params.id,
+      { ...data, quantity, rate, totalAmount: round2(quantity * rate) },
+      { new: true }
+    );
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'rent',
+      entityId: updated._id,
+      summary: `Edited rent #${updated._id}: Rs.${existing.totalAmount} -> Rs.${updated.totalAmount}`,
+      oldData: existing.toJSON(),
+      newData: updated.toJSON(),
+    });
+    res.json({ success: true, data: updated.toJSON() });
+  })
+);
+
+// DELETE /api/rent/:id
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await RentEntry.findByIdAndDelete(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Rent entry not found' });
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'rent',
+      entityId: existing._id,
+      summary: `Deleted rent (Rs.${existing.totalAmount})`,
+      oldData: existing.toJSON(),
+    });
+    res.json({ success: true, message: 'Rent entry deleted' });
+  })
+);
+
+export default router;

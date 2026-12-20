@@ -1,0 +1,297 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+// Expose clean `id` string alongside `_id` on all JSON responses
+mongoose.set('toJSON', {
+  virtuals: true,
+  versionKey: false,
+  transform: (_doc, ret) => {
+    ret.id = String(ret._id);
+    return ret;
+  },
+});
+
+const userSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    mobile: { type: String, unique: true, sparse: true },
+    email: { type: String, unique: true, sparse: true, lowercase: true },
+    passwordHash: String,
+    googleId: { type: String, unique: true, sparse: true },
+    role: { type: String, enum: ['owner', 'manager', 'operator', 'driver'], default: 'operator' },
+    language: { type: String, enum: ['hi', 'gu', 'en'], default: 'hi' },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+const vehicleSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    registrationNo: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    type: { type: String, enum: ['jcb', 'tractor', 'dumper', 'trolley', 'other'], default: 'jcb' },
+    trackingMode: { type: String, enum: ['hours', 'km', 'both'], default: 'hours' },
+    currentHours: { type: Number, default: 0 },
+    currentKm: { type: Number, default: 0 },
+    engineOilIntervalHours: { type: Number, default: 500 },
+    transmissionIntervalHours: { type: Number, default: 1000 },
+    lastEngineOilServiceHours: { type: Number, default: 0 },
+    lastTransmissionServiceHours: { type: Number, default: 0 },
+    expectedFuelPerHour: Number,
+    expectedKmPerLitre: Number,
+    defaultHourlyRate: { type: Number, default: 0 },
+    defaultTripRate: { type: Number, default: 0 },
+    insuranceExpiry: String,
+    fitnessExpiry: String,
+    permitExpiry: String,
+    pucExpiry: String,
+    status: { type: String, enum: ['active', 'maintenance', 'inactive'], default: 'active' },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const driverSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    mobile: String,
+    salaryType: { type: String, enum: ['fixed_monthly', 'daily_rate'], default: 'fixed_monthly' },
+    salaryAmount: { type: Number, default: 0 },
+    licenseNo: String,
+    licenseExpiry: String,
+    assignedVehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
+    joiningDate: String,
+    isActive: { type: Boolean, default: true },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const partySchema = new Schema(
+  {
+    name: { type: String, required: true },
+    fatherName: String,
+    village: String,
+    mobile: String,
+    address: String,
+    gstNo: String,
+    openingBalance: { type: Number, default: 0 },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const expenseCategorySchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true },
+    nameEn: { type: String, required: true },
+    nameHi: { type: String, required: true },
+    nameGu: { type: String, required: true },
+    icon: { type: String, default: 'receipt' },
+    isSystem: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+const rentEntrySchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    date: { type: String, required: true, index: true },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+    partyId: { type: Schema.Types.ObjectId, ref: 'Party', required: true },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
+    billingMode: { type: String, enum: ['per_trip', 'per_hour', 'per_day', 'fixed'], default: 'per_hour' },
+    quantity: { type: Number, required: true },
+    rate: { type: Number, required: true },
+    totalAmount: { type: Number, required: true },
+    startReading: Number,
+    endReading: Number,
+    location: String,
+    notes: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+const expenseSchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    date: { type: String, required: true, index: true },
+    categoryKey: { type: String, required: true },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
+    amount: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
+    fuelLitres: Number,
+    meterReadingHours: Number,
+    meterReadingKm: Number,
+    vendorName: String,
+    description: String,
+    billNo: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+const paymentSchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    date: { type: String, required: true },
+    partyId: { type: Schema.Types.ObjectId, ref: 'Party', required: true },
+    amount: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
+    referenceNo: String,
+    notes: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+const attendanceSchema = new Schema(
+  {
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
+    date: { type: String, required: true },
+    status: { type: String, enum: ['full', 'half', 'absent'], required: true },
+    notes: String,
+  },
+  { timestamps: true }
+);
+attendanceSchema.index({ driverId: 1, date: 1 }, { unique: true });
+
+const driverAdvanceSchema = new Schema(
+  {
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
+    date: { type: String, required: true },
+    amount: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const vehicleReadingSchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+    date: { type: String, required: true },
+    month: String,
+    readingType: { type: String, enum: ['opening', 'closing', 'daily', 'service'], default: 'daily' },
+    hoursReading: Number,
+    kmReading: Number,
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const serviceLogSchema = new Schema(
+  {
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+    date: { type: String, required: true },
+    serviceType: { type: String, enum: ['engine_oil', 'transmission', 'general', 'tyre', 'hydraulic', 'other'] },
+    hoursAtService: Number,
+    kmAtService: Number,
+    cost: { type: Number, default: 0 },
+    vendorName: String,
+    nextDueHours: Number,
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const timerSessionSchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
+    partyId: { type: Schema.Types.ObjectId, ref: 'Party', default: null },
+    startTime: { type: String, required: true },
+    endTime: String,
+    durationHours: Number,
+    tripsCount: { type: Number, default: 1 },
+    startReadingHours: Number,
+    endReadingHours: Number,
+    billingMode: { type: String, enum: ['per_trip', 'per_hour'], default: 'per_hour' },
+    rate: Number,
+    status: { type: String, enum: ['running', 'completed', 'billed', 'cancelled'], default: 'running' },
+    location: String,
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const creditPartSchema = new Schema(
+  {
+    clientId: { type: String, unique: true, sparse: true },
+    date: { type: String, required: true },
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
+    shopName: { type: String, required: true },
+    itemDescription: { type: String, required: true },
+    quantity: String,
+    status: { type: String, enum: ['pending_bill', 'billed', 'cancelled'], default: 'pending_bill' },
+    billedAmount: Number,
+    billNo: String,
+    billedDate: String,
+    paymentMode: { type: String, enum: ['cash', 'bank', 'upi'] },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const auditLogSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User' },
+    userName: String,
+    userRole: String,
+    action: String,
+    entityType: String,
+    entityId: String,
+    summary: String,
+    oldData: Schema.Types.Mixed,
+    newData: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+
+const settingSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true },
+    value: { type: String, required: true },
+  },
+  { timestamps: true }
+);
+
+const attachmentSchema = new Schema(
+  {
+    entityType: { type: String, required: true },
+    entityId: { type: String, required: true },
+    fileName: { type: String, required: true },
+    originalName: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    url: { type: String, required: true },
+    category: { type: String, default: 'bill' },
+    uploadedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const User = mongoose.model('User', userSchema);
+export const Vehicle = mongoose.model('Vehicle', vehicleSchema);
+export const Driver = mongoose.model('Driver', driverSchema);
+export const Party = mongoose.model('Party', partySchema);
+export const ExpenseCategory = mongoose.model('ExpenseCategory', expenseCategorySchema);
+export const RentEntry = mongoose.model('RentEntry', rentEntrySchema);
+export const Expense = mongoose.model('Expense', expenseSchema);
+export const Payment = mongoose.model('Payment', paymentSchema);
+export const Attendance = mongoose.model('Attendance', attendanceSchema);
+export const DriverAdvance = mongoose.model('DriverAdvance', driverAdvanceSchema);
+export const VehicleReading = mongoose.model('VehicleReading', vehicleReadingSchema);
+export const ServiceLog = mongoose.model('ServiceLog', serviceLogSchema);
+export const TimerSession = mongoose.model('TimerSession', timerSessionSchema);
+export const CreditPart = mongoose.model('CreditPart', creditPartSchema);
+export const AuditLog = mongoose.model('AuditLog', auditLogSchema);
+export const Setting = mongoose.model('Setting', settingSchema);
+export const Attachment = mongoose.model('Attachment', attachmentSchema);

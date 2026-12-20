@@ -1,0 +1,76 @@
+export const SUPPORTED_LANGUAGES = ['hi', 'gu', 'en'];
+
+export const MESSAGES = {
+  hi: {
+    whatsappHeader: 'नमस्ते',
+    whatsappStatement: 'आपका वाहन/मशीनरी किराया खाता विवरण:',
+    totalWork: 'कुल काम',
+    totalPaid: 'कुल जमा',
+    dueAmount: 'बकाया राशि',
+    payViaUpi: 'UPI से भुगतान करें',
+    thankYou: 'कृपया बकाया राशि का शीघ्र भुगतान करें। धन्यवाद!',
+    engineOilServiceDue: 'इंजन ऑयल सर्विस का समय हो गया है',
+    transmissionServiceDue: 'ट्रांसमिशन सर्विस का समय हो गया है',
+    docExpiring: 'दस्तावेज़ की वैधता समाप्त होने वाली है',
+    creditPartPending: 'उधार स्पेयर पार्ट्स का बिल बाकी है',
+    highFuelConsumption: 'ज़्यादा डीज़ल खपत पाई गई है',
+    rentEarnedToday: 'आज की कुल कमाई',
+    monthExpenses: 'इस महीने का कुल खर्च',
+    pendingFromParties: 'पार्टियों से बकाया',
+    driverSalaryPending: 'ड्राइवरों को देने वाली सैलरी',
+    totalVehicles: 'कुल वाहन',
+  },
+  gu: {
+    whatsappHeader: 'નમસ્તે',
+    whatsappStatement: 'તમારું વાહન/મશીનરી ભાડા ખાતાની વિગત:',
+    totalWork: 'કુલ કામ',
+    totalPaid: 'કુલ જમા',
+    dueAmount: 'બાકી રકમ',
+    payViaUpi: 'UPI થી ચુકવણી કરો',
+    thankYou: 'કૃપા કરીને બાકી રકમ જલ્દી ચુકવો. આભાર!',
+    engineOilServiceDue: 'એન્જિન ઓઇલ સર્વિસનો સમય થઈ ગયો છે',
+    transmissionServiceDue: 'ટ્રાન્સમિશન સર્વિસનો સમય થઈ ગયો છે',
+    docExpiring: 'દસ્તાવેજની મુદત પૂરી થવા આવી છે',
+    creditPartPending: 'ઉધાર સ્પેર પાર્ટ્સનું બિલ બાકી છે',
+    highFuelConsumption: 'વધુ ડીઝલ વપરાશ નોંધાયો છે',
+    rentEarnedToday: 'આજની કુલ કમાણી',
+    monthExpenses: 'આ મહિનાનો કુલ ખર્ચ',
+    pendingFromParties: 'પાર્ટીઓ પાસેથી બાકી',
+    driverSalaryPending: 'ડ્રાઈવરોને આપવાનો પગાર',
+    totalVehicles: 'કુલ વાહનો',
+  },
+  en: {
+    whatsappHeader: 'Hello',
+    whatsappStatement: 'Your Vehicle/Machinery Rental Account Statement:',
+    totalWork: 'Total Work',
+    totalPaid: 'Total Paid',
+    dueAmount: 'Due Amount',
+    payViaUpi: 'Pay via UPI',
+    thankYou: 'Please clear the pending amount at the earliest. Thank you!',
+    engineOilServiceDue: 'Engine oil service is due',
+    transmissionServiceDue: 'Transmission service is due',
+    docExpiring: 'Document is expiring soon',
+    creditPartPending: 'Credit spare parts bill is pending',
+    highFuelConsumption: 'High diesel consumption detected',
+    rentEarnedToday: 'Rent Earned Today',
+    monthExpenses: 'Month Expenses',
+    pendingFromParties: 'Pending from Parties',
+    driverSalaryPending: 'Driver Salary Pending',
+    totalVehicles: 'Total Vehicles',
+  },
+};
+
+export function getMessages(lang = 'hi') {
+  return MESSAGES[lang] || MESSAGES.hi;
+}
+
+export const DEFAULT_EXPENSE_CATEGORIES = [
+  { key: 'fuel', nameEn: 'Fuel / Diesel', nameHi: 'डीज़ल (Fuel)', nameGu: 'ડીઝલ (Fuel)', icon: 'fuel' },
+  { key: 'repair', nameEn: 'Repair', nameHi: 'रिपेयर', nameGu: 'રિપેર', icon: 'wrench' },
+  { key: 'tyre', nameEn: 'Tyre', nameHi: 'टायर', nameGu: 'ટાયર', icon: 'circle' },
+  { key: 'oil_grease', nameEn: 'Oil & Grease', nameHi: 'ऑयल व ग्रीस', nameGu: 'ઓઇલ અને ગ્રીસ', icon: 'droplet' },
+  { key: 'toll', nameEn: 'Toll', nameHi: 'टोल', nameGu: 'ટોલ', icon: 'road' },
+  { key: 'driver_bhatta', nameEn: 'Driver Bhatta', nameHi: 'ड्राइवर भत्ता', nameGu: 'ડ્રાઈવર ભથ્થું', icon: 'user' },
+  { key: 'spare_parts', nameEn: 'Spare Parts', nameHi: 'स्पेयर पार्ट्स', nameGu: 'સ્પેર પાર્ટ્સ', icon: 'cog' },
+  { key: 'other', nameEn: 'Other', nameHi: 'अन्य खर्च', nameGu: 'અન્ય ખર્ચ', icon: 'receipt' },
+];

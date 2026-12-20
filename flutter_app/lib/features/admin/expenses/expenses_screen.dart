@@ -1,0 +1,185 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../core/providers/app_data_provider.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/status_badge.dart';
+import 'expense_form_screen.dart';
+
+class ExpensesScreen extends StatefulWidget {
+  const ExpensesScreen({super.key});
+
+  @override
+  State<ExpensesScreen> createState() => _ExpensesScreenState();
+}
+
+class _ExpensesScreenState extends State<ExpensesScreen> {
+  String _categoryFilter = 'all';
+
+  @override
+  Widget build(BuildContext context) {
+    final data = context.watch<AppDataProvider>();
+    final filtered = data.expenses
+        .where((e) => _categoryFilter == 'all' || e.categoryKey == _categoryFilter)
+        .toList();
+    final total = filtered.fold<double>(0, (s, e) => s + e.amount);
+
+    return Scaffold(
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: AppCard(
+                    color: AppColors.dangerLight,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('कुल खर्च (Total Expenses)',
+                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                        Text('₹${total.toStringAsFixed(0)} (${filtered.length} एंट्री)',
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.danger)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    minimumSize: const Size(140, 56),
+                  ),
+                  icon: const Icon(Icons.add),
+                  label: const Text('खर्च जोड़ें'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: const Text('सभी'),
+                    selected: _categoryFilter == 'all',
+                    selectedColor: AppColors.darkNavy,
+                    labelStyle: TextStyle(color: _categoryFilter == 'all' ? Colors.white : AppColors.text),
+                    onSelected: (_) => setState(() => _categoryFilter = 'all'),
+                  ),
+                ),
+                ...data.expenseCategories.map((c) {
+                  final key = c['key'].toString();
+                  final selected = _categoryFilter == key;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(c['nameHi']?.toString() ?? key),
+                      selected: selected,
+                      selectedColor: AppColors.primary,
+                      labelStyle: TextStyle(color: selected ? Colors.white : AppColors.text),
+                      onSelected: (_) => setState(() => _categoryFilter = key),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: filtered.isEmpty
+                ? EmptyState(
+                    icon: Icons.account_balance_wallet_outlined,
+                    message: 'कोई खर्च रिकॉर्ड नहीं मिला',
+                    actionLabel: 'खर्च जोड़ें',
+                    onAction: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: () => data.loadExpenses(),
+                    child: ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, i) {
+                        final e = filtered[i];
+                        return AppCard(
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.dangerLight,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.receipt_outlined, color: AppColors.danger),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(e.categoryNameHi ?? e.categoryKey,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                    Text('${e.date} • ${e.vehicleName ?? "सामान्य"}',
+                                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                                    if (e.description != null && e.description!.isNotEmpty)
+                                      Text(e.description!, style: const TextStyle(fontSize: 12)),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '₹${e.amount.toStringAsFixed(0)}',
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.danger,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Edit',
+                                        constraints: const BoxConstraints(),
+                                        padding: const EdgeInsets.only(left: 6),
+                                        icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
+                                        onPressed: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(builder: (_) => ExpenseFormScreen(expense: e)),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  StatusBadge.info(e.paymentMode.toUpperCase()),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

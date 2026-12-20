@@ -1,0 +1,312 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { Driver, Attendance, DriverAdvance } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { asyncHandler } from '../middleware/errorHandler.js';
+import { logAudit } from '../utils/audit.js';
+import { currentMonthStr, daysUntil, getMonthRange, round2, todayStr } from '../utils/helpers.js';
+
+const router = Router();
+
+const driverSchema = z.object({
+  name: z.string().min(1),
+  mobile: z.string().nullable().optional(),
+  salaryType: z.enum(['fixed_monthly', 'daily_rate']).default('fixed_monthly'),
+  salaryAmount: z.number().min(0).default(0),
+  licenseNo: z.string().nullable().optional(),
+  licenseExpiry: z.string().nullable().optional(),
+  assignedVehicleId: z.string().nullable().optional(),
+  joiningDate: z.string().nullable().optional(),
+  isActive: z.boolean().default(true),
+  notes: z.string().nullable().optional(),
+});
+
+export async function calculateDriverSalaryForMonth(driver, monthStr) {
+  const { start, end, daysInMonth, month } = getMonthRange(monthStr);
+  const dId = driver._id || driver.id;
+  const [attendanceRows, advRows] = await Promise.all([
+    Attendance.find({ driverId: dId, date: { $gte: start, $lte: end } }),
+    DriverAdvance.find({ driverId: dId, date: { $gte: start, $lte: end } }),
+  ]);
+
+  let fullDays = 0;
+  let halfDays = 0;
+  let absentDays = 0;
+  for (const row of attendanceRows) {
+    if (row.status === 'full') fullDays += 1;
+    else if (row.status === 'half') halfDays += 1;
+    else if (row.status === 'absent') absentDays += 1;
+  }
+
+  const effectiveDays = round2(fullDays + halfDays * 0.5);
+  let grossEarned = 0;
+  if (driver.salaryType === 'daily_rate') {
+    grossEarned = round2(effectiveDays * driver.salaryAmount);
+  } else {
+    if (attendanceRows.length > 0) {
+      const perDay = driver.salaryAmount / daysInMonth;
+      const deductedDays = absentDays + halfDays * 0.5;
+      grossEarned = round2(Math.max(0, driver.salaryAmount - deductedDays * perDay));
+    } else {
+      grossEarned = round2(driver.salaryAmount);
+    }
+  }
+
+  const totalAdvance = round2(advRows.reduce((s, a) => s + Number(a.amount || 0), 0));
+  const netPayable = round2(grossEarned - totalAdvance);
+
+  return {
+    driverId: String(dId),
+    driverName: driver.name,
+    mobile: driver.mobile,
+    salaryType: driver.salaryType,
+    salaryRate: driver.salaryAmount,
+    month,
+    daysInMonth,
+    attendanceMarked: attendanceRows.length,
+    fullDays,
+    halfDays,
+    absentDays,
+    effectiveDays,
+    grossEarned,
+    totalAdvance,
+    netPayable,
+  };
+}
+
+// GET /api/drivers
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const filter = req.query.activeOnly === 'false' ? {} : { isActive: true };
+    const rows = await Driver.find(filter)
+      .populate('assignedVehicleId', 'name registrationNo')
+      .sort({ name: 1 });
+
+    const data = rows.map((doc) => {
+      const d = doc.toJSON();
+      const licDays = d.licenseExpiry ? daysUntil(d.licenseExpiry) : null;
+      return {
+        ...d,
+        assignedVehicleName: d.assignedVehicleId?.name || null,
+        assignedVehicleRegNo: d.assignedVehicleId?.registrationNo || null,
+        assignedVehicleId: d.assignedVehicleId?.id || d.assignedVehicleId || null,
+        licenseAlert:
+          licDays !== null && licDays <= 15
+            ? { expiryDate: d.licenseExpiry, daysRemaining: licDays, expired: licDays < 0 }
+            : null,
+      };
+    });
+    res.json({ success: true, count: data.length, data });
+  })
+);
+
+// POST /api/drivers
+router.post(
+  '/',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const data = driverSchema.parse(req.body);
+    const created = await Driver.create({
+      ...data,
+      name: data.name.trim(),
+      assignedVehicleId: data.assignedVehicleId || null,
+      joiningDate: data.joiningDate || todayStr(),
+    });
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'driver',
+      entityId: created._id,
+      summary: `Added driver ${created.name} (${created.salaryType})`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// PUT /api/drivers/:id
+router.put(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Driver.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Driver not found' });
+    const data = driverSchema.partial().parse(req.body);
+    const updated = await Driver.findByIdAndUpdate(req.params.id, data, { new: true });
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'driver',
+      entityId: updated._id,
+      summary: `Updated driver ${updated.name}`,
+      oldData: existing.toJSON(),
+      newData: updated.toJSON(),
+    });
+    res.json({ success: true, data: updated.toJSON() });
+  })
+);
+
+// POST /api/drivers/attendance/bulk
+router.post(
+  '/attendance/bulk',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      date: z.string().default(todayStr()),
+      records: z
+        .array(
+          z.object({
+            driverId: z.string().min(1),
+            status: z.enum(['full', 'half', 'absent']),
+            notes: z.string().nullable().optional(),
+          })
+        )
+        .min(1),
+    });
+    const { date, records } = schema.parse(req.body);
+    for (const rec of records) {
+      await Attendance.findOneAndUpdate(
+        { driverId: rec.driverId, date },
+        { driverId: rec.driverId, date, status: rec.status, notes: rec.notes || undefined },
+        { upsert: true, new: true }
+      );
+    }
+    await logAudit({
+      user: req.user,
+      action: 'BULK_ATTENDANCE',
+      entityType: 'attendance',
+      summary: `Marked bulk attendance for ${records.length} drivers on ${date}`,
+      newData: { date, records },
+    });
+    const saved = await Attendance.find({ date }).populate('driverId', 'name');
+    res.json({
+      success: true,
+      date,
+      count: saved.length,
+      data: saved.map((s) => {
+        const obj = s.toJSON();
+        return { ...obj, driverName: obj.driverId?.name || null, driverId: obj.driverId?.id || obj.driverId };
+      }),
+    });
+  })
+);
+
+// GET /api/drivers/attendance/calendar
+router.get(
+  '/attendance/calendar',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const month = req.query.month || currentMonthStr();
+    const { start, end, daysInMonth } = getMonthRange(month);
+    const [drivers, records] = await Promise.all([
+      Driver.find({ isActive: true }).sort({ name: 1 }),
+      Attendance.find({ date: { $gte: start, $lte: end } }),
+    ]);
+
+    const recordMap = new Map();
+    for (const r of records) {
+      recordMap.set(`${r.driverId}:${r.date}`, r.status);
+    }
+
+    const calendar = drivers.map((d) => {
+      const days = {};
+      let full = 0;
+      let half = 0;
+      let absent = 0;
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${month}-${String(day).padStart(2, '0')}`;
+        const status = recordMap.get(`${d._id}:${dateStr}`) || null;
+        days[dateStr] = status;
+        if (status === 'full') full++;
+        else if (status === 'half') half++;
+        else if (status === 'absent') absent++;
+      }
+      return {
+        driverId: String(d._id),
+        driverName: d.name,
+        salaryType: d.salaryType,
+        summary: { full, half, absent },
+        days,
+      };
+    });
+
+    res.json({ success: true, month, daysInMonth, data: calendar });
+  })
+);
+
+// GET /api/drivers/salary-summary
+router.get(
+  '/salary-summary',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const month = req.query.month || currentMonthStr();
+    const drivers = await Driver.find({ isActive: true }).sort({ name: 1 });
+    const summaries = await Promise.all(drivers.map((d) => calculateDriverSalaryForMonth(d, month)));
+    const totals = {
+      totalGrossEarned: round2(summaries.reduce((s, x) => s + x.grossEarned, 0)),
+      totalAdvance: round2(summaries.reduce((s, x) => s + x.totalAdvance, 0)),
+      totalNetPayable: round2(summaries.reduce((s, x) => s + Math.max(0, x.netPayable), 0)),
+    };
+    res.json({ success: true, month, totals, data: summaries });
+  })
+);
+
+// GET /api/drivers/:id/advances
+router.get(
+  '/:id/advances',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const driver = await Driver.findById(req.params.id);
+    if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
+    const month = req.query.month || currentMonthStr();
+    const { start, end } = getMonthRange(month);
+    const advances = await DriverAdvance.find({
+      driverId: driver._id,
+      date: { $gte: start, $lte: end },
+    }).sort({ date: -1, createdAt: -1 });
+    const salary = await calculateDriverSalaryForMonth(driver, month);
+    res.json({ success: true, month, salary, advances: advances.map((a) => a.toJSON()) });
+  })
+);
+
+// POST /api/drivers/:id/advances
+router.post(
+  '/:id/advances',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    const driver = await Driver.findById(req.params.id);
+    if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
+    const schema = z.object({
+      date: z.string().default(todayStr()),
+      amount: z.number().positive(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const created = await DriverAdvance.create({
+      driverId: driver._id,
+      date: data.date,
+      amount: round2(data.amount),
+      paymentMode: data.paymentMode,
+      notes: data.notes || undefined,
+    });
+    const updatedSalary = await calculateDriverSalaryForMonth(driver, data.date.slice(0, 7));
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'driver_advance',
+      entityId: created._id,
+      summary: `Gave Upad/Advance Rs.${created.amount} to ${driver.name}`,
+      newData: created.toJSON(),
+    });
+    res.status(201).json({ success: true, data: created.toJSON(), updatedSalary });
+  })
+);
+
+export default router;
