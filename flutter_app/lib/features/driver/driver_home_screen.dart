@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
@@ -9,10 +10,12 @@ import '../../core/services/storage_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
-import '../../core/widgets/big_action_button.dart';
 import '../../core/widgets/status_badge.dart';
 import '../../models/timer_model.dart';
 
+/// Ultra-simple, icon-first, voice-assisted Home Screen designed for
+/// JCB / Tractor / Dumper drivers with limited or no reading skills.
+/// Philosophy: Open -> Tap BIG GREEN START -> Work -> Tap BIG RED STOP.
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
 
@@ -48,7 +51,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   TimerModel? _myActiveTimer(AppDataProvider data, String? driverId) {
     final running = data.runningTimers;
     if (running.isEmpty) return null;
-    if (driverId != null) {
+    if (driverId != null && driverId.isNotEmpty) {
       return running.where((t) => t.driverId == driverId).firstOrNull;
     }
     return running.first;
@@ -76,6 +79,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return '$h:$m:$s';
   }
 
+  Future<void> _speakHelp(bool isRunning) async {
+    final lang = context.read<AuthProvider>().language;
+    final msg = isRunning
+        ? 'मशीन चालू है। काम खत्म होने पर बड़ा लाल बटन दबाएं।'
+        : 'मशीन बंद है। काम शुरू करने के लिए बड़ा हरा बटन दबाएं।';
+    await VoiceService.speak(msg, language: lang);
+  }
+
   Future<void> _handleStart() async {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
@@ -83,7 +94,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final driverId = auth.user?.driverId ?? (data.drivers.isNotEmpty ? data.drivers.first.id : null);
     final vehicle = data.vehicles.isNotEmpty ? data.vehicles.first : null;
     if (vehicle == null || driverId == null) {
-      await VoiceService.speak('वाहन नहीं मिला। कृपया मालिक से संपर्क करें।', language: auth.language);
+      await VoiceService.speak('वाहन नहीं मिला। मालिक को फोन करें।', language: auth.language);
       return;
     }
 
@@ -100,13 +111,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(s.workStartedAudio, style: const TextStyle(fontSize: 16)),
+            content: Text(s.workStartedAudio, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             backgroundColor: AppColors.success,
           ),
         );
       }
     } catch (_) {
-      // Save offline if no network
       final offlineTimer = {
         'clientId': OfflineSyncService.generateClientId(),
         'vehicleId': vehicle.id,
@@ -119,7 +129,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('इंटरनेट नहीं है — काम ऑफलाइन सेव हो गया!'),
+            content: Text('इंटरनेट नहीं है — काम फोन में सेव हो गया!'),
             backgroundColor: AppColors.warning,
           ),
         );
@@ -143,30 +153,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.check_circle, color: AppColors.success, size: 72),
+                const Icon(Icons.check_circle, color: AppColors.success, size: 88),
                 const SizedBox(height: 12),
-                Text(s.workCompletedTitle,
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text('कुल समय: ${_formatDuration(_elapsed)}',
-                    style: const TextStyle(fontSize: 16, color: AppColors.textSecondary)),
+                Text(
+                  s.workCompletedTitle,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _formatDuration(_elapsed),
+                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: AppColors.darkNavy),
+                ),
               ],
             ),
             actions: [
               ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.success,
+                  minimumSize: const Size(double.infinity, 56),
+                ),
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('ठीक है (OK)'),
+                child: const Text('ठीक है', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               ),
             ],
           ),
         );
       }
     } catch (e) {
-      await VoiceService.speak('काम बंद करने में समस्या आई। दोबारा कोशिश करें।', language: auth.language);
+      await VoiceService.speak('काम बंद नहीं हुआ। दोबारा कोशिश करें।', language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
@@ -185,6 +204,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final user = auth.user;
 
     final activeTimer = _myActiveTimer(data, user?.driverId);
+    final isRunning = activeTimer != null;
     final assignedVehicle = data.vehicles.isNotEmpty ? data.vehicles.first : null;
     final completedToday = data.timers.where((t) => !t.isRunning).toList();
     final totalHours = completedToday.fold<double>(0, (sum, t) => sum + (t.durationHours ?? 0));
@@ -196,34 +216,64 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         await _checkOffline();
       },
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         children: [
-          // Driver Identity + Online/Offline Status
+          // Top Visual Identity Card + Audio Help Button
           AppCard(
+            color: isRunning ? AppColors.successLight : AppColors.card,
+            borderColor: isRunning ? AppColors.success : AppColors.border,
+            padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: AppColors.primaryLight,
-                  child: const Icon(Icons.person, color: AppColors.primary, size: 28),
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: isRunning ? AppColors.success : AppColors.darkNavy,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.agriculture, color: Colors.white, size: 32),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(user?.name ?? 'Driver',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                       Text(
-                        assignedVehicle != null
-                            ? '${assignedVehicle.name} • ${assignedVehicle.registrationNo}'
-                            : 'वाहन तैयार है',
-                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 14),
+                        assignedVehicle?.name ?? 'वाहन तैयार',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        assignedVehicle?.registrationNo ?? (user?.name ?? ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          _isOnline ? StatusBadge.success(s.online) : StatusBadge.warning(s.offline),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                _isOnline ? StatusBadge.success(s.online) : StatusBadge.warning(s.offline),
+                // Speak-aloud Help Icon for non-reading drivers
+                Material(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _speakHelp(isRunning),
+                    child: const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Icon(Icons.volume_up_rounded, color: AppColors.primary, size: 30),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -238,9 +288,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               },
               child: Row(
                 children: [
-                  const Icon(Icons.cloud_upload, color: Color(0xFFB45309)),
+                  const Icon(Icons.cloud_upload, color: Color(0xFFB45309), size: 28),
                   const SizedBox(width: 10),
-                  Expanded(child: Text('$_offlinePending ऑफलाइन एंट्री सिंक बाकी है — टैप करें')),
+                  Expanded(
+                    child: Text(
+                      '$_offlinePending एंट्री भेजना बाकी — यहाँ दबाएं',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -248,67 +303,98 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
           const SizedBox(height: 16),
 
-          // Live Running Time Banner
-          if (activeTimer != null)
+          // Live Big Clock when Running
+          if (isRunning) ...[
             AppCard(
-              color: AppColors.successLight,
+              color: AppColors.darkNavy,
               borderColor: AppColors.success,
+              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
               child: Column(
                 children: [
-                  Text(s.runningTime,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.success)),
-                  const SizedBox(height: 4),
-                  Text(
-                    _formatDuration(_elapsed),
-                    style: const TextStyle(
-                      fontSize: 42,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.darkNavy,
-                      letterSpacing: 2,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 12,
+                        height: 12,
+                        decoration: const BoxDecoration(
+                          color: AppColors.success,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        s.runningTime,
+                        style: const TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    child: Text(
+                      _formatDuration(_elapsed),
+                      style: const TextStyle(
+                        fontSize: 48,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: 3,
+                      ),
                     ),
                   ),
-                  Text(activeTimer.vehicleName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+          ],
 
-          const SizedBox(height: 18),
-
-          // LARGE GREEN START WORK BUTTON
-          BigActionButton(
+          // EXTRA-LARGE GREEN START BUTTON (112px tall!)
+          _MegaDriverButton(
             label: s.startWork,
+            subLabel: '▶ START',
             icon: Icons.play_arrow_rounded,
             color: AppColors.success,
-            loading: _busy && activeTimer == null,
-            height: 84,
-            onPressed: activeTimer == null ? _handleStart : null,
+            enabled: !isRunning,
+            loading: _busy && !isRunning,
+            onPressed: _handleStart,
           ),
           const SizedBox(height: 14),
 
-          // LARGE RED STOP WORK BUTTON
-          BigActionButton(
+          // EXTRA-LARGE RED STOP BUTTON (112px tall!)
+          _MegaDriverButton(
             label: s.stopWork,
+            subLabel: '■ STOP',
             icon: Icons.stop_rounded,
             color: AppColors.danger,
-            loading: _busy && activeTimer != null,
-            height: 84,
-            onPressed: activeTimer != null ? () => _handleStop(activeTimer) : null,
+            enabled: isRunning,
+            loading: _busy && isRunning,
+            onPressed: isRunning ? () => _handleStop(activeTimer) : null,
           ),
 
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
 
-          // Today's Hours & Trips Simple Cards
+          // Simple Visual Summary Cards (Giant Numbers + Icons)
           Row(
             children: [
               Expanded(
                 child: AppCard(
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
                   child: Column(
                     children: [
-                      const Icon(Icons.timer, color: AppColors.primary, size: 32),
-                      const SizedBox(height: 6),
-                      Text(totalHours.toStringAsFixed(1),
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-                      Text(s.todayHours, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      const Icon(Icons.timer_rounded, color: AppColors.primary, size: 36),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        child: Text(
+                          totalHours.toStringAsFixed(1),
+                          style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: AppColors.darkNavy),
+                        ),
+                      ),
+                      Text(
+                        s.todayHours,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -316,13 +402,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: AppCard(
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
                   child: Column(
                     children: [
-                      const Icon(Icons.local_shipping, color: AppColors.warning, size: 32),
-                      const SizedBox(height: 6),
-                      Text('$totalTrips',
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-                      Text(s.todayTrips, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      const Icon(Icons.local_shipping_rounded, color: AppColors.warning, size: 36),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        child: Text(
+                          '$totalTrips',
+                          style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: AppColors.darkNavy),
+                        ),
+                      ),
+                      Text(
+                        s.todayTrips,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -332,30 +429,112 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
           const SizedBox(height: 16),
 
-          if (completedToday.isNotEmpty) ...[
-            Text(s.lastWork, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            AppCard(
-              child: Row(
+          // One-tap Call Owner Help Button
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 58),
+              side: const BorderSide(color: AppColors.primary, width: 1.5),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            icon: const Icon(Icons.call, color: AppColors.primary, size: 26),
+            label: const Text(
+              'मालिक को फोन करें (Call Owner)',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.primary),
+            ),
+            onPressed: () async {
+              final uri = Uri.parse('tel:9876543210');
+              await launchUrl(uri);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MegaDriverButton extends StatelessWidget {
+  final String label;
+  final String subLabel;
+  final IconData icon;
+  final Color color;
+  final bool enabled;
+  final bool loading;
+  final VoidCallback? onPressed;
+
+  const _MegaDriverButton({
+    required this.label,
+    required this.subLabel,
+    required this.icon,
+    required this.color,
+    required this.enabled,
+    required this.loading,
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 112,
+      child: ElevatedButton(
+        onPressed: (enabled && !loading) ? onPressed : null,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: color.withOpacity(0.28),
+          disabledForegroundColor: Colors.white70,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          elevation: enabled ? 2 : 0,
+        ),
+        child: loading
+            ? const SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3.5),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.check_circle, color: AppColors.success, size: 28),
-                  const SizedBox(width: 12),
-                  Expanded(
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(icon, size: 44, color: Colors.white),
+                  ),
+                  const SizedBox(width: 16),
+                  Flexible(
                     child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(completedToday.first.vehicleName,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                        Text('${completedToday.first.durationHours ?? 0} घंटे • ${completedToday.first.tripsCount} फेरे',
-                            style: const TextStyle(color: AppColors.textSecondary)),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          subLabel,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
-        ],
       ),
     );
   }

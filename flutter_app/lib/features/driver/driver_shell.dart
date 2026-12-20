@@ -52,7 +52,7 @@ class _DriverShellState extends State<DriverShell> {
           SizedBox(width: 4),
         ],
       ),
-      body: screens[_index],
+      body: SafeArea(child: screens[_index]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         height: 74,
