@@ -52,7 +52,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final running = data.runningTimers;
     if (running.isEmpty) return null;
     if (driverId != null && driverId.isNotEmpty) {
-      return running.where((t) => t.driverId == driverId).firstOrNull;
+      final matches = running.where((t) => t.driverId == driverId);
+      return matches.isEmpty ? null : matches.first;
     }
     return running.first;
   }
@@ -481,7 +482,7 @@ class _MegaDriverButton extends StatelessWidget {
         style: ElevatedButton.styleFrom(
           backgroundColor: color,
           foregroundColor: Colors.white,
-          disabledBackgroundColor: color.withOpacity(0.28),
+          disabledBackgroundColor: color.withValues(alpha: 0.28),
           disabledForegroundColor: Colors.white70,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
@@ -501,7 +502,7 @@ class _MegaDriverButton extends StatelessWidget {
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
+                      color: Colors.white.withValues(alpha: 0.2),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(icon, size: 44, color: Colors.white),

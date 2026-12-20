@@ -114,7 +114,8 @@ class _RentFormScreenState extends State<RentFormScreen> {
                   .toList(),
               onChanged: (v) {
                 setState(() => _vehicleId = v);
-                final veh = data.vehicles.where((e) => e.id == v).firstOrNull;
+                final matches = data.vehicles.where((e) => e.id == v);
+                final veh = matches.isEmpty ? null : matches.first;
                 if (veh != null && widget.rent == null) {
                   _rateCtrl.text = (_billingMode == 'per_trip' ? veh.defaultTripRate : veh.defaultHourlyRate).toString();
                   setState(() {});

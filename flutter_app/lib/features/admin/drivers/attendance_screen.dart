@@ -32,10 +32,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     try {
       final res = await ApiClient.get('/drivers/attendance/calendar', query: {'month': _month});
       final list = res['data'] as List<dynamic>? ?? [];
-      final driverCal = list
+      final matches = list
           .map((e) => Map<String, dynamic>.from(e as Map))
-          .where((e) => e['driverId']?.toString() == driverId)
-          .firstOrNull;
+          .where((e) => e['driverId']?.toString() == driverId);
+      final driverCal = matches.isEmpty ? null : matches.first;
       final days = Map<String, dynamic>.from((driverCal?['days'] as Map?) ?? {});
       final summary = Map<String, dynamic>.from((driverCal?['summary'] as Map?) ?? {});
 
