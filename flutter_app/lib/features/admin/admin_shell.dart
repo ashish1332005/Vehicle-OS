@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/language_switcher.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../auth/user_profile_screen.dart';
+import 'notifications/notifications_screen.dart';
 import 'credit_parts/credit_parts_screen.dart';
 import 'dashboard/admin_dashboard_screen.dart';
 import 'drivers/drivers_screen.dart';
@@ -193,6 +194,14 @@ class _AdminShellState extends State<AdminShell> {
         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
       ),
       actions: [
+        IconButton(
+          tooltip: 'Notifications',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+          ),
+          icon: const Icon(Icons.notifications_outlined),
+        ),
         IconButton(
           tooltip: s.refresh,
           onPressed: () => data.loadAll(),

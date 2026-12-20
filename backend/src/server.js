@@ -20,6 +20,7 @@ import uploadRoutes from './routes/uploads.js';
 import syncRoutes from './routes/sync.js';
 import auditLogRoutes from './routes/auditLogs.js';
 import settingsRoutes from './routes/settings.js';
+import notificationRoutes from './routes/notifications.js';
 
 const app = express();
 
@@ -70,6 +71,7 @@ app.use('/api/uploads', uploadRoutes);
 app.use('/api/sync', syncRoutes);
 app.use('/api/audit-logs', auditLogRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

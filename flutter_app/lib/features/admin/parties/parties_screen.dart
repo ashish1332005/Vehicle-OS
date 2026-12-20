@@ -7,6 +7,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/voice_search_field.dart';
 import 'party_detail_screen.dart';
 import 'party_form_screen.dart';
+import 'due_reminders_screen.dart';
 
 class PartiesScreen extends StatefulWidget {
   const PartiesScreen({super.key});
@@ -55,7 +56,17 @@ class _PartiesScreenState extends State<PartiesScreen> {
                     onChanged: (v) => setState(() => _query = v),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                  icon: const Icon(Icons.chat, color: AppColors.success, size: 18),
+                  label: const Text('रिमाइंडर'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const DueRemindersScreen()),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(minimumSize: const Size(125, 52)),
                   icon: const Icon(Icons.person_add),

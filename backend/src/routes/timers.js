@@ -4,6 +4,7 @@ import { TimerSession, Vehicle, RentEntry } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { pushNotification } from './notifications.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -120,6 +121,15 @@ router.post(
       summary: `Started timer for ${row.vehicleName} (Driver: ${row.driverName})`,
       newData: row,
     });
+    await pushNotification({
+      type: 'timer_start',
+      title: `▶ काम शुरू — ${row.vehicleName}`,
+      message: `${row.driverName} ने काम शुरू किया${row.partyName ? ` (${row.partyName})` : ''}`,
+      entityType: 'timer_session',
+      entityId: row.id,
+      lat: data.startLat,
+      lng: data.startLng,
+    });
     res.status(201).json({ success: true, data: row });
   })
 );
@@ -211,6 +221,15 @@ router.post(
       entityId: session._id,
       summary: `Stopped timer: ${durationHours} hrs, ${tripsCount} trip(s)${rentEntry ? `, billed Rs.${rentEntry.totalAmount}` : ''}`,
       newData: { timer: session.toJSON(), rentEntry: rentEntry ? rentEntry.toJSON() : null },
+    });
+    await pushNotification({
+      type: 'timer_stop',
+      title: '■ काम पूरा हुआ',
+      message: `${durationHours} घंटे, ${tripsCount} फेरे${rentEntry ? ` • ₹${rentEntry.totalAmount}` : ''}`,
+      entityType: 'timer_session',
+      entityId: session._id,
+      lat: data.endLat,
+      lng: data.endLng,
     });
 
     res.json({

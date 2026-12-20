@@ -234,3 +234,41 @@ export function streamProfitLossPdf(res, data) {
   addFooter(doc);
   doc.end();
 }
+
+export function streamPartyStatementPdf(res, data) {
+  const { businessName, party, timeline } = data;
+  const safeName = String(party.name || 'party').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const doc = setupDoc(
+    res,
+    `party-statement-${safeName}.pdf`,
+    `${businessName} - Party Account Statement`,
+    `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.village ? ` (${party.village})` : ''} | Mobile: ${party.mobile || '-'}`
+  );
+
+  drawSummaryBox(doc, [
+    { label: 'Total Work (Debit)', value: `Rs. ${round2(party.totalWork).toFixed(2)}`, color: '#0F172A' },
+    { label: 'Total Paid (Credit)', value: `Rs. ${round2(party.totalPaid).toFixed(2)}`, color: '#15803D' },
+    {
+      label: 'Balance Due',
+      value: `Rs. ${round2(party.dueAmount).toFixed(2)}`,
+      color: party.dueAmount > 0 ? '#B91C1C' : '#15803D',
+    },
+  ]);
+
+  drawTable(
+    doc,
+    ['Date', 'Type', 'Description', 'Debit (+)', 'Credit (-)', 'Balance'],
+    timeline.map((t) => [
+      t.date,
+      t.entryType.toUpperCase(),
+      t.description,
+      t.debit > 0 ? round2(t.debit).toFixed(2) : '-',
+      t.credit > 0 ? round2(t.credit).toFixed(2) : '-',
+      round2(t.runningBalance).toFixed(2),
+    ]),
+    [62, 55, 200, 66, 66, 66]
+  );
+
+  addFooter(doc);
+  doc.end();
+}

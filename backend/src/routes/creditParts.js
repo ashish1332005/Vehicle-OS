@@ -4,6 +4,7 @@ import { CreditPart, Expense } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { pushNotification } from './notifications.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -79,6 +80,13 @@ router.post(
       entityId: created._id,
       summary: `Credit part taken from ${created.shopName}: ${created.itemDescription} (Amount pending)`,
       newData: created.toJSON(),
+    });
+    await pushNotification({
+      type: 'credit_part',
+      title: `🔧 उधार सामान — ${created.shopName}`,
+      message: `${created.itemDescription} (बिल राशि बाकी है)`,
+      entityType: 'credit_part',
+      entityId: created._id,
     });
     res.status(201).json({
       success: true,

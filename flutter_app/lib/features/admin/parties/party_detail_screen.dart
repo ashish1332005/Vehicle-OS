@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/constants/api_config.dart';
+import '../../../core/services/storage_service.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/api_client.dart';
@@ -151,6 +153,17 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
+                        icon: const Icon(Icons.picture_as_pdf, color: AppColors.danger),
+                        label: const Text('खाता-बही स्टेटमेंट PDF डाउनलोड'),
+                        onPressed: () async {
+                          final token = await StorageService.getToken() ?? '';
+                          final url = '${ApiConfig.apiRoot}/parties/${_party.id}/statement-pdf?token=$token';
+                          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                        },
                       ),
                     ],
                   ),

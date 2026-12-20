@@ -283,6 +283,24 @@ const attachmentSchema = new Schema(
   { timestamps: true }
 );
 
+const notificationSchema = new Schema(
+  {
+    type: {
+      type: String,
+      enum: ['timer_start', 'timer_stop', 'credit_part', 'service_alert', 'general'],
+      default: 'general',
+    },
+    title: { type: String, required: true },
+    message: { type: String, required: true },
+    entityType: String,
+    entityId: String,
+    lat: Number,
+    lng: Number,
+    isRead: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
 export const User = mongoose.model('User', userSchema);
 export const Vehicle = mongoose.model('Vehicle', vehicleSchema);
 export const Driver = mongoose.model('Driver', driverSchema);
@@ -300,3 +318,4 @@ export const CreditPart = mongoose.model('CreditPart', creditPartSchema);
 export const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 export const Setting = mongoose.model('Setting', settingSchema);
 export const Attachment = mongoose.model('Attachment', attachmentSchema);
+export const Notification = mongoose.model('Notification', notificationSchema);

@@ -6,6 +6,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { getMessages } from '../config/i18n.js';
 import { buildUpiLink, normalizePhoneForWhatsApp, round2, todayStr } from '../utils/helpers.js';
+import { streamPartyStatementPdf } from '../utils/pdfGenerator.js';
 
 const router = Router();
 
@@ -155,6 +156,59 @@ router.get(
       success: true,
       party: await computePartyTotals(party),
       timeline: enrichedTimeline.reverse(),
+    });
+  })
+);
+
+// GET /api/parties/:id/statement-pdf - Downloadable PDF Khata Bahi for one party
+router.get(
+  '/:id/statement-pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const party = await Party.findById(req.params.id);
+    if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
+
+    const [rentDocs, payDocs, bizDoc] = await Promise.all([
+      RentEntry.find({ partyId: party._id }).populate('vehicleId', 'name'),
+      Payment.find({ partyId: party._id }),
+      Setting.findOne({ key: 'business_name' }),
+    ]);
+
+    const rents = rentDocs.map((doc) => {
+      const r = doc.toJSON();
+      return {
+        entryType: 'rent',
+        date: r.date,
+        debit: round2(r.totalAmount),
+        credit: 0,
+        description: `${r.vehicleId?.name || 'Vehicle'} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}`,
+      };
+    });
+    const payments = payDocs.map((doc) => {
+      const p = doc.toJSON();
+      return {
+        entryType: 'payment',
+        date: p.date,
+        debit: 0,
+        credit: round2(p.amount),
+        description: `Payment (${String(p.paymentMode).toUpperCase()})`,
+      };
+    });
+
+    const timeline = [...rents, ...payments].sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return a.entryType === 'rent' ? -1 : 1;
+    });
+    let runningBalance = round2(party.openingBalance || 0);
+    const enrichedTimeline = timeline.map((item) => {
+      runningBalance = round2(runningBalance + item.debit - item.credit);
+      return { ...item, runningBalance };
+    });
+
+    streamPartyStatementPdf(res, {
+      businessName: bizDoc?.value || 'Shree Ganesh Earthmovers',
+      party: await computePartyTotals(party),
+      timeline: enrichedTimeline,
     });
   })
 );
