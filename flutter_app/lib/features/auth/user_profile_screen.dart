@@ -1,13 +1,73 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/services/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/language_switcher.dart';
+import '../../models/user_model.dart';
 
-class UserProfileScreen extends StatelessWidget {
+class UserProfileScreen extends StatefulWidget {
   const UserProfileScreen({super.key});
+
+  @override
+  State<UserProfileScreen> createState() => _UserProfileScreenState();
+}
+
+class _UserProfileScreenState extends State<UserProfileScreen> {
+  final _nameCtrl = TextEditingController();
+  final _mobileCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _newPassCtrl = TextEditingController();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final u = context.read<AuthProvider>().user;
+    _nameCtrl.text = u?.name ?? '';
+    _mobileCtrl.text = u?.mobile ?? '';
+    _emailCtrl.text = u?.email ?? '';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _mobileCtrl.dispose();
+    _emailCtrl.dispose();
+    _newPassCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _updateOwnProfile() async {
+    setState(() => _saving = true);
+    try {
+      final body = <String, dynamic>{
+        'name': _nameCtrl.text.trim(),
+        if (_mobileCtrl.text.trim().isNotEmpty) 'mobile': _mobileCtrl.text.trim(),
+        if (_emailCtrl.text.trim().isNotEmpty) 'email': _emailCtrl.text.trim(),
+        if (_newPassCtrl.text.trim().isNotEmpty) 'newPassword': _newPassCtrl.text.trim(),
+      };
+      final res = await ApiClient.patch('/auth/me', body: body);
+      final updated = UserModel.fromJson(Map<String, dynamic>.from(res['user'] as Map));
+      await context.read<AuthProvider>().setUser(updated);
+      _newPassCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('प्रोफाइल व पासवर्ड अपडेट हो गया!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,24 +96,10 @@ class UserProfileScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        user?.name ?? '-',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        user?.mobile ?? user?.email ?? '',
-                        style: const TextStyle(color: AppColors.textSecondary),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Role: ${(user?.role ?? '').toUpperCase()}',
-                        style: const TextStyle(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
+                      Text(user?.name ?? '-', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                      Text(user?.mobile ?? user?.email ?? '', style: const TextStyle(color: AppColors.textSecondary)),
+                      Text('Role: ${(user?.role ?? '').toUpperCase()}',
+                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -61,14 +107,48 @@ class UserProfileScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
+          if (user?.isAdmin == true) ...[
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('मेरा नंबर, ईमेल व पासवर्ड बदलें',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  const SizedBox(height: 12),
+                  TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'नाम')),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _mobileCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'मोबाइल नंबर'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'ईमेल'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _newPassCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'नया पासवर्ड (खाली छोड़ें तो नहीं बदलेगा)'),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    onPressed: _saving ? null : _updateOwnProfile,
+                    child: Text(_saving ? 'अपडेट हो रहा है...' : 'प्रोफाइल अपडेट करें'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           const AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'भाषा चुनें (Language)',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                ),
+                Text('भाषा चुनें (Language)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                 SizedBox(height: 10),
                 LanguageSwitcher(),
               ],

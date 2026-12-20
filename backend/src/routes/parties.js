@@ -12,6 +12,7 @@ const router = Router();
 const partySchema = z.object({
   name: z.string().min(1),
   fatherName: z.string().nullable().optional(),
+  caste: z.string().nullable().optional(),
   village: z.string().nullable().optional(),
   mobile: z.string().nullable().optional(),
   address: z.string().nullable().optional(),
@@ -38,7 +39,7 @@ async function computePartyTotals(partyDoc) {
     dueAmount,
     workCount: rents.length,
     paymentCount: pays.length,
-    displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
+    displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.caste ? ` [${party.caste}]` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
   };
 }
 
@@ -52,7 +53,7 @@ router.get(
     const filter = {};
     if (q) {
       const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [{ name: rx }, { fatherName: rx }, { village: rx }, { mobile: rx }];
+      filter.$or = [{ name: rx }, { fatherName: rx }, { caste: rx }, { village: rx }, { mobile: rx }];
     }
     if (village) {
       filter.village = new RegExp(village.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -67,6 +68,7 @@ router.get(
         id: p.id,
         name: p.name,
         fatherName: p.fatherName,
+        caste: p.caste,
         village: p.village,
         mobile: p.mobile,
         dueAmount: p.dueAmount,

@@ -65,7 +65,7 @@ async function seedMongo() {
 
   const owner = await User.create({
     name: 'Rajeshbhai Patel (Owner)',
-    mobile: '9876543210',
+    mobile: '9521066616',
     email: 'owner@vehicleapp.com',
     passwordHash: ownerPass,
     role: 'owner',

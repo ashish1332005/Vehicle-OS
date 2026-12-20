@@ -147,7 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             : Text(s.login),
                       ),
                       const SizedBox(height: 14),
-                      // Admin-managed access notice (no OTP reset)
+                      // Admin-managed access notice (no OTP reset, no visible passwords)
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
@@ -165,31 +165,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryLight,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Demo Accounts:',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                                color: AppColors.darkNavy,
-                              ),
-                            ),
-                            SizedBox(height: 4),
-                            Text('Owner: 9876543210 / 123456', style: TextStyle(fontSize: 12)),
-                            Text('Driver: 9825011111 / 1234', style: TextStyle(fontSize: 12)),
-                            Text('Operator: 9825044444 / 1234', style: TextStyle(fontSize: 12)),
                           ],
                         ),
                       ),

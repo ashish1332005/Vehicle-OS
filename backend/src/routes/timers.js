@@ -67,6 +67,8 @@ router.post(
       billingMode: z.enum(['per_trip', 'per_hour']).default('per_hour'),
       rate: z.number().min(0).nullable().optional(),
       location: z.string().nullable().optional(),
+      startLat: z.number().nullable().optional(),
+      startLng: z.number().nullable().optional(),
       notes: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
@@ -99,6 +101,8 @@ router.post(
       rate,
       status: 'running',
       location: data.location || undefined,
+      startLat: data.startLat ?? undefined,
+      startLng: data.startLng ?? undefined,
       notes: data.notes || undefined,
     });
 
@@ -139,6 +143,8 @@ router.post(
       partyId: z.string().nullable().optional(),
       rate: z.number().min(0).optional(),
       autoCreateRent: z.boolean().default(true),
+      endLat: z.number().nullable().optional(),
+      endLng: z.number().nullable().optional(),
       notes: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
@@ -193,6 +199,8 @@ router.post(
     session.partyId = partyId || null;
     session.rate = rate;
     session.status = newStatus;
+    if (data.endLat != null) session.endLat = data.endLat;
+    if (data.endLng != null) session.endLng = data.endLng;
     if (data.notes) session.notes = data.notes;
     await session.save();
 

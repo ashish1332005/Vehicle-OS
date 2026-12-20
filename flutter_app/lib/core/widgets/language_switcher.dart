@@ -14,8 +14,7 @@ class LanguageSwitcher extends StatelessWidget {
 
     const options = [
       ('hi', 'हिंदी'),
-      ('gu', 'ગુજરાતી'),
-      ('en', 'EN'),
+      ('en', 'English'),
     ];
 
     if (compact) {

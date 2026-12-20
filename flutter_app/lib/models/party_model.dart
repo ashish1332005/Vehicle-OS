@@ -2,6 +2,7 @@ class PartyModel {
   final String id;
   final String name;
   final String? fatherName;
+  final String? caste;
   final String? village;
   final String? mobile;
   final String? address;
@@ -15,6 +16,7 @@ class PartyModel {
     required this.id,
     required this.name,
     this.fatherName,
+    this.caste,
     this.village,
     this.mobile,
     this.address,
@@ -28,11 +30,13 @@ class PartyModel {
   factory PartyModel.fromJson(Map<String, dynamic> json) {
     final name = json['name']?.toString() ?? '';
     final father = json['fatherName']?.toString();
+    final caste = json['caste']?.toString();
     final village = json['village']?.toString();
     return PartyModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
       name: name,
       fatherName: father,
+      caste: caste,
       village: village,
       mobile: json['mobile']?.toString(),
       address: json['address']?.toString(),
@@ -41,7 +45,7 @@ class PartyModel {
       totalPaid: (json['totalPaid'] as num?)?.toDouble() ?? 0,
       dueAmount: (json['dueAmount'] as num?)?.toDouble() ?? 0,
       displayLabel: json['displayLabel']?.toString() ??
-          '$name${father != null && father.isNotEmpty ? ' S/O $father' : ''}${village != null && village.isNotEmpty ? ' ($village)' : ''}',
+          '$name${father != null && father.isNotEmpty ? ' S/O $father' : ''}${caste != null && caste.isNotEmpty ? ' [$caste]' : ''}${village != null && village.isNotEmpty ? ' ($village)' : ''}',
     );
   }
 }

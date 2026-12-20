@@ -17,6 +17,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _bizCtrl = TextEditingController();
   final _upiCtrl = TextEditingController();
   final _expiryDaysCtrl = TextEditingController();
+  List<dynamic> _users = [];
   List<dynamic> _auditLogs = [];
   bool _saving = false;
 
@@ -41,6 +42,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _bizCtrl.text = map['business_name']?.toString() ?? '';
       _upiCtrl.text = map['upi_id']?.toString() ?? '';
       _expiryDaysCtrl.text = map['doc_expiry_alert_days']?.toString() ?? '15';
+      final usersRes = await ApiClient.get('/auth/users');
+      _users = usersRes['data'] as List<dynamic>? ?? [];
       final auditRes = await ApiClient.get('/audit-logs', query: {'limit': '15'});
       _auditLogs = auditRes['data'] as List<dynamic>? ?? [];
       if (mounted) setState(() {});
@@ -68,6 +71,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editUserCredentials(Map<String, dynamic> u) async {
+    final mobileCtrl = TextEditingController(text: u['mobile']?.toString() ?? '');
+    final emailCtrl = TextEditingController(text: u['email']?.toString() ?? '');
+    final passCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('${u['name']} — लॉगिन अपडेट करें'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: mobileCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'मोबाइल नंबर'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'ईमेल'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'नया पासवर्ड (optional)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('अपडेट'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        final body = <String, dynamic>{
+          if (mobileCtrl.text.trim().isNotEmpty) 'mobile': mobileCtrl.text.trim(),
+          if (emailCtrl.text.trim().isNotEmpty) 'email': emailCtrl.text.trim(),
+          if (passCtrl.text.trim().isNotEmpty) 'password': passCtrl.text.trim(),
+        };
+        await ApiClient.patch('/auth/users/${u['id']}', body: body);
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('यूज़र अकाउंट अपडेट हो गया!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
     }
   }
 
@@ -111,6 +179,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 18),
+        const Text('स्टाफ / ड्राइवर अकाउंट प्रबंधन (Admin Access)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        ..._users.map((raw) {
+          final u = Map<String, dynamic>.from(raw as Map);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${u['name']} (${u['role'].toString().toUpperCase()})',
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${u['mobile'] ?? '-'} ${u['email'] != null ? '• ${u['email']}' : ''}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Edit Mobile/Email/Password',
+                    icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                    onPressed: () => _editUserCredentials(u),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
         const SizedBox(height: 18),
         const Text('ऑडिट लॉग (Audit Logs — किसने कौन-सी एंट्री की)',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),

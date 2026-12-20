@@ -35,6 +35,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
       if (q.isEmpty) return true;
       return p.name.toLowerCase().contains(q) ||
           (p.fatherName?.toLowerCase().contains(q) ?? false) ||
+          (p.caste?.toLowerCase().contains(q) ?? false) ||
           (p.village?.toLowerCase().contains(q) ?? false) ||
           (p.mobile?.contains(q) ?? false);
     }).toList();
@@ -97,7 +98,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                             children: [
                               Text(p.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                               Text(
-                                '${p.fatherName != null ? "पिता: ${p.fatherName} • " : ""}${p.village ?? ""} ${p.mobile ?? ""}',
+                                '${p.fatherName != null ? "पिता: ${p.fatherName} • " : ""}${p.caste != null ? "${p.caste} • " : ""}${p.village ?? ""} ${p.mobile ?? ""}',
                                 style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
                               ),
                               Text(

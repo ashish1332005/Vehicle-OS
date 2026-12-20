@@ -17,6 +17,10 @@ class TimerModel {
   final double rate;
   final String status; // running, completed, billed, cancelled
   final String? location;
+  final double? startLat;
+  final double? startLng;
+  final double? endLat;
+  final double? endLng;
   final String? notes;
 
   TimerModel({
@@ -38,6 +42,10 @@ class TimerModel {
     required this.rate,
     required this.status,
     this.location,
+    this.startLat,
+    this.startLng,
+    this.endLat,
+    this.endLng,
     this.notes,
   });
 
@@ -63,6 +71,10 @@ class TimerModel {
       rate: (json['rate'] as num?)?.toDouble() ?? 0,
       status: json['status']?.toString() ?? 'running',
       location: json['location']?.toString(),
+      startLat: (json['startLat'] as num?)?.toDouble(),
+      startLng: (json['startLng'] as num?)?.toDouble(),
+      endLat: (json['endLat'] as num?)?.toDouble(),
+      endLng: (json['endLng'] as num?)?.toDouble(),
       notes: json['notes']?.toString(),
     );
   }

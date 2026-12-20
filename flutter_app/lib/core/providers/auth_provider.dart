@@ -45,7 +45,7 @@ class AuthProvider extends ChangeNotifier {
       await StorageService.saveToken(token);
       await StorageService.saveUser(userJson);
       _user = UserModel.fromJson(userJson);
-      _language = _user!.language;
+      _language = _user!.language == 'en' ? 'en' : 'hi';
       await StorageService.saveLanguage(_language);
       _loading = false;
       notifyListeners();
@@ -56,6 +56,12 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  Future<void> setUser(UserModel updated) async {
+    _user = updated;
+    await StorageService.saveUser(updated.toJson());
+    notifyListeners();
   }
 
   Future<void> setLanguage(String lang) async {

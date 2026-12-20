@@ -15,6 +15,7 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _fatherCtrl = TextEditingController();
+  final _casteCtrl = TextEditingController();
   final _villageCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _openingCtrl = TextEditingController(text: '0');
@@ -22,7 +23,7 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_nameCtrl, _fatherCtrl, _villageCtrl, _mobileCtrl, _openingCtrl]) {
+    for (final c in [_nameCtrl, _fatherCtrl, _casteCtrl, _villageCtrl, _mobileCtrl, _openingCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -35,6 +36,7 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
       await ApiClient.post('/parties', body: {
         'name': _nameCtrl.text.trim(),
         'fatherName': _fatherCtrl.text.trim().isEmpty ? null : _fatherCtrl.text.trim(),
+        'caste': _casteCtrl.text.trim().isEmpty ? null : _casteCtrl.text.trim(),
         'village': _villageCtrl.text.trim().isEmpty ? null : _villageCtrl.text.trim(),
         'mobile': _mobileCtrl.text.trim().isEmpty ? null : _mobileCtrl.text.trim(),
         'openingBalance': double.tryParse(_openingCtrl.text) ?? 0,
@@ -73,6 +75,8 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
             ),
             const SizedBox(height: 12),
             TextFormField(controller: _fatherCtrl, decoration: const InputDecoration(labelText: 'पिता का नाम (पहचान हेतु)')),
+            const SizedBox(height: 12),
+            TextFormField(controller: _casteCtrl, decoration: const InputDecoration(labelText: 'जाति (Caste)')),
             const SizedBox(height: 12),
             TextFormField(controller: _villageCtrl, decoration: const InputDecoration(labelText: 'गाँव (Village)')),
             const SizedBox(height: 12),

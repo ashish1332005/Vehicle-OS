@@ -156,6 +156,41 @@ router.get('/me', authenticate, (req, res) => {
   res.json({ success: true, user: req.user });
 });
 
+// PATCH /api/auth/me - Update own name, mobile, email, password, language
+router.patch(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      name: z.string().min(2).optional(),
+      mobile: z.string().min(10).max(15).optional(),
+      email: z.string().email().optional(),
+      language: z.enum(['hi', 'gu', 'en']).optional(),
+      newPassword: z.string().min(4).optional(),
+    });
+    const data = schema.parse(req.body);
+    const updates = {};
+    if (data.name !== undefined) updates.name = data.name.trim();
+    if (data.mobile !== undefined) updates.mobile = data.mobile.trim();
+    if (data.email !== undefined) updates.email = data.email.trim().toLowerCase();
+    if (data.language !== undefined) updates.language = data.language;
+    if (data.newPassword) {
+      updates.passwordHash = await bcrypt.hash(data.newPassword, 10);
+    }
+
+    const updated = await User.findByIdAndUpdate(req.user.id, updates, { new: true }).select('-passwordHash');
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE_PROFILE',
+      entityType: 'user',
+      entityId: req.user.id,
+      summary: `${updated.name} updated own profile/credentials`,
+      newData: { name: updated.name, mobile: updated.mobile, email: updated.email, language: updated.language },
+    });
+    res.json({ success: true, user: updated.toJSON() });
+  })
+);
+
 // PATCH /api/auth/language
 router.patch(
   '/language',
@@ -234,6 +269,8 @@ router.patch(
     }
     const schema = z.object({
       name: z.string().min(2).optional(),
+      mobile: z.string().min(10).max(15).optional(),
+      email: z.string().email().optional(),
       role: z.enum(['owner', 'manager', 'operator', 'driver']).optional(),
       language: z.enum(['hi', 'gu', 'en']).optional(),
       driverId: z.string().nullable().optional(),
@@ -242,6 +279,8 @@ router.patch(
     });
     const data = schema.parse(req.body);
     const updates = { ...data };
+    if (data.mobile !== undefined) updates.mobile = data.mobile.trim();
+    if (data.email !== undefined) updates.email = data.email.trim().toLowerCase();
     if (data.password) {
       updates.passwordHash = await bcrypt.hash(data.password, 10);
       delete updates.password;

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/location_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/services/voice_service.dart';
@@ -100,11 +101,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
 
     setState(() => _busy = true);
+    final coords = await LocationService.getCurrentCoords();
     try {
       await ApiClient.post('/timers/start', body: {
         'vehicleId': vehicle.id,
         'driverId': driverId,
         'billingMode': 'per_hour',
+        if (coords != null) 'startLat': coords['lat'],
+        if (coords != null) 'startLng': coords['lng'],
       });
       setState(() => _isOnline = true);
       await data.loadTimers();
@@ -146,8 +150,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final s = auth.strings;
 
     setState(() => _busy = true);
+    final coords = await LocationService.getCurrentCoords();
     try {
-      await ApiClient.post('/timers/${active.id}/stop', body: {'autoCreateRent': true});
+      await ApiClient.post('/timers/${active.id}/stop', body: {
+        'autoCreateRent': true,
+        if (coords != null) 'endLat': coords['lat'],
+        if (coords != null) 'endLng': coords['lng'],
+      });
       await data.loadTimers();
       await VoiceService.speak(s.workCompletedAudio, language: auth.language);
       if (mounted) {
@@ -443,7 +452,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.primary),
             ),
             onPressed: () async {
-              final uri = Uri.parse('tel:9876543210');
+              final uri = Uri.parse('tel:9521066616');
               await launchUrl(uri);
             },
           ),

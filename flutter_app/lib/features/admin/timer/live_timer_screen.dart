@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
@@ -155,6 +156,17 @@ class _LiveTimerScreenState extends State<LiveTimerScreen> {
                       Text('ड्राइवर: ${t.driverName} • पार्टी: ${t.partyName ?? "-"}'),
                       Text('शुरू समय: ${t.startTime.substring(0, 16).replaceAll('T', ' ')}',
                           style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      if (t.startLat != null && t.startLng != null) ...[
+                        const SizedBox(height: 6),
+                        TextButton.icon(
+                          icon: const Icon(Icons.location_on, color: AppColors.primary, size: 18),
+                          label: const Text('GPS लोकेशन (Google Maps में देखें)'),
+                          onPressed: () async {
+                            final uri = Uri.parse('https://www.google.com/maps?q=${t.startLat},${t.startLng}');
+                            await launchUrl(uri, mode: LaunchMode.externalApplication);
+                          },
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       BigActionButton(
                         label: 'STOP',

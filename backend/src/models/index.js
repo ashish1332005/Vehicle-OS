@@ -73,6 +73,7 @@ const partySchema = new Schema(
   {
     name: { type: String, required: true },
     fatherName: String,
+    caste: String,
     village: String,
     mobile: String,
     address: String,
@@ -216,6 +217,10 @@ const timerSessionSchema = new Schema(
     rate: Number,
     status: { type: String, enum: ['running', 'completed', 'billed', 'cancelled'], default: 'running' },
     location: String,
+    startLat: Number,
+    startLng: Number,
+    endLat: Number,
+    endLng: Number,
     notes: String,
   },
   { timestamps: true }
