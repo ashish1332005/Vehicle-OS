@@ -8,6 +8,9 @@ on:
       - "flutter_app/**"
       - ".github/workflows/build-apk.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -65,3 +68,13 @@ jobs:
         with:
           name: vehicle-os-release-apk
           path: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish direct APK Release download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Vehicle OS APK (Latest)
+          body: Direct Android APK download for Vehicle OS (Admin + Driver app).
+          files: flutter_app/build/app/outputs/flutter-apk/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
