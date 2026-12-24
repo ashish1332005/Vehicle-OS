@@ -40,6 +40,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final _agreedRateCtrl = TextEditingController();
   final _picker = ImagePicker();
   File? _custPhoto;
+  File? _meterPhoto;
 
   @override
   void initState() {
@@ -166,6 +167,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         photoUrl = (up['data'] as Map?)?['url']?.toString();
       } catch (_) {}
     }
+    String? meterUrl;
+    if (_meterPhoto != null) {
+      try {
+        final up = await ApiClient.uploadFile(
+          file: _meterPhoto!,
+          entityType: 'vehicle',
+          entityId: vehicle.id,
+          category: 'meter_photo',
+        );
+        meterUrl = (up['data'] as Map?)?['url']?.toString();
+      } catch (_) {}
+    }
     try {
       final agreed = double.tryParse(_agreedRateCtrl.text.trim());
       await ApiClient.post('/timers/start', body: {
@@ -176,6 +189,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         if (_custNameCtrl.text.trim().isNotEmpty) 'customerName': _custNameCtrl.text.trim(),
         if (_custMobileCtrl.text.trim().isNotEmpty) 'customerMobile': _custMobileCtrl.text.trim(),
         if (photoUrl != null) 'customerPhotoUrl': photoUrl,
+        if (meterUrl != null) 'meterPhotoUrl': meterUrl,
         if (agreed != null && agreed > 0) 'agreedRate': agreed,
         if (coords != null) 'startLat': coords['lat'],
         if (coords != null) 'startLng': coords['lng'],
@@ -183,7 +197,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       _custNameCtrl.clear();
       _custMobileCtrl.clear();
       _agreedRateCtrl.clear();
-      if (mounted) setState(() => _custPhoto = null);
+      if (mounted) {
+        setState(() {
+          _custPhoto = null;
+          _meterPhoto = null;
+        });
+      }
       setState(() => _isOnline = true);
       await data.loadTimers();
       await VoiceService.speak(s.workStartedAudio, language: auth.language);
@@ -513,6 +532,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         },
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
+                    icon: Icon(
+                      _meterPhoto != null ? Icons.check_circle : Icons.speed,
+                      color: _meterPhoto != null ? AppColors.success : AppColors.darkNavy,
+                    ),
+                    label: Text(
+                      _meterPhoto != null ? 'मीटर फोटो OK' : 'मीटर की फोटो लें (optional)',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: () async {
+                      final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 70, maxWidth: 1024);
+                      if (p != null && mounted) setState(() => _meterPhoto = File(p.path));
+                    },
                   ),
                   const SizedBox(height: 8),
                   TextField(

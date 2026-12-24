@@ -190,6 +190,26 @@ router.get(
   })
 );
 
+// GET /api/timers/discounts - All jobs where driver charged less than Admin's max rate
+router.get(
+  '/discounts',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const docs = await TimerSession.find({
+      $or: [{ isLowerRate: true }, { discountAmount: { $gt: 0 } }],
+    })
+      .populate('vehicleId', 'name registrationNo')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village mobile')
+      .sort({ startTime: -1 })
+      .limit(100);
+
+    const rows = docs.map((d) => d.toJSON());
+    const totalDiscount = round2(rows.reduce((s, r) => s + Number(r.discountAmount || 0), 0));
+    res.json({ success: true, count: rows.length, totalDiscount, data: rows });
+  })
+);
+
 // GET /api/timers
 router.get(
   '/',
@@ -235,6 +255,7 @@ router.post(
       customerName: z.string().nullable().optional(),
       customerMobile: z.string().nullable().optional(),
       customerPhotoUrl: z.string().nullable().optional(),
+      meterPhotoUrl: z.string().nullable().optional(),
       agreedRate: z.number().min(0).nullable().optional(),
       startLat: z.number().nullable().optional(),
       startLng: z.number().nullable().optional(),
@@ -278,6 +299,7 @@ router.post(
       customerName: data.customerName || undefined,
       customerMobile: data.customerMobile || undefined,
       customerPhotoUrl: data.customerPhotoUrl || undefined,
+      meterPhotoUrl: data.meterPhotoUrl || undefined,
       startLat: data.startLat ?? undefined,
       startLng: data.startLng ?? undefined,
       lastPingAt: data.startLat != null ? startTime : undefined,
@@ -366,6 +388,19 @@ router.post(
 
     // Exact per-minute calculation; accidental click (< 1 min) on hourly mode charges Rs. 0 and is NOT billed
     const isTripMode = session.billingMode === 'per_trip';
+    const maxRate = Number(session.maxRate || 0);
+    const hasDiscount = maxRate > 0 && rate < maxRate;
+    const discountAmount = hasDiscount
+      ? (isTripMode
+          ? round2(tripsCount * (maxRate - rate))
+          : calculatePerMinuteAmount(durationMinutes, maxRate - rate))
+      : 0;
+    const originalAmount = hasDiscount
+      ? (isTripMode
+          ? round2(tripsCount * maxRate)
+          : calculatePerMinuteAmount(durationMinutes, maxRate))
+      : undefined;
+
     if (data.autoCreateRent && partyId && (isTripMode || durationMinutes >= 1)) {
       const quantity = isTripMode ? tripsCount : durationMinutes;
       const totalAmount = isTripMode
@@ -388,6 +423,9 @@ router.post(
         ],
         quantity,
         rate,
+        originalAmount,
+        discountAmount,
+        discountReason: hasDiscount ? `Driver lower rate (Max ₹${maxRate} → ₹${rate})` : undefined,
         totalAmount,
         startReading: session.startReadingHours,
         endReading: nextHours,
@@ -405,6 +443,8 @@ router.post(
     session.endReadingHours = nextHours;
     session.partyId = partyId || null;
     session.rate = rate;
+    session.isLowerRate = hasDiscount;
+    session.discountAmount = discountAmount;
     session.status = newStatus;
     if (data.endLat != null && data.endLng != null) {
       session.endLat = data.endLat;

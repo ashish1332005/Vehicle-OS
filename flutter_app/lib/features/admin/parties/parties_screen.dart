@@ -19,6 +19,7 @@ class PartiesScreen extends StatefulWidget {
 class _PartiesScreenState extends State<PartiesScreen> {
   final _searchCtrl = TextEditingController();
   String _query = '';
+  String _filter = 'all';
 
   @override
   void dispose() {
@@ -32,6 +33,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final lang = context.watch<AuthProvider>().language;
 
     final filtered = data.parties.where((p) {
+      if (_filter == 'due' && p.dueAmount <= 0) return false;
+      if (_filter == 'high' && p.dueAmount < 10000) return false;
       final q = _query.trim().toLowerCase();
       if (q.isEmpty) return true;
       return p.name.toLowerCase().contains(q) ||
@@ -39,13 +42,20 @@ class _PartiesScreenState extends State<PartiesScreen> {
           (p.caste?.toLowerCase().contains(q) ?? false) ||
           (p.village?.toLowerCase().contains(q) ?? false) ||
           (p.mobile?.contains(q) ?? false);
-    }).toList();
+    }).toList()
+      ..sort((a, b) => _filter == 'all' ? 0 : b.dueAmount.compareTo(a.dueAmount));
+
+    final chips = [
+      ('all', 'सभी (${data.parties.length})'),
+      ('due', 'बकाया (${data.parties.where((p) => p.dueAmount > 0).length})'),
+      ('high', '₹10,000+ बाकी (${data.parties.where((p) => p.dueAmount >= 10000).length})'),
+    ];
 
     return Scaffold(
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Row(
               children: [
                 Expanded(
@@ -68,9 +78,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(minimumSize: const Size(125, 52)),
+                  style: ElevatedButton.styleFrom(minimumSize: const Size(110, 52)),
                   icon: const Icon(Icons.person_add),
-                  label: const Text('पार्टी जोड़ें'),
+                  label: const Text('पार्टी'),
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const PartyFormScreen()),
@@ -79,6 +89,32 @@ class _PartiesScreenState extends State<PartiesScreen> {
               ],
             ),
           ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: chips.map((item) {
+                final selected = _filter == item.$1;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    selected: selected,
+                    selectedColor: AppColors.primary,
+                    label: Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? AppColors.darkNavy : AppColors.text,
+                      ),
+                    ),
+                    onSelected: (_) => setState(() => _filter = item.$1),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 4),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => data.loadParties(),
@@ -99,7 +135,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
                           backgroundColor: AppColors.primaryLight,
                           child: Text(
                             p.name.isNotEmpty ? p.name[0].toUpperCase() : 'P',
-                            style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700),
+                            style: const TextStyle(color: AppColors.darkNavy, fontWeight: FontWeight.w700),
                           ),
                         ),
                         const SizedBox(width: 12),

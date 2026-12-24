@@ -202,4 +202,71 @@ router.get(
   })
 );
 
+// GET /api/reports/export-csv?from=YYYY-MM-DD&to=YYYY-MM-DD (UTF-8 BOM for Excel Hindi support)
+router.get(
+  '/export-csv',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { from, to } = defaultDateRange(req);
+    const [rents, expenses] = await Promise.all([
+      RentEntry.find({ date: { $gte: from, $lte: to } })
+        .populate('vehicleId', 'name')
+        .populate('partyId', 'name village mobile')
+        .populate('driverId', 'name')
+        .sort({ date: 1 }),
+      Expense.find({ date: { $gte: from, $lte: to } })
+        .populate('vehicleId', 'name')
+        .sort({ date: 1 }),
+    ]);
+
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      ['Date', 'Type', 'Party/Vendor', 'Vehicle', 'Driver', 'Mode', 'Original Amount', 'Discount', 'Final Amount', 'Notes'].map(esc).join(','),
+    ];
+
+    for (const r of rents) {
+      lines.push(
+        [
+          r.date,
+          'Rent (Income)',
+          r.partyId?.name || '',
+          r.vehicleId?.name || '',
+          r.driverId?.name || '',
+          r.billingMode,
+          r.originalAmount ?? r.totalAmount,
+          r.discountAmount || 0,
+          r.totalAmount,
+          r.discountReason || r.notes || '',
+        ]
+          .map(esc)
+          .join(',')
+      );
+    }
+
+    for (const e of expenses) {
+      lines.push(
+        [
+          e.date,
+          `Expense (${e.categoryKey})`,
+          e.vendorName || '',
+          e.vehicleId?.name || 'General',
+          '',
+          e.paymentMode,
+          e.amount,
+          0,
+          -Math.abs(Number(e.amount || 0)),
+          e.description || '',
+        ]
+          .map(esc)
+          .join(',')
+      );
+    }
+
+    const csv = '\uFEFF' + lines.join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="vehicle-os-${from}-to-${to}.csv"`);
+    res.send(csv);
+  })
+);
+
 export default router;

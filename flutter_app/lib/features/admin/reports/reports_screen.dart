@@ -23,6 +23,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
   );
   Map<String, dynamic>? _pl;
+  List<dynamic> _discounts = [];
+  double _totalDiscount = 0;
   bool _loading = false;
 
   @override
@@ -46,6 +48,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         'to': _toCtrl.text.trim(),
       });
       _pl = res['data'] as Map<String, dynamic>?;
+      final discRes = await ApiClient.get('/timers/discounts');
+      _discounts = discRes['data'] as List<dynamic>? ?? [];
+      _totalDiscount = (discRes['totalDiscount'] as num?)?.toDouble() ?? 0;
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -55,6 +60,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final url =
         '${ApiConfig.apiRoot}$reportPath?from=${_fromCtrl.text.trim()}&to=${_toCtrl.text.trim()}&format=pdf&token=$token';
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _downloadCsv() async {
+    final token = await StorageService.getToken() ?? '';
+    final url =
+        '${ApiConfig.apiRoot}/reports/export-csv?from=${_fromCtrl.text.trim()}&to=${_toCtrl.text.trim()}&token=$token';
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  String _photoUrl(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    if (raw.startsWith('http')) return raw;
+    return '${ApiConfig.baseUrl}$raw';
   }
 
   @override
@@ -182,8 +200,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
             const SizedBox(height: 16),
           ],
         ],
-        const Text('PDF डाउनलोड करें', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        const Text('PDF / Excel डाउनलोड करें', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         const SizedBox(height: 10),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.success,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 52),
+          ),
+          icon: const Icon(Icons.table_chart),
+          label: const Text('Excel / CSV डाउनलोड (Tally / CA के लिए)'),
+          onPressed: _downloadCsv,
+        ),
+        const SizedBox(height: 8),
         _PdfButton('किराया रिपोर्ट PDF (Rent Report)', () => _downloadPdf('/reports/rent')),
         const SizedBox(height: 8),
         _PdfButton('खर्च रिपोर्ट PDF (Expense Report)', () => _downloadPdf('/reports/expenses')),
@@ -191,6 +220,74 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _PdfButton('सर्विस इतिहास PDF (Service History)', () => _downloadPdf('/reports/service-history')),
         const SizedBox(height: 8),
         _PdfButton('प्रॉफ़िट-लॉस PDF (Net P&L)', () => _downloadPdf('/reports/profit-loss')),
+        if (_discounts.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text('छूट / कम रेट रिपोर्ट (Customer Discount)',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                    ),
+                    Text('कुल: ₹${_totalDiscount.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.danger)),
+                  ],
+                ),
+                const Divider(height: 16),
+                ..._discounts.map((raw) {
+                  final t = Map<String, dynamic>.from(raw as Map);
+                  final party = t['partyId'] as Map?;
+                  final drv = t['driverId'] as Map?;
+                  final veh = t['vehicleId'] as Map?;
+                  final custName = (t['customerName']?.toString().isNotEmpty == true)
+                      ? t['customerName'].toString()
+                      : (party?['name']?.toString() ?? '-');
+                  final custMob = (t['customerMobile']?.toString().isNotEmpty == true)
+                      ? t['customerMobile'].toString()
+                      : (party?['mobile']?.toString() ?? '');
+                  final photo = _photoUrl(t['customerPhotoUrl']?.toString());
+                  final discAmt = (t['discountAmount'] as num?)?.toDouble() ?? 0;
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (photo.isNotEmpty) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.network(photo, width: 46, height: 46, fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('$custName ${custMob.isNotEmpty ? "• $custMob" : ""}',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                              Text('ड्राइवर: ${drv?['name'] ?? '-'} • ${veh?['name'] ?? '-'}',
+                                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                              Text('रेट: ₹${t['maxRate'] ?? '-'} → ₹${t['agreedRate'] ?? t['rate'] ?? '-'}',
+                                  style: const TextStyle(fontSize: 11, color: AppColors.danger, fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                        ),
+                        Text('₹${discAmt.toStringAsFixed(0)}',
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.danger)),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

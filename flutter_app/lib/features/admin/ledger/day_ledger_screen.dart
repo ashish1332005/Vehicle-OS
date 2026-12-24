@@ -319,7 +319,11 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                         ),
                       ),
                       if (isLower)
-                        StatusBadge.warning('कम रेट')
+                        StatusBadge.warning(
+                          ((t['discountAmount'] as num?) ?? 0) > 0
+                              ? 'छूट ₹${(t['discountAmount'] as num).toStringAsFixed(0)}'
+                              : 'कम रेट',
+                        )
                       else
                         StatusBadge.success(t['status']?.toString().toUpperCase() ?? ''),
                     ],

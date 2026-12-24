@@ -402,12 +402,55 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                           ),
                           if (t['agreedRate'] != null || t['maxRate'] != null) ...[
                             const SizedBox(height: 8),
-                            Text(
-                              'तय रेट: ₹${t['agreedRate'] ?? '-'} / अधिकतम रेट: ₹${t['maxRate'] ?? '-'}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: isLower ? AppColors.danger : AppColors.textSecondary,
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isLower ? AppColors.dangerLight : AppColors.background,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'तय रेट: ₹${t['agreedRate'] ?? t['rate'] ?? '-'}  /  एडमिन रेट: ₹${t['maxRate'] ?? '-'}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: isLower ? AppColors.danger : AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isLower && ((t['discountAmount'] as num?) ?? 0) > 0)
+                                    Text(
+                                      'छूट: ₹${(t['discountAmount'] as num).toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w900,
+                                        color: AppColors.danger,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if ((t['meterPhotoUrl']?.toString() ?? '').isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: () => _showPhotoDialog(_photoUrl(t['meterPhotoUrl']?.toString()), 'मीटर फोटो'),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.speed, size: 16, color: AppColors.darkNavy),
+                                  const SizedBox(width: 6),
+                                  const Text('मीटर फोटो देखें',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.darkNavy,
+                                        decoration: TextDecoration.underline,
+                                      )),
+                                ],
                               ),
                             ),
                           ],
