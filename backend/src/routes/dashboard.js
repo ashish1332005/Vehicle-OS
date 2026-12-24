@@ -8,6 +8,7 @@ import {
   Vehicle,
   TimerSession,
   CreditPart,
+  CashHandover,
 } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -16,6 +17,39 @@ import { calculateDriverSalaryForMonth } from './drivers.js';
 import { collectAllAlerts } from './alerts.js';
 
 const router = Router();
+
+// GET /api/dashboard/day-ledger?date=YYYY-MM-DD - Complete KhataBook Day Summary
+router.get(
+  '/day-ledger',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const date = String(req.query.date || todayStr());
+    const [rents, expenses, payments, timers, handovers] = await Promise.all([
+      RentEntry.find({ date }).populate('vehicleId', 'name').populate('partyId', 'name village').populate('driverId', 'name'),
+      Expense.find({ date }).populate('vehicleId', 'name'),
+      Payment.find({ date }).populate('partyId', 'name village'),
+      TimerSession.find({ startTime: { $regex: `^${date}` } }).populate('vehicleId', 'name').populate('driverId', 'name').populate('partyId', 'name'),
+      CashHandover.find({ date }).populate('driverId', 'name'),
+    ]);
+
+    const totalIncome = round2(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+    const totalExpenses = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const totalReceived = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
+    const totalHandovers = round2(handovers.reduce((s, h) => s + Number(h.amount || 0), 0));
+    const netProfit = round2(totalIncome - totalExpenses);
+
+    res.json({
+      success: true,
+      date,
+      summary: { totalIncome, totalExpenses, totalReceived, totalHandovers, netProfit },
+      rents: rents.map((r) => r.toJSON()),
+      expenses: expenses.map((e) => e.toJSON()),
+      payments: payments.map((p) => p.toJSON()),
+      timers: timers.map((t) => t.toJSON()),
+      handovers: handovers.map((h) => h.toJSON()),
+    });
+  })
+);
 
 // GET /api/dashboard
 router.get(

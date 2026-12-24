@@ -19,6 +19,7 @@ import 'settings/settings_screen.dart';
 import 'timer/live_timer_screen.dart';
 import 'map/fleet_map_screen.dart';
 import 'calendar/calendar_attachments_screen.dart';
+import 'ledger/day_ledger_screen.dart';
 import 'vehicles/vehicles_list_screen.dart';
 
 class AdminNavItem {
@@ -58,6 +59,7 @@ class _AdminShellState extends State<AdminShell> {
 
     final navItems = [
       AdminNavItem(s.dashboard, Icons.dashboard_outlined),
+      AdminNavItem('रोज़ खाता (Day Ledger)', Icons.menu_book_outlined),
       AdminNavItem(s.vehicles, Icons.agriculture_outlined),
       AdminNavItem(s.rent, Icons.receipt_long_outlined),
       AdminNavItem(s.liveTimer, Icons.timer_outlined),
@@ -74,6 +76,7 @@ class _AdminShellState extends State<AdminShell> {
 
     final screens = [
       AdminDashboardScreen(onNavigate: _navigate),
+      const DayLedgerScreen(),
       const VehiclesListScreen(),
       const RentListScreen(),
       const LiveTimerScreen(),
@@ -159,7 +162,7 @@ class _AdminShellState extends State<AdminShell> {
                                 ),
                               ),
                             ),
-                            if (i == 10 && data.pendingCreditParts.isNotEmpty)
+                            if (i == 11 && data.pendingCreditParts.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(

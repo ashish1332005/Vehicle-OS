@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers/app_data_provider.dart';
@@ -33,6 +35,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   int _offlinePending = 0;
   String? _selectedPartyId;
   String _selectedMode = 'per_hour';
+  final _custNameCtrl = TextEditingController();
+  final _custMobileCtrl = TextEditingController();
+  final _agreedRateCtrl = TextEditingController();
+  final _picker = ImagePicker();
+  File? _custPhoto;
 
   @override
   void initState() {
@@ -47,6 +54,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   void dispose() {
     _ticker?.cancel();
     _gpsPingTicker?.cancel();
+    _custNameCtrl.dispose();
+    _custMobileCtrl.dispose();
+    _agreedRateCtrl.dispose();
     super.dispose();
   }
 
@@ -144,15 +154,36 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();
+    String? photoUrl;
+    if (_custPhoto != null) {
+      try {
+        final up = await ApiClient.uploadFile(
+          file: _custPhoto!,
+          entityType: 'customer',
+          entityId: driverId,
+          category: 'customer_photo',
+        );
+        photoUrl = (up['data'] as Map?)?['url']?.toString();
+      } catch (_) {}
+    }
     try {
+      final agreed = double.tryParse(_agreedRateCtrl.text.trim());
       await ApiClient.post('/timers/start', body: {
         'vehicleId': vehicle.id,
         'driverId': driverId,
         'partyId': _selectedPartyId,
         'billingMode': _selectedMode,
+        if (_custNameCtrl.text.trim().isNotEmpty) 'customerName': _custNameCtrl.text.trim(),
+        if (_custMobileCtrl.text.trim().isNotEmpty) 'customerMobile': _custMobileCtrl.text.trim(),
+        if (photoUrl != null) 'customerPhotoUrl': photoUrl,
+        if (agreed != null && agreed > 0) 'agreedRate': agreed,
         if (coords != null) 'startLat': coords['lat'],
         if (coords != null) 'startLng': coords['lng'],
       });
+      _custNameCtrl.clear();
+      _custMobileCtrl.clear();
+      _agreedRateCtrl.clear();
+      if (mounted) setState(() => _custPhoto = null);
       setState(() => _isOnline = true);
       await data.loadTimers();
       await VoiceService.speak(s.workStartedAudio, language: auth.language);
@@ -454,6 +485,43 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           ),
                         ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _custMobileCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'ग्राहक मोबाइल (optional)',
+                            prefixIcon: Icon(Icons.phone_outlined, size: 18),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50)),
+                        icon: Icon(
+                          _custPhoto != null ? Icons.check_circle : Icons.camera_alt_outlined,
+                          color: _custPhoto != null ? AppColors.success : AppColors.darkNavy,
+                        ),
+                        label: Text(_custPhoto != null ? 'फोटो OK' : 'ग्राहक फोटो', style: const TextStyle(fontSize: 12)),
+                        onPressed: () async {
+                          final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 70, maxWidth: 1024);
+                          if (p != null && mounted) setState(() => _custPhoto = File(p.path));
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _agreedRateCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'तय रेट (कम रेट हो तो लिखें, optional)',
+                      prefixIcon: Icon(Icons.tune, size: 18),
+                    ),
                   ),
                 ],
               ),

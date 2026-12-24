@@ -130,6 +130,10 @@ router.post(
       billingMode: z.enum(['per_trip', 'per_hour', 'jcb_hour', 'breaker_hour']).default('per_hour'),
       rate: z.number().min(0).nullable().optional(),
       location: z.string().nullable().optional(),
+      customerName: z.string().nullable().optional(),
+      customerMobile: z.string().nullable().optional(),
+      customerPhotoUrl: z.string().nullable().optional(),
+      agreedRate: z.number().min(0).nullable().optional(),
       startLat: z.number().nullable().optional(),
       startLng: z.number().nullable().optional(),
       notes: z.string().nullable().optional(),
@@ -151,7 +155,9 @@ router.post(
     }
 
     const startTime = data.startTime || new Date().toISOString();
-    const rate = data.rate ?? (data.billingMode === 'per_trip' ? vehicle.defaultTripRate : vehicle.defaultHourlyRate);
+    const maxRate = data.billingMode === 'per_trip' ? vehicle.defaultTripRate : vehicle.defaultHourlyRate;
+    const rate = data.agreedRate ?? data.rate ?? maxRate;
+    const isLowerRate = maxRate > 0 && rate < maxRate;
 
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
@@ -162,8 +168,14 @@ router.post(
       startReadingHours: data.startReadingHours ?? vehicle.currentHours,
       billingMode: data.billingMode,
       rate,
+      agreedRate: data.agreedRate ?? undefined,
+      maxRate,
+      isLowerRate,
       status: 'running',
       location: data.location || undefined,
+      customerName: data.customerName || undefined,
+      customerMobile: data.customerMobile || undefined,
+      customerPhotoUrl: data.customerPhotoUrl || undefined,
       startLat: data.startLat ?? undefined,
       startLng: data.startLng ?? undefined,
       notes: data.notes || undefined,

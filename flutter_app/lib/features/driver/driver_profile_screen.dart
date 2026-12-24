@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/biometric_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
@@ -118,6 +119,70 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
                 LanguageSwitcher(),
               ],
             ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.success,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 56),
+            ),
+            icon: const Icon(Icons.fingerprint, size: 28),
+            label: const Text('कैश जमा करें (फिंगरप्रिंट से)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            onPressed: () async {
+              final driverId = auth.user?.driverId;
+              if (driverId == null || driverId.isEmpty) return;
+              final amountCtrl = TextEditingController();
+              final receiverCtrl = TextEditingController(text: 'Admin / मालिक');
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  title: const Text('कैश जमा करें'),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: receiverCtrl,
+                        decoration: const InputDecoration(labelText: 'किसको दिया (Admin / परिवार सदस्य)'),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: amountCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'राशि (₹)'),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(110, 44)),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('वेरिफाई'),
+                    ),
+                  ],
+                ),
+              );
+              final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+              if (ok == true && amt > 0) {
+                final verified = await BiometricService.authenticate(reason: 'कैश जमा की पुष्टि के लिए फिंगरप्रिंट लगाएं');
+                if (!verified) return;
+                try {
+                  await ApiClient.post('/handovers', body: {
+                    'driverId': driverId,
+                    'receiverName': receiverCtrl.text.trim(),
+                    'amount': amt,
+                    'verifiedByBiometric': true,
+                  });
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('कैश जमा फिंगरप्रिंट से वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
+                    );
+                  }
+                } catch (_) {}
+              }
+            },
           ),
           const SizedBox(height: 14),
           OutlinedButton.icon(

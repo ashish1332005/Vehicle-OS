@@ -239,6 +239,12 @@ const timerSessionSchema = new Schema(
     rate: Number,
     status: { type: String, enum: ['running', 'completed', 'billed', 'cancelled'], default: 'running' },
     location: String,
+    customerName: String,
+    customerMobile: String,
+    customerPhotoUrl: String,
+    agreedRate: Number,
+    maxRate: Number,
+    isLowerRate: { type: Boolean, default: false },
     startLat: Number,
     startLng: Number,
     endLat: Number,
@@ -344,3 +350,34 @@ export const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 export const Setting = mongoose.model('Setting', settingSchema);
 export const Attachment = mongoose.model('Attachment', attachmentSchema);
 export const Notification = mongoose.model('Notification', notificationSchema);
+
+const familyMemberSchema = new Schema(
+  {
+    name: { type: String, required: true },
+    relation: { type: String, default: 'Family' },
+    mobile: String,
+    fingerprintEnabled: { type: Boolean, default: true },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+const cashHandoverSchema = new Schema(
+  {
+    date: { type: String, required: true, index: true },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
+    receiverType: { type: String, enum: ['admin', 'family'], default: 'admin' },
+    receiverId: String,
+    receiverName: { type: String, required: true },
+    amount: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'upi', 'bank'], default: 'cash' },
+    verifiedByBiometric: { type: Boolean, default: false },
+    verifiedAt: String,
+    notes: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const FamilyMember = mongoose.model('FamilyMember', familyMemberSchema);
+export const CashHandover = mongoose.model('CashHandover', cashHandoverSchema);

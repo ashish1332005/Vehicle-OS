@@ -32,9 +32,9 @@ function setupDoc(res, filename, title, subtitle) {
 
   const fonts = registerFonts(doc);
 
-  // Header Banner
-  doc.rect(36, 36, 523, 62).fill('#142B4A');
-  doc.fillColor('#FACC15').fontSize(16).font(fonts.bold).text(String(title || ''), 50, 48, { width: 495 });
+  // Header Banner (JCB Yellow + Charcoal)
+  doc.rect(36, 36, 523, 62).fill('#1F2937');
+  doc.fillColor('#F59E0B').fontSize(16).font(fonts.bold).text(String(title || ''), 50, 48, { width: 495 });
   doc.fillColor('#E2E8F0').fontSize(9.5).font(fonts.regular).text(String(subtitle || ''), 50, 72, { width: 495 });
   doc.fillColor('#1E293B');
   doc.y = 114;
@@ -70,7 +70,7 @@ function drawTable(doc, fonts, headers, rows, colWidths) {
   let y = doc.y;
 
   const renderHeader = () => {
-    doc.rect(startX, y, totalWidth, 24).fill('#142B4A');
+    doc.rect(startX, y, totalWidth, 24).fill('#1F2937');
     let x = startX;
     headers.forEach((h, i) => {
       doc.fillColor('#FFFFFF').fontSize(8.5).font(fonts.bold).text(h, x + 5, y + 7, {
