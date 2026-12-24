@@ -4,6 +4,7 @@ import { Party, RentEntry, Payment, Setting } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { getMessages } from '../config/i18n.js';
 import { buildUpiLink, normalizePhoneForWhatsApp, round2, todayStr } from '../utils/helpers.js';
 import { streamPartyStatementPdf } from '../utils/pdfGenerator.js';
@@ -309,6 +310,36 @@ router.put(
       newData: updated.toJSON(),
     });
     res.json({ success: true, data: await computePartyTotals(updated) });
+  })
+);
+
+// DELETE /api/parties/:id (Soft delete -> Trash Backup)
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Party.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Party not found' });
+    const totals = await computePartyTotals(existing);
+    const trash = await moveToTrash({
+      entityType: 'party',
+      doc: existing,
+      title: existing.name,
+      subtitle: `${existing.village || ''}${existing.mobile ? ` • ${existing.mobile}` : ''}`.trim(),
+      amount: totals.dueAmount,
+      user: req.user,
+    });
+    await Party.findByIdAndDelete(req.params.id);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'party',
+      entityId: existing._id,
+      summary: `Moved party ${existing.name} to backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({ success: true, message: 'Party moved to Trash Backup', trashId: String(trash._id), entityType: 'party', originalId: String(existing._id) });
   })
 );
 

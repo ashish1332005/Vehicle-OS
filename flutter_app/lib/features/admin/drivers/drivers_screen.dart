@@ -4,6 +4,7 @@ import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/status_badge.dart';
 import 'attendance_screen.dart';
 import 'driver_form_screen.dart';
@@ -136,13 +137,33 @@ class _DriversScreenState extends State<DriversScreen> {
                                   ],
                                 ),
                               ),
-                              Column(
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  isActive ? StatusBadge.success('ACTIVE') : StatusBadge.danger('OFF'),
-                                  Switch(
-                                    value: isActive,
-                                    activeColor: AppColors.success,
-                                    onChanged: (val) => _toggleActive(d, val),
+                                  Column(
+                                    children: [
+                                      isActive ? StatusBadge.success('ACTIVE') : StatusBadge.danger('OFF'),
+                                      Switch(
+                                        value: isActive,
+                                        activeColor: AppColors.success,
+                                        onChanged: (val) => _toggleActive(d, val),
+                                      ),
+                                    ],
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete (Backup)',
+                                    icon: const Icon(Icons.delete_outline, color: AppColors.danger, size: 20),
+                                    onPressed: () => deleteWithBackup(
+                                      context,
+                                      apiPath: '/drivers/${d['id']}',
+                                      entityType: 'driver',
+                                      originalId: d['id'].toString(),
+                                      label: name,
+                                      onSuccess: () async {
+                                        await _loadAllDrivers();
+                                        if (mounted) await context.read<AppDataProvider>().loadDrivers();
+                                      },
+                                    ),
                                   ),
                                 ],
                               ),

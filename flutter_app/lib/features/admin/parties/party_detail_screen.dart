@@ -9,6 +9,7 @@ import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../models/party_model.dart';
 import 'party_form_screen.dart';
@@ -118,6 +119,21 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                 MaterialPageRoute(builder: (_) => PartyFormScreen(party: _party)),
               );
               await _loadLedger();
+            },
+          ),
+          IconButton(
+            tooltip: 'Delete (Backup)',
+            icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+            onPressed: () async {
+              final deleted = await deleteWithBackup(
+                context,
+                apiPath: '/parties/${_party.id}',
+                entityType: 'party',
+                originalId: _party.id,
+                label: _party.name,
+                onSuccess: () => context.read<AppDataProvider>().loadParties(),
+              );
+              if (deleted && mounted) Navigator.pop(context);
             },
           ),
         ],

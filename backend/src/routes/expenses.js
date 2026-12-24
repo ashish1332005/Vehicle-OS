@@ -4,6 +4,7 @@ import { Expense, ExpenseCategory, Vehicle } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { groupByDate, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -233,23 +234,33 @@ router.put(
   })
 );
 
-// DELETE /api/expenses/:id
+// DELETE /api/expenses/:id (Soft delete -> Trash Backup)
 router.delete(
   '/:id',
   authenticate,
   authorize('owner', 'manager'),
   asyncHandler(async (req, res) => {
-    const existing = await Expense.findByIdAndDelete(req.params.id);
+    const existing = await Expense.findById(req.params.id).populate('vehicleId', 'name');
     if (!existing) return res.status(404).json({ success: false, error: 'Expense not found' });
+    const trash = await moveToTrash({
+      entityType: 'expense',
+      doc: existing,
+      title: existing.vendorName || existing.categoryKey,
+      subtitle: `${existing.date}${existing.vehicleId?.name ? ` • ${existing.vehicleId.name}` : ''}`,
+      amount: existing.amount,
+      date: existing.date,
+      user: req.user,
+    });
+    await Expense.findByIdAndDelete(req.params.id);
     await logAudit({
       user: req.user,
       action: 'DELETE',
       entityType: 'expense',
       entityId: existing._id,
-      summary: `Deleted expense (Rs.${existing.amount})`,
+      summary: `Moved expense to backup (Rs.${existing.amount})`,
       oldData: existing.toJSON(),
     });
-    res.json({ success: true, message: 'Expense deleted' });
+    res.json({ success: true, message: 'Moved to Trash Backup', trashId: String(trash._id), entityType: 'expense', originalId: String(existing._id) });
   })
 );
 

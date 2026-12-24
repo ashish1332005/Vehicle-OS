@@ -4,6 +4,7 @@ import { Vehicle, VehicleReading, ServiceLog, Expense } from '../models/index.js
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { daysUntil, round2, todayStr, currentMonthStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -165,7 +166,7 @@ router.put(
   })
 );
 
-// DELETE /api/vehicles/:id
+// DELETE /api/vehicles/:id (Soft delete -> Trash Backup)
 router.delete(
   '/:id',
   authenticate,
@@ -173,17 +174,23 @@ router.delete(
   asyncHandler(async (req, res) => {
     const existing = await Vehicle.findById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Vehicle not found' });
-    existing.status = 'inactive';
-    await existing.save();
+    const trash = await moveToTrash({
+      entityType: 'vehicle',
+      doc: existing,
+      title: `${existing.name} (${existing.registrationNo})`,
+      subtitle: existing.type?.toUpperCase(),
+      user: req.user,
+    });
+    await Vehicle.findByIdAndDelete(req.params.id);
     await logAudit({
       user: req.user,
-      action: 'DEACTIVATE',
+      action: 'DELETE',
       entityType: 'vehicle',
       entityId: existing._id,
-      summary: `Deactivated vehicle ${existing.name}`,
+      summary: `Moved vehicle ${existing.name} to backup`,
       oldData: existing.toJSON(),
     });
-    res.json({ success: true, message: 'Vehicle marked inactive' });
+    res.json({ success: true, message: 'Vehicle moved to Trash Backup', trashId: String(trash._id), entityType: 'vehicle', originalId: String(existing._id) });
   })
 );
 

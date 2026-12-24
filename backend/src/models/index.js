@@ -395,3 +395,26 @@ const cashHandoverSchema = new Schema(
 
 export const FamilyMember = mongoose.model('FamilyMember', familyMemberSchema);
 export const CashHandover = mongoose.model('CashHandover', cashHandoverSchema);
+
+const trashItemSchema = new Schema(
+  {
+    entityType: {
+      type: String,
+      enum: ['rent', 'expense', 'vehicle', 'party', 'driver', 'payment', 'credit_part', 'timer', 'service', 'cash_handover'],
+      required: true,
+      index: true,
+    },
+    originalId: { type: String, required: true, index: true },
+    title: { type: String, required: true },
+    subtitle: String,
+    amount: Number,
+    date: String,
+    data: { type: Schema.Types.Mixed, required: true },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    deletedByName: String,
+    deletedByRole: String,
+  },
+  { timestamps: true }
+);
+
+export const TrashItem = mongoose.model('TrashItem', trashItemSchema);

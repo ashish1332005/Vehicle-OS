@@ -4,6 +4,7 @@ import { Driver, Attendance, DriverAdvance } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { currentMonthStr, daysUntil, getMonthRange, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -306,6 +307,35 @@ router.post(
       newData: created.toJSON(),
     });
     res.status(201).json({ success: true, data: created.toJSON(), updatedSalary });
+  })
+);
+
+// DELETE /api/drivers/:id (Soft delete -> Trash Backup)
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Driver.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Driver not found' });
+    const trash = await moveToTrash({
+      entityType: 'driver',
+      doc: existing,
+      title: existing.name,
+      subtitle: existing.mobile || existing.salaryType,
+      amount: existing.salaryAmount,
+      user: req.user,
+    });
+    await Driver.findByIdAndDelete(req.params.id);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'driver',
+      entityId: existing._id,
+      summary: `Moved driver ${existing.name} to backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({ success: true, message: 'Driver moved to Trash Backup', trashId: String(trash._id), entityType: 'driver', originalId: String(existing._id) });
   })
 );
 

@@ -4,6 +4,7 @@ import { RentEntry, Vehicle } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { groupByDate, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -197,23 +198,34 @@ router.put(
   })
 );
 
-// DELETE /api/rent/:id
+// DELETE /api/rent/:id (Soft delete -> Trash Backup)
 router.delete(
   '/:id',
   authenticate,
   authorize('owner', 'manager'),
   asyncHandler(async (req, res) => {
-    const existing = await RentEntry.findByIdAndDelete(req.params.id);
+    const existing = await RentEntry.findById(req.params.id).populate('vehicleId', 'name').populate('partyId', 'name');
     if (!existing) return res.status(404).json({ success: false, error: 'Rent entry not found' });
+    const title = `${existing.partyId?.name || 'Party'} — ${existing.vehicleId?.name || 'Vehicle'}`;
+    const trash = await moveToTrash({
+      entityType: 'rent',
+      doc: existing,
+      title,
+      subtitle: `${existing.date} • ${existing.billingMode}`,
+      amount: existing.totalAmount,
+      date: existing.date,
+      user: req.user,
+    });
+    await RentEntry.findByIdAndDelete(req.params.id);
     await logAudit({
       user: req.user,
       action: 'DELETE',
       entityType: 'rent',
       entityId: existing._id,
-      summary: `Deleted rent (Rs.${existing.totalAmount})`,
+      summary: `Moved rent to backup (Rs.${existing.totalAmount})`,
       oldData: existing.toJSON(),
     });
-    res.json({ success: true, message: 'Rent entry deleted' });
+    res.json({ success: true, message: 'Moved to Trash Backup', trashId: String(trash._id), entityType: 'rent', originalId: String(existing._id) });
   })
 );
 

@@ -5,6 +5,7 @@ import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../models/vehicle_model.dart';
 import '../service/service_form_screen.dart';
@@ -141,6 +142,21 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 context,
                 MaterialPageRoute(builder: (_) => VehicleFormScreen(vehicle: vehicle)),
               ),
+            ),
+            IconButton(
+              tooltip: 'Delete (Backup)',
+              icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+              onPressed: () async {
+                final deleted = await deleteWithBackup(
+                  context,
+                  apiPath: '/vehicles/${vehicle.id}',
+                  entityType: 'vehicle',
+                  originalId: vehicle.id,
+                  label: vehicle.name,
+                  onSuccess: () => context.read<AppDataProvider>().loadVehicles(),
+                );
+                if (deleted && mounted) Navigator.pop(context);
+              },
             ),
           ],
           bottom: const TabBar(

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../models/rent_model.dart';
 import 'rent_detail_screen.dart';
@@ -174,10 +175,26 @@ class RentListScreen extends StatelessWidget {
                                           ),
                                           IconButton(
                                             tooltip: 'Edit',
-                                            icon: const Icon(Icons.edit_outlined, size: 19, color: AppColors.primary),
+                                            constraints: const BoxConstraints(),
+                                            padding: const EdgeInsets.only(left: 6),
+                                            icon: const Icon(Icons.edit_outlined, size: 19, color: AppColors.darkNavy),
                                             onPressed: () => Navigator.push(
                                               context,
                                               MaterialPageRoute(builder: (_) => RentFormScreen(rent: r)),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Delete (Backup)',
+                                            constraints: const BoxConstraints(),
+                                            padding: const EdgeInsets.only(left: 6),
+                                            icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                                            onPressed: () => deleteWithBackup(
+                                              context,
+                                              apiPath: '/rent/${r.id}',
+                                              entityType: 'rent',
+                                              originalId: r.id,
+                                              label: '${r.partyName} — ₹${r.totalAmount.toStringAsFixed(0)}',
+                                              onSuccess: () => data.loadAll(),
                                             ),
                                           ),
                                         ],

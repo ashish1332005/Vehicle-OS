@@ -5,6 +5,7 @@ import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../models/credit_part_model.dart';
@@ -168,6 +169,20 @@ class CreditPartsScreen extends StatelessWidget {
                             cp.isPending
                                 ? StatusBadge.warning('बिल बाकी')
                                 : StatusBadge.success('₹${cp.billedAmount?.toStringAsFixed(0)}'),
+                            IconButton(
+                              tooltip: 'Delete (Backup)',
+                              constraints: const BoxConstraints(),
+                              padding: const EdgeInsets.only(left: 6),
+                              icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                              onPressed: () => deleteWithBackup(
+                                context,
+                                apiPath: '/credit-parts/${cp.id}',
+                                entityType: 'credit_part',
+                                originalId: cp.id,
+                                label: '${cp.shopName} — ${cp.itemDescription}',
+                                onSuccess: () => data.loadCreditParts(),
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),

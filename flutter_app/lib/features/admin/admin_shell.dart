@@ -22,6 +22,7 @@ import 'reports/reports_screen.dart';
 import 'service/service_screen.dart';
 import 'settings/settings_screen.dart';
 import 'timer/live_timer_screen.dart';
+import 'trash/trash_backup_screen.dart';
 import 'vehicles/vehicles_list_screen.dart';
 
 class AdminNavItem {
@@ -104,6 +105,7 @@ class _AdminShellState extends State<AdminShell> {
       AdminNavItem(s.service, Icons.build_outlined),
       AdminNavItem(s.creditParts, Icons.inventory_2_outlined),
       AdminNavItem(s.reports, Icons.bar_chart_outlined),
+      const AdminNavItem('डिलीट बैकअप', Icons.restore_from_trash_outlined),
       AdminNavItem(s.settings, Icons.settings_outlined),
     ];
 
@@ -121,6 +123,7 @@ class _AdminShellState extends State<AdminShell> {
       const ServiceScreen(),
       const CreditPartsScreen(),
       const ReportsScreen(),
+      const TrashBackupScreen(),
       const SettingsScreen(),
     ];
 

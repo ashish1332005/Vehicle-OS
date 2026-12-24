@@ -4,6 +4,7 @@ import { CreditPart, Expense } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
@@ -149,6 +150,36 @@ router.post(
     });
 
     res.json({ success: true, data: cp.toJSON(), expense: expense.toJSON() });
+  })
+);
+
+// DELETE /api/credit-parts/:id (Soft delete -> Trash Backup)
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await CreditPart.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Credit part not found' });
+    const trash = await moveToTrash({
+      entityType: 'credit_part',
+      doc: existing,
+      title: `${existing.shopName} — ${existing.itemDescription}`,
+      subtitle: existing.date,
+      amount: existing.billedAmount,
+      date: existing.date,
+      user: req.user,
+    });
+    await CreditPart.findByIdAndDelete(req.params.id);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'credit_part',
+      entityId: existing._id,
+      summary: `Moved credit part (${existing.shopName}) to backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({ success: true, message: 'Credit part moved to Trash Backup', trashId: String(trash._id), entityType: 'credit_part', originalId: String(existing._id) });
   })
 );
 

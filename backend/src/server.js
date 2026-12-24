@@ -22,6 +22,7 @@ import auditLogRoutes from './routes/auditLogs.js';
 import settingsRoutes from './routes/settings.js';
 import notificationRoutes from './routes/notifications.js';
 import handoverRoutes from './routes/handovers.js';
+import trashRoutes from './routes/trash.js';
 
 const app = express();
 
@@ -74,6 +75,7 @@ app.use('/api/audit-logs', auditLogRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/handovers', handoverRoutes);
+app.use('/api/trash', trashRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

@@ -5,6 +5,7 @@ import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/language_switcher.dart';
+import '../trash/trash_backup_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -266,6 +267,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text('भाषा सेटिंग्स (Language)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               SizedBox(height: 10),
               LanguageSwitcher(),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        AppCard(
+          color: AppColors.primaryLight,
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('डिलीट बैकअप (Trash)')),
+              body: const TrashBackupScreen(),
+            )),
+          ),
+          child: const Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: AppColors.primary,
+                child: Icon(Icons.restore_from_trash, color: AppColors.darkNavy),
+              ),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('डिलीट बैकअप / ट्रैश (Restore)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    Text('हटाया गया कोई भी डेटा वापस लाएं या हमेशा के लिए हटाएं',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: AppColors.darkNavy),
             ],
           ),
         ),

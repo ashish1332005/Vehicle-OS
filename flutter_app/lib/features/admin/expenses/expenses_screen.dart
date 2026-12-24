@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/status_badge.dart';
 import 'expense_form_screen.dart';
@@ -63,10 +64,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.danger,
-                    minimumSize: const Size(140, 56),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(116, 52),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
-                  icon: const Icon(Icons.add),
-                  label: const Text('खर्च जोड़ें'),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('खर्च'),
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
@@ -170,10 +173,24 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                         tooltip: 'Edit',
                                         constraints: const BoxConstraints(),
                                         padding: const EdgeInsets.only(left: 6),
-                                        icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
+                                        icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.darkNavy),
                                         onPressed: () => Navigator.push(
                                           context,
                                           MaterialPageRoute(builder: (_) => ExpenseFormScreen(expense: e)),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Delete (Backup)',
+                                        constraints: const BoxConstraints(),
+                                        padding: const EdgeInsets.only(left: 6),
+                                        icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                                        onPressed: () => deleteWithBackup(
+                                          context,
+                                          apiPath: '/expenses/${e.id}',
+                                          entityType: 'expense',
+                                          originalId: e.id,
+                                          label: '${e.categoryNameHi ?? e.categoryKey} — ₹${e.amount.toStringAsFixed(0)}',
+                                          onSuccess: () => data.loadAll(),
                                         ),
                                       ),
                                     ],

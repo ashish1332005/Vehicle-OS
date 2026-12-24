@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/providers/auth_provider.dart';
@@ -149,6 +150,7 @@ class AdminDashboardScreen extends StatelessWidget {
                     () => _showAddCategoryDialog(context)),
                 _QuickChip('लाइव मैप', Icons.map_outlined, AppColors.success, () => onNavigate(5)),
                 _QuickChip('कैलेंडर', Icons.calendar_month, AppColors.darkNavy, () => onNavigate(6)),
+                _QuickChip('बैकअप / ट्रैश', Icons.restore_from_trash_outlined, AppColors.danger, () => onNavigate(13)),
               ],
             ),
           ),
@@ -262,7 +264,7 @@ class AdminDashboardScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            '₹${r.totalAmount.toStringAsFixed(0)}',
+                            '₹${_fmt(r.totalAmount)}',
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
@@ -279,7 +281,7 @@ class AdminDashboardScreen extends StatelessWidget {
     );
   }
 
-  String _fmt(dynamic v) => ((v as num?)?.toDouble() ?? 0).toStringAsFixed(0);
+  String _fmt(dynamic v) => NumberFormat.decimalPattern('en_IN').format(((v as num?)?.toDouble() ?? 0).round());
 
   Future<void> _showAddCategoryDialog(BuildContext context) async {
     final enCtrl = TextEditingController();
