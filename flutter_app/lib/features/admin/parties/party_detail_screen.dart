@@ -25,6 +25,8 @@ class PartyDetailScreen extends StatefulWidget {
 class _PartyDetailScreenState extends State<PartyDetailScreen> {
   List<dynamic> _timeline = [];
   late PartyModel _party;
+  String? _followUpDate;
+  String? _followUpNote;
   bool _loading = true;
 
   @override
@@ -38,7 +40,10 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
     setState(() => _loading = true);
     try {
       final res = await ApiClient.get('/parties/${_party.id}/ledger');
-      _party = PartyModel.fromJson(Map<String, dynamic>.from(res['party'] as Map));
+      final pMap = Map<String, dynamic>.from(res['party'] as Map);
+      _party = PartyModel.fromJson(pMap);
+      _followUpDate = pMap['followUpDate']?.toString();
+      _followUpNote = pMap['followUpNote']?.toString();
       _timeline = res['timeline'] as List<dynamic>? ?? [];
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
@@ -102,6 +107,123 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
     if (url != null) {
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     }
+  }
+
+  Future<void> _showUpiQr() async {
+    try {
+      final res = await ApiClient.get('/parties/${_party.id}/whatsapp-statement', query: {'lang': 'hi'});
+      final upiLink = (res['data'] as Map)['upiLink']?.toString() ?? '';
+      if (upiLink.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('पहले सेटिंग्स में UPI ID जोड़ें या बकाया राशि 0 से अधिक होनी चाहिए।'),
+              backgroundColor: AppColors.warning,
+            ),
+          );
+        }
+        return;
+      }
+      final qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${Uri.encodeComponent(upiLink)}';
+      if (!mounted) return;
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text('UPI QR — ${_party.name}', textAlign: TextAlign.center),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'बकाया रकम: ₹${_party.dueAmount.toStringAsFixed(0)}',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(
+                  qrUrl,
+                  width: 220,
+                  height: 220,
+                  loadingBuilder: (_, child, progress) =>
+                      progress == null ? child : const SizedBox(height: 220, child: Center(child: CircularProgressIndicator())),
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('QR लोड नहीं हुआ, इंटरनेट जांचें।'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text('ग्राहक किसी भी PhonePe / GPay / Paytm से स्कैन कर सकता है',
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें')),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('UPI ऐप खोलें'),
+              onPressed: () => launchUrl(Uri.parse(upiLink), mode: LaunchMode.externalApplication),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
+
+  Future<void> _setFollowUpDate() async {
+    final now = DateTime.now();
+    final initial = _followUpDate != null ? (DateTime.tryParse(_followUpDate!) ?? now) : now.add(const Duration(days: 3));
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: now.subtract(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null) return;
+    final dateStr = DateFormat('yyyy-MM-dd').format(picked);
+    final noteCtrl = TextEditingController(text: _followUpNote ?? '');
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('भुगतान तकादा: $dateStr'),
+        content: TextField(
+          controller: noteCtrl,
+          decoration: const InputDecoration(labelText: 'नोट (वैकल्पिक — उदा. कॉल करके याद दिलाएं)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('सेव')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await ApiClient.put('/parties/${_party.id}', body: {
+        'followUpDate': dateStr,
+        'followUpNote': noteCtrl.text.trim(),
+      });
+      await _loadLedger();
+      if (mounted) {
+        await context.read<AppDataProvider>().loadAlerts();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('भुगतान तारीख $dateStr सेव हो गई!'), backgroundColor: AppColors.success),
+        );
+      }
+    }
+  }
+
+  Future<void> _clearFollowUpDate() async {
+    await ApiClient.put('/parties/${_party.id}', body: {'followUpDate': null, 'followUpNote': null});
+    await _loadLedger();
+    if (mounted) await context.read<AppDataProvider>().loadAlerts();
   }
 
   @override
@@ -187,15 +309,67 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                         ],
                       ),
                       const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
-                        icon: const Icon(Icons.picture_as_pdf, color: AppColors.danger),
-                        label: const Text('खाता-बही स्टेटमेंट PDF डाउनलोड'),
-                        onPressed: () async {
-                          final token = await StorageService.getToken() ?? '';
-                          final url = '${ApiConfig.apiRoot}/parties/${_party.id}/statement-pdf?token=$token';
-                          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-                        },
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+                              icon: const Icon(Icons.qr_code_2, color: AppColors.darkNavy),
+                              label: const Text('UPI QR'),
+                              onPressed: _showUpiQr,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+                              icon: const Icon(Icons.picture_as_pdf, color: AppColors.danger),
+                              label: const Text('PDF बिल'),
+                              onPressed: () async {
+                                final token = await StorageService.getToken() ?? '';
+                                final url = '${ApiConfig.apiRoot}/parties/${_party.id}/statement-pdf?token=$token';
+                                await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: (_followUpDate != null && _followUpDate!.isNotEmpty)
+                              ? AppColors.primaryLight
+                              : AppColors.background,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.event_available, size: 18, color: AppColors.darkNavy),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                (_followUpDate != null && _followUpDate!.isNotEmpty)
+                                    ? 'तकादा तारीख: $_followUpDate${(_followUpNote?.isNotEmpty == true) ? " • $_followUpNote" : ""}'
+                                    : 'भुगतान तकादा तारीख तय नहीं है',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            if (_followUpDate != null && _followUpDate!.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Clear',
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.only(right: 4),
+                                icon: const Icon(Icons.close, size: 16, color: AppColors.danger),
+                                onPressed: _clearFollowUpDate,
+                              ),
+                            TextButton(
+                              onPressed: _setFollowUpDate,
+                              child: Text(_followUpDate != null ? 'बदलें' : 'तारीख तय करें',
+                                  style: const TextStyle(fontWeight: FontWeight.w800)),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

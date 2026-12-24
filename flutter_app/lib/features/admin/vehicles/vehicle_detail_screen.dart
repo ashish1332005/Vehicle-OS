@@ -21,12 +21,86 @@ class VehicleDetailScreen extends StatefulWidget {
 
 class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   Map<String, dynamic>? _monthlyUsage;
+  List<dynamic> _bookings = [];
   bool _loadingUsage = false;
 
   @override
   void initState() {
     super.initState();
     _loadMonthlyUsage();
+    _loadBookings();
+  }
+
+  Future<void> _loadBookings() async {
+    try {
+      final res = await ApiClient.get('/vehicles/${widget.vehicle.id}/bookings');
+      if (mounted) setState(() => _bookings = res['data'] as List<dynamic>? ?? []);
+    } catch (_) {}
+  }
+
+  Future<void> _addBooking() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now.subtract(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null) return;
+    final dateStr = DateFormat('yyyy-MM-dd').format(picked);
+    final partyCtrl = TextEditingController();
+    final mobCtrl = TextEditingController();
+    final siteCtrl = TextEditingController();
+    if (!mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('एडवांस बुकिंग: $dateStr'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: partyCtrl, decoration: const InputDecoration(labelText: 'ग्राहक / पार्टी नाम *')),
+            const SizedBox(height: 10),
+            TextField(controller: mobCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'मोबाइल नंबर')),
+            const SizedBox(height: 10),
+            TextField(controller: siteCtrl, decoration: const InputDecoration(labelText: 'गांव / साइट स्थान')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('बुक करें')),
+        ],
+      ),
+    );
+    if (ok == true && partyCtrl.text.trim().isNotEmpty) {
+      try {
+        await ApiClient.post('/vehicles/${widget.vehicle.id}/bookings', body: {
+          'date': dateStr,
+          'partyName': partyCtrl.text.trim(),
+          if (mobCtrl.text.trim().isNotEmpty) 'mobile': mobCtrl.text.trim(),
+          if (siteCtrl.text.trim().isNotEmpty) 'siteLocation': siteCtrl.text.trim(),
+        });
+        await _loadBookings();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$dateStr की बुकिंग सेव हो गई!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _deleteBooking(String bookingId) async {
+    await ApiClient.delete('/vehicles/${widget.vehicle.id}/bookings/$bookingId');
+    await _loadBookings();
   }
 
   Future<void> _loadMonthlyUsage() async {
@@ -131,7 +205,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
     final expenseHistory = data.expenses.where((e) => e.vehicleId == vehicle.id).toList();
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: Text(vehicle.name),
@@ -166,6 +240,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
               Tab(text: 'काम इतिहास'),
               Tab(text: 'खर्च'),
               Tab(text: 'सर्विस व डॉक्यूमेंट'),
+              Tab(text: 'बुकिंग'),
             ],
           ),
         ),
@@ -329,6 +404,66 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                     MaterialPageRoute(builder: (_) => ServiceFormScreen(vehicle: vehicle)),
                   ),
                 ),
+              ],
+            ),
+            ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.event_available),
+                  label: const Text('नई एडवांस बुकिंग जोड़ें'),
+                  onPressed: _addBooking,
+                ),
+                const SizedBox(height: 12),
+                if (_bookings.isEmpty)
+                  const AppCard(
+                    child: Text('इस गाड़ी की कोई आने वाली बुकिंग नहीं है।',
+                        style: TextStyle(color: AppColors.textSecondary)),
+                  )
+                else
+                  ..._bookings.map((raw) {
+                    final b = Map<String, dynamic>.from(raw as Map);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: AppCard(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryLight,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                b['date']?.toString() ?? '-',
+                                style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.darkNavy, fontSize: 12),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(b['partyName']?.toString() ?? '-',
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                                  Text(
+                                    '${b['siteLocation'] ?? ''}${b['mobile'] != null ? ' • ${b['mobile']}' : ''}'.trim(),
+                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Cancel booking',
+                              icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+                              onPressed: () => _deleteBooking(b['id'].toString()),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
               ],
             ),
           ],

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Vehicle, VehicleReading, ServiceLog, Expense } from '../models/index.js';
+import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -363,6 +363,77 @@ router.post(
       newData: created.toJSON(),
     });
     res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// GET /api/vehicles/:id/bookings
+router.get(
+  '/:id/bookings',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const rows = await VehicleBooking.find({ vehicleId: req.params.id, status: { $ne: 'cancelled' } })
+      .sort({ date: 1, createdAt: -1 });
+    res.json({ success: true, data: rows.map((r) => r.toJSON()) });
+  })
+);
+
+// POST /api/vehicles/:id/bookings (prevents double-booking same date!)
+router.post(
+  '/:id/bookings',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const schema = z.object({
+      date: z.string().min(10),
+      partyName: z.string().min(1),
+      mobile: z.string().nullable().optional(),
+      siteLocation: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const conflict = await VehicleBooking.findOne({
+      vehicleId: vehicle._id,
+      date: data.date,
+      status: 'booked',
+    });
+    if (conflict) {
+      return res.status(409).json({
+        success: false,
+        error: `यह गाड़ी ${data.date} को पहले से "${conflict.partyName}" के लिए बुक है!`,
+      });
+    }
+    const created = await VehicleBooking.create({
+      vehicleId: vehicle._id,
+      date: data.date,
+      partyName: data.partyName.trim(),
+      mobile: data.mobile?.trim() || undefined,
+      siteLocation: data.siteLocation?.trim() || undefined,
+      notes: data.notes?.trim() || undefined,
+      createdBy: req.user.id,
+    });
+    await logAudit({
+      user: req.user,
+      action: 'CREATE',
+      entityType: 'vehicle_booking',
+      entityId: created._id,
+      summary: `Booked ${vehicle.name} on ${data.date} for ${created.partyName}`,
+    });
+    res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// DELETE /api/vehicles/:id/bookings/:bookingId
+router.delete(
+  '/:id/bookings/:bookingId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const deleted = await VehicleBooking.findOneAndDelete({
+      _id: req.params.bookingId,
+      vehicleId: req.params.id,
+    });
+    if (!deleted) return res.status(404).json({ success: false, error: 'Booking not found' });
+    res.json({ success: true, message: 'Booking cancelled' });
   })
 );
 

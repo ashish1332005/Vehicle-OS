@@ -20,6 +20,8 @@ const partySchema = z.object({
   address: z.string().nullable().optional(),
   gstNo: z.string().nullable().optional(),
   openingBalance: z.number().default(0),
+  followUpDate: z.string().nullable().optional(),
+  followUpNote: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
 });
 

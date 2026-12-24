@@ -80,6 +80,8 @@ const partySchema = new Schema(
     address: String,
     gstNo: String,
     openingBalance: { type: Number, default: 0 },
+    followUpDate: String,
+    followUpNote: String,
     notes: String,
   },
   { timestamps: true }
@@ -418,3 +420,19 @@ const trashItemSchema = new Schema(
 );
 
 export const TrashItem = mongoose.model('TrashItem', trashItemSchema);
+
+const vehicleBookingSchema = new Schema(
+  {
+    vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true, index: true },
+    date: { type: String, required: true, index: true },
+    partyName: { type: String, required: true },
+    mobile: String,
+    siteLocation: String,
+    notes: String,
+    status: { type: String, enum: ['booked', 'completed', 'cancelled'], default: 'booked' },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const VehicleBooking = mongoose.model('VehicleBooking', vehicleBookingSchema);

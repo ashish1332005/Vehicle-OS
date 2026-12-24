@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Vehicle, Driver, CreditPart, Setting } from '../models/index.js';
+import { Vehicle, Driver, CreditPart, Party, Setting } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { getMessages } from '../config/i18n.js';
@@ -20,13 +20,14 @@ export async function collectAllAlerts(lang = 'hi') {
   const expiryThreshold = Number(sMap.doc_expiry_alert_days || 15);
   const serviceBuffer = Number(sMap.service_alert_buffer_hours || 25);
 
-  const [vehicles, drivers, pendingParts] = await Promise.all([
+  const [vehicles, drivers, pendingParts, followUpParties] = await Promise.all([
     Vehicle.find({ status: { $ne: 'inactive' } }),
     Driver.find({ isActive: true, licenseExpiry: { $ne: null } }),
     CreditPart.find({ status: 'pending_bill' })
       .populate('vehicleId', 'name')
       .populate('driverId', 'name')
       .sort({ date: 1 }),
+    Party.find({ followUpDate: { $exists: true, $nin: [null, ''] } }).select('name village mobile followUpDate followUpNote'),
   ]);
 
   for (const v of vehicles) {
@@ -92,6 +93,22 @@ export async function collectAllAlerts(lang = 'hi') {
         title: `Driver: ${d.name}`,
         message: `${msg.docExpiring} - License (${days < 0 ? `Expired ${Math.abs(days)}d ago` : `Expires in ${days}d on ${d.licenseExpiry}`})`,
         meta: { licenseNo: d.licenseNo, expiryDate: d.licenseExpiry, daysRemaining: days },
+      });
+    }
+  }
+
+  for (const p of followUpParties) {
+    if (!p.followUpDate) continue;
+    const days = daysUntil(p.followUpDate);
+    if (days !== null && days <= 1) {
+      alerts.push({
+        type: 'payment_followup',
+        severity: days < 0 ? 'critical' : 'warning',
+        entityType: 'party',
+        entityId: String(p._id),
+        title: `भुगतान तकादा: ${p.name}`,
+        message: `${p.village ? `${p.village} • ` : ''}${days < 0 ? `${Math.abs(days)} दिन ओवरड्यू` : days === 0 ? 'आज पेमेंट तारीख' : 'कल पेमेंट तारीख'}${p.followUpNote ? ` (${p.followUpNote})` : ''}`,
+        meta: { followUpDate: p.followUpDate, mobile: p.mobile, daysRemaining: days },
       });
     }
   }
