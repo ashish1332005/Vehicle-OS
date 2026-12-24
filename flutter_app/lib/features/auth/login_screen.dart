@@ -28,8 +28,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _checkBiometric() async {
     final supported = await BiometricService.isSupported();
-    final saved = await BiometricService.hasSavedBiometric();
-    if (mounted) setState(() => _bioAvailable = supported && saved);
+    if (mounted) setState(() => _bioAvailable = supported);
   }
 
   @override
@@ -207,12 +206,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size(double.infinity, 56),
-                            side: const BorderSide(color: AppColors.success, width: 1.5),
+                            side: const BorderSide(color: AppColors.success, width: 1.8),
                           ),
                           icon: const Icon(Icons.fingerprint, color: AppColors.success, size: 30),
                           label: const Text(
                             'फिंगरप्रिंट से लॉगिन करें',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.success),
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.success),
                           ),
                           onPressed: auth.loading ? null : _fingerprintLogin,
                         ),

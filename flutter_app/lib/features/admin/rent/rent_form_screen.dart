@@ -8,19 +8,72 @@ import '../../../models/rent_model.dart';
 
 class _RentLineItem {
   String itemType;
+  final TextEditingController hoursCtrl;
+  final TextEditingController minsCtrl;
   final TextEditingController qtyCtrl;
   final TextEditingController rateCtrl;
 
   _RentLineItem({
     required this.itemType,
+    String hours = '1',
+    String mins = '0',
     String qty = '1',
-    String rate = '0',
-  })  : qtyCtrl = TextEditingController(text: qty),
+    String rate = '1500',
+  })  : hoursCtrl = TextEditingController(text: hours),
+        minsCtrl = TextEditingController(text: mins),
+        qtyCtrl = TextEditingController(text: qty),
         rateCtrl = TextEditingController(text: rate);
 
-  double get amount => (double.tryParse(qtyCtrl.text) ?? 0) * (double.tryParse(rateCtrl.text) ?? 0);
+  bool get isTimeHourMode =>
+      itemType == 'jcb_hour' || itemType == 'breaker_hour' || itemType == 'per_hour';
+
+  int get totalMinutes {
+    final h = int.tryParse(hoursCtrl.text.trim()) ?? 0;
+    final m = int.tryParse(minsCtrl.text.trim()) ?? 0;
+    return (h * 60) + m;
+  }
+
+  double get amount {
+    final r = double.tryParse(rateCtrl.text.trim()) ?? 0;
+    if (isTimeHourMode) {
+      return ((totalMinutes * r) / 60).roundToDouble();
+    }
+    final q = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+    return (q * r).roundToDouble();
+  }
+
+  String get calculationBreakdown {
+    final r = double.tryParse(rateCtrl.text.trim()) ?? 0;
+    if (isTimeHourMode) {
+      final mins = totalMinutes;
+      final perMin = r / 60;
+      return '$mins मिनट × ₹${perMin.toStringAsFixed(2)}/मिनट = ₹${amount.toStringAsFixed(0)}';
+    }
+    return '${qtyCtrl.text} × ₹${r.toStringAsFixed(0)} = ₹${amount.toStringAsFixed(0)}';
+  }
+
+  Map<String, dynamic> toApiMap() {
+    final r = double.tryParse(rateCtrl.text.trim()) ?? 0;
+    if (isTimeHourMode) {
+      final mins = totalMinutes;
+      return {
+        'itemType': itemType == 'breaker_hour' ? 'breaker_minute' : 'jcb_minute',
+        'label': '${mins ~/ 60} घं ${mins % 60} मि',
+        'quantity': mins > 0 ? mins : 1,
+        'rate': r / 60,
+      };
+    }
+    return {
+      'itemType': itemType,
+      'label': itemType.replaceAll('_', ' '),
+      'quantity': double.tryParse(qtyCtrl.text.trim()) ?? 1,
+      'rate': r,
+    };
+  }
 
   void dispose() {
+    hoursCtrl.dispose();
+    minsCtrl.dispose();
     qtyCtrl.dispose();
     rateCtrl.dispose();
   }
@@ -46,12 +99,11 @@ class _RentFormScreenState extends State<RentFormScreen> {
   bool _saving = false;
 
   static const _itemTypes = [
-    ('jcb_hour', 'JCB घंटे (Hours)'),
-    ('jcb_minute', 'JCB मिनट (Minutes)'),
-    ('breaker_hour', 'Breaker घंटे'),
-    ('breaker_minute', 'Breaker मिनट'),
+    ('jcb_hour', 'JCB (घंटे + मिनट)'),
+    ('breaker_hour', 'Breaker (घंटे + मिनट)'),
+    ('jcb_minute', 'JCB मिनट (Direct)'),
+    ('breaker_minute', 'Breaker मिनट (Direct)'),
     ('per_trip', 'फेरा (Trip)'),
-    ('per_hour', 'अन्य घंटा (Per Hour)'),
   ];
 
   double get _grandTotal => _items.fold(0, (s, it) => s + it.amount);
@@ -66,20 +118,47 @@ class _RentFormScreenState extends State<RentFormScreen> {
     _dateCtrl = TextEditingController(text: r?.date ?? DateFormat('yyyy-MM-dd').format(DateTime.now()));
     _locCtrl = TextEditingController(text: r?.location ?? '');
     _notesCtrl = TextEditingController(text: r?.notes ?? '');
+
     if (r != null && r.items.isNotEmpty) {
       for (final it in r.items) {
+        final type = it['itemType']?.toString() ?? 'jcb_hour';
+        final qty = (it['quantity'] as num?)?.toDouble() ?? 1;
+        final rate = (it['rate'] as num?)?.toDouble() ?? 0;
+        if (type == 'jcb_minute' || type == 'breaker_minute') {
+          final mins = qty.round();
+          _items.add(_RentLineItem(
+            itemType: type == 'breaker_minute' ? 'breaker_hour' : 'jcb_hour',
+            hours: (mins ~/ 60).toString(),
+            mins: (mins % 60).toString(),
+            rate: (rate * 60).round().toString(),
+          ));
+        } else {
+          _items.add(_RentLineItem(
+            itemType: type,
+            qty: qty.toString(),
+            rate: rate.toString(),
+          ));
+        }
+      }
+    } else if (r != null) {
+      final isHr = r.billingMode == 'per_hour' || r.billingMode == 'jcb_hour' || r.billingMode == 'breaker_hour';
+      if (isHr) {
+        final totalMins = (r.quantity * 60).round();
         _items.add(_RentLineItem(
-          itemType: it['itemType']?.toString() ?? 'jcb_hour',
-          qty: (it['quantity'] ?? 1).toString(),
-          rate: (it['rate'] ?? 0).toString(),
+          itemType: r.billingMode == 'breaker_hour' ? 'breaker_hour' : 'jcb_hour',
+          hours: (totalMins ~/ 60).toString(),
+          mins: (totalMins % 60).toString(),
+          rate: r.rate.round().toString(),
+        ));
+      } else {
+        _items.add(_RentLineItem(
+          itemType: r.billingMode,
+          qty: r.quantity.toString(),
+          rate: r.rate.toString(),
         ));
       }
     } else {
-      _items.add(_RentLineItem(
-        itemType: r?.billingMode ?? 'jcb_hour',
-        qty: (r?.quantity ?? 1).toString(),
-        rate: (r?.rate ?? 1100).toString(),
-      ));
+      _items.add(_RentLineItem(itemType: 'jcb_hour', hours: '1', mins: '0', rate: '1500'));
     }
   }
 
@@ -103,14 +182,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
     }
     setState(() => _saving = true);
     try {
-      final serializedItems = _items
-          .map((it) => {
-                'itemType': it.itemType,
-                'quantity': double.tryParse(it.qtyCtrl.text) ?? 1,
-                'rate': double.tryParse(it.rateCtrl.text) ?? 0,
-              })
-          .toList();
-
+      final serializedItems = _items.map((it) => it.toApiMap()).toList();
       final body = {
         'date': _dateCtrl.text.trim(),
         'vehicleId': _vehicleId,
@@ -118,7 +190,9 @@ class _RentFormScreenState extends State<RentFormScreen> {
         'driverId': _driverId,
         'billingMode': _items.length > 1 ? 'multi_item' : _items.first.itemType,
         'items': serializedItems,
-        'quantity': double.tryParse(_items.first.qtyCtrl.text) ?? 1,
+        'quantity': _items.first.isTimeHourMode
+            ? _items.first.totalMinutes
+            : (double.tryParse(_items.first.qtyCtrl.text) ?? 1),
         'rate': double.tryParse(_items.first.rateCtrl.text) ?? 0,
         'location': _locCtrl.text.trim().isEmpty ? null : _locCtrl.text.trim(),
         'notes': _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
@@ -155,7 +229,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: [
             DropdownButtonFormField<String>(
               value: _vehicleId,
@@ -168,7 +242,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
                 final matches = data.vehicles.where((e) => e.id == v);
                 final veh = matches.isEmpty ? null : matches.first;
                 if (veh != null && widget.rent == null && _items.isNotEmpty) {
-                  _items.first.rateCtrl.text = veh.defaultHourlyRate.toString();
+                  _items.first.rateCtrl.text = veh.defaultHourlyRate.round().toString();
                   setState(() {});
                 }
               },
@@ -196,34 +270,33 @@ class _RentFormScreenState extends State<RentFormScreen> {
             TextFormField(controller: _dateCtrl, decoration: const InputDecoration(labelText: 'तारीख (YYYY-MM-DD)')),
             const SizedBox(height: 16),
 
-            // Multi-item Billing Section (JCB Hours, Minutes, Breaker Hours/Min, Trip)
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('काम का विवरण (Multi-Item Billing)',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                const Text('काम व सही समय हिसाब', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
                 TextButton.icon(
                   icon: const Icon(Icons.add_circle_outline, size: 18),
                   label: const Text('आइटम जोड़ें'),
                   onPressed: () {
-                    setState(() => _items.add(_RentLineItem(itemType: 'breaker_hour', qty: '1', rate: '1500')));
+                    setState(() => _items.add(_RentLineItem(itemType: 'breaker_hour', hours: '1', mins: '0', rate: '1500')));
                   },
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             ..._items.asMap().entries.map((entry) {
               final idx = entry.key;
               final it = entry.value;
               return Container(
-                margin: const EdgeInsets.only(bottom: 10),
+                margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppColors.card,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppColors.border),
                 ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
@@ -250,29 +323,70 @@ class _RentFormScreenState extends State<RentFormScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: it.qtyCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'मात्रा (Qty)'),
-                            onChanged: (_) => setState(() {}),
+                    if (it.isTimeHourMode)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: it.hoursCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'घंटे (Hours)'),
+                              onChanged: (_) => setState(() {}),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: it.rateCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'रेट (₹)'),
-                            onChanged: (_) => setState(() {}),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextFormField(
+                              controller: it.minsCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'मिनट (Minutes)'),
+                              onChanged: (_) => setState(() {}),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text('₹${it.amount.toStringAsFixed(0)}',
-                            style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.success)),
-                      ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextFormField(
+                              controller: it.rateCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'रेट / घंटा (₹)'),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: it.qtyCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'मात्रा (Qty)'),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: it.rateCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'रेट (₹)'),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryLight,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        it.calculationBreakdown,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.darkNavy),
+                      ),
                     ),
                   ],
                 ),
@@ -284,14 +398,15 @@ class _RentFormScreenState extends State<RentFormScreen> {
               decoration: BoxDecoration(
                 color: AppColors.successLight,
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.success),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('कुल बिल राशि:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  const Text('कुल बिल राशि:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   Text(
-                    '₹${_grandTotal.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.success),
+                    '₹${_grandTotal.toStringAsFixed(0)}',
+                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: AppColors.success),
                   ),
                 ],
               ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/biometric_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/confirm_dialog.dart';
@@ -144,6 +145,57 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ),
             const SizedBox(height: 16),
           ],
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.fingerprint, color: AppColors.primary, size: 22),
+                    SizedBox(width: 8),
+                    Text('फिंगरप्रिंट लॉगिन सेटअप / टेस्ट',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'फोन का फिंगरप्रिंट सेंसर जांचें। अगर एडमिन ने अनुमति दी है, तो लॉगिन स्क्रीन पर सीधे फिंगरप्रिंट से लॉगिन होगा।',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.fingerprint),
+                  label: const Text('फिंगरप्रिंट टेस्ट करें'),
+                  onPressed: () async {
+                    final available = await BiometricService.isAvailable();
+                    if (!available) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('इस फोन में फिंगरप्रिंट सेट नहीं है। फोन की Settings > Security में जाकर फिंगरप्रिंट जोड़ें।'),
+                            backgroundColor: AppColors.warning,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    final ok = await BiometricService.authenticate(reason: 'फिंगरप्रिंट वेरीफाई करें');
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'फिंगरप्रिंट सही काम कर रहा है!'
+                              : 'फिंगरप्रिंट रद्द या अमान्य रहा।'),
+                          backgroundColor: ok ? AppColors.success : AppColors.danger,
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           const AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

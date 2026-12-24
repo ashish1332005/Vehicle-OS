@@ -173,6 +173,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final emailCtrl = TextEditingController(text: u['email']?.toString() ?? '');
     final passCtrl = TextEditingController();
     bool fpEnabled = u['fingerprintEnabled'] != false;
+    bool isActive = u['isActive'] != false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -199,7 +200,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 obscureText: true,
                 decoration: const InputDecoration(labelText: 'नया पासवर्ड (optional)'),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('अकाउंट चालू (Active / Deactive)', style: TextStyle(fontSize: 14)),
+                value: isActive,
+                activeColor: AppColors.success,
+                onChanged: (v) => setD(() => isActive = v),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('फिंगरप्रिंट लॉगिन अनुमति', style: TextStyle(fontSize: 14)),
@@ -226,6 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (emailCtrl.text.trim().isNotEmpty) 'email': emailCtrl.text.trim(),
           if (passCtrl.text.trim().isNotEmpty) 'password': passCtrl.text.trim(),
           'fingerprintEnabled': fpEnabled,
+          'isActive': isActive,
         };
         await ApiClient.patch('/auth/users/${u['id']}', body: body);
         await _load();
@@ -315,8 +324,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         Text('${u['name']} (${u['role'].toString().toUpperCase()})',
                             style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${u['mobile'] ?? '-'} ${u['email'] != null ? '• ${u['email']}' : ''}',
-                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                        Text(
+                          '${u['mobile'] ?? '-'} • ${u['isActive'] == false ? 'DEACTIVE' : 'ACTIVE'} • FP: ${u['fingerprintEnabled'] == false ? 'OFF' : 'ON'}',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        ),
                       ],
                     ),
                   ),

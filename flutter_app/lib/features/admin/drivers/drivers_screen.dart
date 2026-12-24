@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
+import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/status_badge.dart';
@@ -8,30 +9,73 @@ import 'attendance_screen.dart';
 import 'driver_form_screen.dart';
 import 'salary_screen.dart';
 
-class DriversScreen extends StatelessWidget {
+class DriversScreen extends StatefulWidget {
   const DriversScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final data = context.watch<AppDataProvider>();
+  State<DriversScreen> createState() => _DriversScreenState();
+}
 
+class _DriversScreenState extends State<DriversScreen> {
+  List<dynamic> _allDrivers = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAllDrivers();
+  }
+
+  Future<void> _loadAllDrivers() async {
+    setState(() => _loading = true);
+    try {
+      final res = await ApiClient.get('/drivers', query: {'activeOnly': 'false'});
+      _allDrivers = res['data'] as List<dynamic>? ?? [];
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _toggleActive(Map<String, dynamic> d, bool value) async {
+    try {
+      await ApiClient.put('/drivers/${d['id']}', body: {'isActive': value});
+      await _loadAllDrivers();
+      await context.read<AppDataProvider>().loadDrivers();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(value ? '${d['name']} Active हो गया!' : '${d['name']} Deactive हो गया!'),
+            backgroundColor: value ? AppColors.success : AppColors.warning,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(14),
             child: Wrap(
-              spacing: 10,
-              runSpacing: 10,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(minimumSize: const Size(150, 48)),
+                  style: ElevatedButton.styleFrom(minimumSize: const Size(140, 48)),
                   icon: const Icon(Icons.person_add),
                   label: const Text('ड्राइवर जोड़ें'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const DriverFormScreen()),
-                  ),
+                  onPressed: () async {
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => const DriverFormScreen()));
+                    await _loadAllDrivers();
+                  },
                 ),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.checklist),
@@ -53,51 +97,61 @@ class DriversScreen extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: RefreshIndicator(
-              onRefresh: () => data.loadDrivers(),
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: data.drivers.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (ctx, i) {
-                  final d = data.drivers[i];
-                  return AppCard(
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: AppColors.darkNavy,
-                          child: Text(
-                            d.name.isNotEmpty ? d.name[0].toUpperCase() : 'D',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : RefreshIndicator(
+                    onRefresh: _loadAllDrivers,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+                      itemCount: _allDrivers.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, i) {
+                        final d = Map<String, dynamic>.from(_allDrivers[i] as Map);
+                        final isActive = d['isActive'] == true || d['isActive'] == 1;
+                        final name = d['name']?.toString() ?? '-';
+                        return AppCard(
+                          child: Row(
                             children: [
-                              Text(d.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                              Text('${d.mobile ?? "-"} • ${d.assignedVehicleName ?? "No vehicle"}',
-                                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                              Text(
-                                d.salaryType == 'daily_rate'
-                                    ? 'दिहाड़ी: ₹${d.salaryAmount.toStringAsFixed(0)}/दिन'
-                                    : 'मासिक सैलरी: ₹${d.salaryAmount.toStringAsFixed(0)}/महीना',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              CircleAvatar(
+                                backgroundColor: isActive ? AppColors.darkNavy : AppColors.textMuted,
+                                child: Text(
+                                  name.isNotEmpty ? name[0].toUpperCase() : 'D',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                    Text('${d['mobile'] ?? "-"} • ${d['assignedVehicleName'] ?? "No vehicle"}',
+                                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                                    Text(
+                                      d['salaryType'] == 'daily_rate'
+                                          ? 'दिहाड़ी: ₹${d['salaryAmount']}/दिन'
+                                          : 'मासिक सैलरी: ₹${d['salaryAmount']}/महीना',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                children: [
+                                  isActive ? StatusBadge.success('ACTIVE') : StatusBadge.danger('OFF'),
+                                  Switch(
+                                    value: isActive,
+                                    activeColor: AppColors.success,
+                                    onChanged: (val) => _toggleActive(d, val),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ),
-                        if (d.licenseAlert != null)
-                          StatusBadge.warning('LICENSE EXP')
-                        else
-                          StatusBadge.success('ACTIVE'),
-                      ],
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
-            ),
+                  ),
           ),
         ],
       ),
