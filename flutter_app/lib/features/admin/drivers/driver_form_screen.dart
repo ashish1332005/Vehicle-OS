@@ -18,13 +18,16 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   final _salaryCtrl = TextEditingController();
   final _licCtrl = TextEditingController();
   final _licExpCtrl = TextEditingController();
+  final _loginPassCtrl = TextEditingController(text: '1234');
   String _salaryType = 'fixed_monthly';
   String? _vehicleId;
+  bool _createLogin = true;
+  bool _fingerprintEnabled = true;
   bool _saving = false;
 
   @override
   void dispose() {
-    for (final c in [_nameCtrl, _mobileCtrl, _salaryCtrl, _licCtrl, _licExpCtrl]) {
+    for (final c in [_nameCtrl, _mobileCtrl, _salaryCtrl, _licCtrl, _licExpCtrl, _loginPassCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -32,9 +35,19 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_createLogin && _mobileCtrl.text.trim().length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('ऐप लॉगिन बनाने के लिए 10 अंकों का मोबाइल नंबर जरूरी है'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
     try {
-      await ApiClient.post('/drivers', body: {
+      final res = await ApiClient.post('/drivers', body: {
         'name': _nameCtrl.text.trim(),
         'mobile': _mobileCtrl.text.trim().isEmpty ? null : _mobileCtrl.text.trim(),
         'salaryType': _salaryType,
@@ -43,10 +56,31 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
         'licenseExpiry': _licExpCtrl.text.trim().isEmpty ? null : _licExpCtrl.text.trim(),
         'assignedVehicleId': _vehicleId,
       });
+
+      final createdDriverId = (res['data'] as Map?)?['id']?.toString();
+      String msg = 'ड्राइवर जुड़ गया!';
+
+      if (_createLogin && createdDriverId != null && _mobileCtrl.text.trim().isNotEmpty) {
+        try {
+          await ApiClient.post('/auth/users', body: {
+            'name': _nameCtrl.text.trim(),
+            'mobile': _mobileCtrl.text.trim(),
+            'password': _loginPassCtrl.text.trim().isEmpty ? '1234' : _loginPassCtrl.text.trim(),
+            'role': 'driver',
+            'language': 'hi',
+            'driverId': createdDriverId,
+            'fingerprintEnabled': _fingerprintEnabled,
+          });
+          msg = 'ड्राइवर व लॉगिन अकाउंट दोनों बन गए!';
+        } catch (e) {
+          msg = 'ड्राइवर बन गया (लॉगिन त्रुटि: $e)';
+        }
+      }
+
       await context.read<AppDataProvider>().loadDrivers();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ड्राइवर जुड़ गया!'), backgroundColor: AppColors.success),
+          SnackBar(content: Text(msg), backgroundColor: AppColors.success),
         );
         Navigator.pop(context);
       }
@@ -80,7 +114,7 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
             TextFormField(
               controller: _mobileCtrl,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'मोबाइल नंबर'),
+              decoration: const InputDecoration(labelText: 'मोबाइल नंबर * (लॉगिन ID यही होगी)'),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -113,6 +147,52 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
             TextFormField(controller: _licCtrl, decoration: const InputDecoration(labelText: 'ड्राइविंग लाइसेंस नंबर')),
             const SizedBox(height: 12),
             TextFormField(controller: _licExpCtrl, decoration: const InputDecoration(labelText: 'लाइसेंस एक्सपायरी (YYYY-MM-DD)')),
+            const SizedBox(height: 16),
+
+            // Driver Authentication / Login Section
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.primaryLight,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('ऐप लॉगिन एक्सेस दें (Create Login)',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    subtitle: const Text('ड्राइवर मोबाइल नंबर व पासवर्ड/फिंगरप्रिंट से लॉगिन कर सकेगा',
+                        style: TextStyle(fontSize: 12)),
+                    value: _createLogin,
+                    onChanged: (v) => setState(() => _createLogin = v),
+                  ),
+                  if (_createLogin) ...[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _loginPassCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ड्राइवर पासवर्ड / PIN *',
+                        prefixIcon: Icon(Icons.lock_outline),
+                      ),
+                      validator: (v) => _createLogin && (v == null || v.trim().length < 4)
+                          ? 'कम से कम 4 अंक/अक्षर का पासवर्ड डालें'
+                          : null,
+                    ),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('फिंगरप्रिंट लॉगिन अनुमति', style: TextStyle(fontSize: 14)),
+                      value: _fingerprintEnabled,
+                      onChanged: (v) => setState(() => _fingerprintEnabled = v),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: _saving ? null : _save,

@@ -74,6 +74,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _createUserAccount() async {
+    final nameCtrl = TextEditingController();
+    final mobileCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController(text: '1234');
+    String role = 'driver';
+    bool fpEnabled = true;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('नया ड्राइवर / स्टाफ लॉगिन बनाएं'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'नाम *')),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: mobileCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'मोबाइल नंबर *'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'ईमेल (optional)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  decoration: const InputDecoration(labelText: 'पासवर्ड / PIN *'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: role,
+                  decoration: const InputDecoration(labelText: 'रोल (Role)'),
+                  items: const [
+                    DropdownMenuItem(value: 'driver', child: Text('Driver (ड्राइवर)')),
+                    DropdownMenuItem(value: 'operator', child: Text('Operator (ऑपरेटर)')),
+                    DropdownMenuItem(value: 'manager', child: Text('Manager (मैनेजर)')),
+                  ],
+                  onChanged: (v) => setD(() => role = v ?? 'driver'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('फिंगरप्रिंट लॉगिन अनुमति', style: TextStyle(fontSize: 13)),
+                  value: fpEnabled,
+                  onChanged: (v) => setD(() => fpEnabled = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('बनाएं'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty && mobileCtrl.text.trim().length >= 10) {
+      try {
+        await ApiClient.post('/auth/users', body: {
+          'name': nameCtrl.text.trim(),
+          'mobile': mobileCtrl.text.trim(),
+          if (emailCtrl.text.trim().isNotEmpty) 'email': emailCtrl.text.trim(),
+          'password': passCtrl.text.trim().isEmpty ? '1234' : passCtrl.text.trim(),
+          'role': role,
+          'language': 'hi',
+          'fingerprintEnabled': fpEnabled,
+        });
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('नया लॉगिन अकाउंट बन गया!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _editUserCredentials(Map<String, dynamic> u) async {
     final mobileCtrl = TextEditingController(text: u['mobile']?.toString() ?? '');
     final emailCtrl = TextEditingController(text: u['email']?.toString() ?? '');
@@ -191,8 +285,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 18),
-        const Text('स्टाफ / ड्राइवर अकाउंट प्रबंधन (Admin Access)',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Expanded(
+              child: Text('स्टाफ / ड्राइवर अकाउंट प्रबंधन',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(0, 40)),
+              icon: const Icon(Icons.person_add, size: 16),
+              label: const Text('नया लॉगिन', style: TextStyle(fontSize: 13)),
+              onPressed: _createUserAccount,
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         ..._users.map((raw) {
           final u = Map<String, dynamic>.from(raw as Map);

@@ -36,6 +36,7 @@ const createUserSchema = z.object({
   role: z.enum(['owner', 'manager', 'operator', 'driver']).default('operator'),
   language: z.enum(['hi', 'gu', 'en']).default('hi'),
   driverId: z.string().nullable().optional(),
+  fingerprintEnabled: z.boolean().optional(),
 });
 
 function sanitizeUser(u) {
@@ -243,6 +244,7 @@ router.post(
       role: data.role,
       language: data.language,
       driverId: data.driverId || null,
+      fingerprintEnabled: data.fingerprintEnabled !== false,
     });
     const user = sanitizeUser(created);
     await logAudit({
