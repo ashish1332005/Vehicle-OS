@@ -3,9 +3,11 @@ import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../models/party_model.dart';
 
 class PartyFormScreen extends StatefulWidget {
-  const PartyFormScreen({super.key});
+  final PartyModel? party;
+  const PartyFormScreen({super.key, this.party});
 
   @override
   State<PartyFormScreen> createState() => _PartyFormScreenState();
@@ -13,13 +15,25 @@ class PartyFormScreen extends StatefulWidget {
 
 class _PartyFormScreenState extends State<PartyFormScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
-  final _fatherCtrl = TextEditingController();
-  final _casteCtrl = TextEditingController();
-  final _villageCtrl = TextEditingController();
-  final _mobileCtrl = TextEditingController();
-  final _openingCtrl = TextEditingController(text: '0');
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _fatherCtrl;
+  late final TextEditingController _casteCtrl;
+  late final TextEditingController _villageCtrl;
+  late final TextEditingController _mobileCtrl;
+  late final TextEditingController _openingCtrl;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.party;
+    _nameCtrl = TextEditingController(text: p?.name ?? '');
+    _fatherCtrl = TextEditingController(text: p?.fatherName ?? '');
+    _casteCtrl = TextEditingController(text: p?.caste ?? '');
+    _villageCtrl = TextEditingController(text: p?.village ?? '');
+    _mobileCtrl = TextEditingController(text: p?.mobile ?? '');
+    _openingCtrl = TextEditingController(text: (p?.openingBalance ?? 0).toString());
+  }
 
   @override
   void dispose() {
@@ -33,18 +47,26 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await ApiClient.post('/parties', body: {
+      final body = {
         'name': _nameCtrl.text.trim(),
         'fatherName': _fatherCtrl.text.trim().isEmpty ? null : _fatherCtrl.text.trim(),
         'caste': _casteCtrl.text.trim().isEmpty ? null : _casteCtrl.text.trim(),
         'village': _villageCtrl.text.trim().isEmpty ? null : _villageCtrl.text.trim(),
         'mobile': _mobileCtrl.text.trim().isEmpty ? null : _mobileCtrl.text.trim(),
         'openingBalance': double.tryParse(_openingCtrl.text) ?? 0,
-      });
+      };
+      if (widget.party == null) {
+        await ApiClient.post('/parties', body: body);
+      } else {
+        await ApiClient.put('/parties/${widget.party!.id}', body: body);
+      }
       await context.read<AppDataProvider>().loadParties();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('पार्टी सेव हो गई!'), backgroundColor: AppColors.success),
+          SnackBar(
+            content: Text(widget.party == null ? 'पार्टी सेव हो गई!' : 'पार्टी अपडेट हो गई!'),
+            backgroundColor: AppColors.success,
+          ),
         );
         Navigator.pop(context);
       }
@@ -61,8 +83,9 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isEdit = widget.party != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('नई पार्टी जोड़ें')),
+      appBar: AppBar(title: Text(isEdit ? 'पार्टी संपादित करें' : 'नई पार्टी जोड़ें')),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -94,7 +117,7 @@ class _PartyFormScreenState extends State<PartyFormScreen> {
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: _saving ? null : _save,
-              child: Text(_saving ? 'सेव हो रहा है...' : 'पार्टी सेव करें'),
+              child: Text(_saving ? 'सेव हो रहा है...' : (isEdit ? 'अपडेट करें' : 'पार्टी सेव करें')),
             ),
           ],
         ),

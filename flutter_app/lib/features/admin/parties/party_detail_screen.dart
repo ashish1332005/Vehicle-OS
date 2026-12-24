@@ -11,6 +11,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../models/party_model.dart';
+import 'party_form_screen.dart';
 
 class PartyDetailScreen extends StatefulWidget {
   final PartyModel party;
@@ -105,7 +106,22 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_party.name)),
+      appBar: AppBar(
+        title: Text(_party.name),
+        actions: [
+          IconButton(
+            tooltip: 'Edit Party',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => PartyFormScreen(party: _party)),
+              );
+              await _loadLedger();
+            },
+          ),
+        ],
+      ),
       body: _loading
           ? const LoadingView()
           : ListView(

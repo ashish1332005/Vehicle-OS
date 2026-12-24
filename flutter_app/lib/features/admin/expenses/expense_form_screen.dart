@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
@@ -25,6 +27,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   late final TextEditingController _readingCtrl;
   late final TextEditingController _vendorCtrl;
   late final TextEditingController _descCtrl;
+  final _picker = ImagePicker();
+  File? _billPhoto;
   bool _saving = false;
 
   @override
@@ -65,10 +69,22 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         'vendorName': _vendorCtrl.text.trim().isEmpty ? null : _vendorCtrl.text.trim(),
         'description': _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
       };
+      String? expId = widget.expense?.id;
       if (widget.expense == null) {
-        await ApiClient.post('/expenses', body: body);
+        final res = await ApiClient.post('/expenses', body: body);
+        expId = (res['data'] as Map?)?['id']?.toString();
       } else {
         await ApiClient.put('/expenses/${widget.expense!.id}', body: body);
+      }
+      if (_billPhoto != null && expId != null && expId.isNotEmpty) {
+        try {
+          await ApiClient.uploadFile(
+            file: _billPhoto!,
+            entityType: 'expense',
+            entityId: expId,
+            category: 'bill',
+          );
+        } catch (_) {}
       }
       final data = context.read<AppDataProvider>();
       await Future.wait([data.loadExpenses(), data.loadDashboard()]);
@@ -189,6 +205,39 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
             TextFormField(controller: _vendorCtrl, decoration: const InputDecoration(labelText: 'दुकान / पेट्रोल पंप का नाम')),
             const SizedBox(height: 12),
             TextFormField(controller: _descCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'विवरण / नोट्स')),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    label: const Text('बिल फोटो लें'),
+                    onPressed: () async {
+                      final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1280);
+                      if (p != null && mounted) setState(() => _billPhoto = File(p.path));
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('गैलरी'),
+                    onPressed: () async {
+                      final p = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1280);
+                      if (p != null && mounted) setState(() => _billPhoto = File(p.path));
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (_billPhoto != null) ...[
+              const SizedBox(height: 6),
+              const Text('✓ बिल फोटो जुड़ गई (Save करने पर अपलोड होगी)',
+                  style: TextStyle(color: AppColors.success, fontSize: 12, fontWeight: FontWeight.w600)),
+            ],
             const SizedBox(height: 20),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),

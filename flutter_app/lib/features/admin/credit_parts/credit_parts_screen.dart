@@ -80,10 +80,67 @@ class CreditPartsScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _addCreditPart(BuildContext context) async {
+    final shopCtrl = TextEditingController();
+    final itemCtrl = TextEditingController();
+    final vehicles = context.read<AppDataProvider>().vehicles;
+    String? vehicleId;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('नया उधार पार्ट्स जोड़ें'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String?>(
+                value: vehicleId,
+                decoration: const InputDecoration(labelText: 'वाहन'),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('-- सामान्य --')),
+                  ...vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
+                ],
+                onChanged: (v) => setD(() => vehicleId = v),
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: shopCtrl, decoration: const InputDecoration(labelText: 'दुकान का नाम *')),
+              const SizedBox(height: 10),
+              TextField(controller: itemCtrl, decoration: const InputDecoration(labelText: 'सामान विवरण *')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('सेव'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && shopCtrl.text.trim().isNotEmpty && itemCtrl.text.trim().isNotEmpty) {
+      await ApiClient.post('/credit-parts', body: {
+        'vehicleId': vehicleId,
+        'shopName': shopCtrl.text.trim(),
+        'itemDescription': itemCtrl.text.trim(),
+      });
+      await context.read<AppDataProvider>().loadCreditParts();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
     return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('उधार पार्ट्स'),
+        onPressed: () => _addCreditPart(context),
+      ),
       body: data.creditParts.isEmpty
           ? const EmptyState(
               icon: Icons.inventory_2_outlined,

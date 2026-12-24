@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
+import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/status_badge.dart';
@@ -8,13 +10,122 @@ import '../../../models/vehicle_model.dart';
 import '../service/service_form_screen.dart';
 import 'vehicle_form_screen.dart';
 
-class VehicleDetailScreen extends StatelessWidget {
+class VehicleDetailScreen extends StatefulWidget {
   final VehicleModel vehicle;
   const VehicleDetailScreen({super.key, required this.vehicle});
 
   @override
+  State<VehicleDetailScreen> createState() => _VehicleDetailScreenState();
+}
+
+class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
+  Map<String, dynamic>? _monthlyUsage;
+  bool _loadingUsage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMonthlyUsage();
+  }
+
+  Future<void> _loadMonthlyUsage() async {
+    setState(() => _loadingUsage = true);
+    try {
+      final month = DateFormat('yyyy-MM').format(DateTime.now());
+      final res = await ApiClient.get('/vehicles/${widget.vehicle.id}/monthly-usage', query: {'month': month});
+      _monthlyUsage = res['data'] as Map<String, dynamic>?;
+    } catch (_) {}
+    if (mounted) setState(() => _loadingUsage = false);
+  }
+
+  Future<void> _addReading() async {
+    String readingType = 'opening';
+    final hoursCtrl = TextEditingController(text: widget.vehicle.currentHours.toString());
+    final kmCtrl = TextEditingController(text: widget.vehicle.currentKm.toString());
+    final dateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    final notesCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('रीडिंग दर्ज करें (Hour / KM Meter)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: readingType,
+                  decoration: const InputDecoration(labelText: 'रीडिंग प्रकार'),
+                  items: const [
+                    DropdownMenuItem(value: 'opening', child: Text('Opening (महीने की शुरुआती)')),
+                    DropdownMenuItem(value: 'closing', child: Text('Closing (महीने की अंतिम)')),
+                    DropdownMenuItem(value: 'daily', child: Text('Daily (दैनिक रीडिंग)')),
+                  ],
+                  onChanged: (v) => setD(() => readingType = v ?? 'opening'),
+                ),
+                const SizedBox(height: 10),
+                TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'तारीख (YYYY-MM-DD)')),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: hoursCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Hour Meter रीडिंग (घंटे)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: kmCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'KM रीडिंग (वैकल्पिक)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'नोट्स (वैकल्पिक)')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('सेव'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true) {
+      try {
+        await ApiClient.post('/vehicles/${widget.vehicle.id}/readings', body: {
+          'date': dateCtrl.text.trim(),
+          'readingType': readingType,
+          'hoursReading': double.tryParse(hoursCtrl.text),
+          'kmReading': double.tryParse(kmCtrl.text),
+          'notes': notesCtrl.text.trim().isEmpty ? null : notesCtrl.text.trim(),
+        });
+        await _loadMonthlyUsage();
+        await context.read<AppDataProvider>().loadVehicles();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('रीडिंग सेव हो गई!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
+    final vehicle = widget.vehicle;
     final workHistory = data.rentEntries.where((r) => r.vehicleId == vehicle.id).toList();
     final expenseHistory = data.expenses.where((e) => e.vehicleId == vehicle.id).toList();
 
@@ -35,7 +146,7 @@ class VehicleDetailScreen extends StatelessWidget {
           bottom: const TabBar(
             isScrollable: true,
             tabs: [
-              Tab(text: 'जानकारी'),
+              Tab(text: 'जानकारी व रीडिंग'),
               Tab(text: 'काम इतिहास'),
               Tab(text: 'खर्च'),
               Tab(text: 'सर्विस व डॉक्यूमेंट'),
@@ -62,6 +173,43 @@ class VehicleDetailScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // Monthly Opening vs Closing Reading Card
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('मासिक मीटर रीडिंग', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(minimumSize: const Size(0, 38)),
+                            icon: const Icon(Icons.speed, size: 16),
+                            label: const Text('रीडिंग जोड़ें', style: TextStyle(fontSize: 12)),
+                            onPressed: _addReading,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (_loadingUsage)
+                        const LinearProgressIndicator()
+                      else if (_monthlyUsage != null) ...[
+                        Text(
+                          'इस महीने चली: ${_monthlyUsage!['totalHoursRun'] ?? 0} hrs  •  ${_monthlyUsage!['totalKmRun'] ?? 0} km',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.primary),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Opening: ${(_monthlyUsage!['openingReading'] as Map?)?['hoursReading'] ?? '-'} hrs  |  Closing: ${(_monthlyUsage!['closingReading'] as Map?)?['hoursReading'] ?? '-'} hrs',
+                          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
