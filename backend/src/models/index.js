@@ -249,6 +249,20 @@ const timerSessionSchema = new Schema(
     startLng: Number,
     endLat: Number,
     endLng: Number,
+    lastPingAt: String,
+    locationHistory: {
+      type: [
+        new Schema(
+          {
+            lat: { type: Number, required: true },
+            lng: { type: Number, required: true },
+            ts: { type: String, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     notes: String,
   },
   { timestamps: true }

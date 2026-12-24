@@ -26,7 +26,48 @@ function formatTimer(doc) {
   };
 }
 
-// PATCH /api/timers/:id/location - Live GPS ping while driver work is running
+// Haversine distance in meters between two GPS coordinates
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Detect stops where driver stayed within 50m for >= 3 minutes
+function detectStops(points) {
+  const stops = [];
+  if (points.length < 2) return stops;
+
+  let anchor = points[0];
+  let clusterEnd = points[0];
+
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i];
+    const dist = haversineMeters(anchor.lat, anchor.lng, p.lat, p.lng);
+    if (dist <= 50) {
+      clusterEnd = p;
+    } else {
+      const mins = Math.round((new Date(clusterEnd.ts) - new Date(anchor.ts)) / 60000);
+      if (mins >= 3) {
+        stops.push({ lat: anchor.lat, lng: anchor.lng, from: anchor.ts, to: clusterEnd.ts, minutes: mins });
+      }
+      anchor = p;
+      clusterEnd = p;
+    }
+  }
+  const tailMins = Math.round((new Date(clusterEnd.ts) - new Date(anchor.ts)) / 60000);
+  if (tailMins >= 3) {
+    stops.push({ lat: anchor.lat, lng: anchor.lng, from: anchor.ts, to: clusterEnd.ts, minutes: tailMins });
+  }
+  return stops;
+}
+
+// PATCH /api/timers/:id/location - Live GPS ping & breadcrumb trail recording
 router.patch(
   '/:id/location',
   authenticate,
@@ -36,13 +77,72 @@ router.patch(
       lng: z.number(),
     });
     const { lat, lng } = schema.parse(req.body);
+    const ts = new Date().toISOString();
     const updated = await TimerSession.findByIdAndUpdate(
       req.params.id,
-      { endLat: lat, endLng: lng },
+      {
+        endLat: lat,
+        endLng: lng,
+        lastPingAt: ts,
+        $push: { locationHistory: { lat, lng, ts } },
+      },
       { new: true }
     );
     if (!updated) return res.status(404).json({ success: false, error: 'Timer session not found' });
-    res.json({ success: true, lat, lng });
+    res.json({ success: true, lat, lng, ts, pointsCount: updated.locationHistory?.length || 0 });
+  })
+);
+
+// GET /api/timers/:id/route - Full GPS route trail, distance (km), and detected stops
+router.get(
+  '/:id/route',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const doc = await TimerSession.findById(req.params.id)
+      .populate('vehicleId', 'name registrationNo')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village');
+    if (!doc) return res.status(404).json({ success: false, error: 'Timer session not found' });
+
+    const points = [...(doc.locationHistory || [])].map((p) => ({
+      lat: p.lat,
+      lng: p.lng,
+      ts: p.ts,
+    }));
+    if (points.length === 0 && doc.startLat != null && doc.startLng != null) {
+      points.push({ lat: doc.startLat, lng: doc.startLng, ts: doc.startTime });
+    }
+    if (doc.endLat != null && doc.endLng != null) {
+      const last = points[points.length - 1];
+      if (!last || haversineMeters(last.lat, last.lng, doc.endLat, doc.endLng) > 5) {
+        points.push({ lat: doc.endLat, lng: doc.endLng, ts: doc.lastPingAt || doc.endTime || doc.startTime });
+      }
+    }
+
+    let distanceMeters = 0;
+    for (let i = 1; i < points.length; i++) {
+      distanceMeters += haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng);
+    }
+    const stops = detectStops(points);
+
+    res.json({
+      success: true,
+      data: {
+        timerId: String(doc._id),
+        vehicleName: doc.vehicleId?.name || '-',
+        registrationNo: doc.vehicleId?.registrationNo || '',
+        driverName: doc.driverId?.name || '-',
+        driverMobile: doc.driverId?.mobile || null,
+        partyName: doc.partyId?.name || '-',
+        status: doc.status,
+        startTime: doc.startTime,
+        endTime: doc.endTime,
+        distanceKm: round2(distanceMeters / 1000),
+        pointsCount: points.length,
+        points,
+        stops,
+      },
+    });
   })
 );
 
@@ -79,6 +179,8 @@ router.get(
           partyName: t.partyName,
           status: t.status,
           startTime: t.startTime,
+          lastPingAt: t.lastPingAt || t.endTime || t.startTime,
+          pointsCount: Array.isArray(doc.locationHistory) ? doc.locationHistory.length : 0,
           lat,
           lng,
         });
@@ -178,6 +280,11 @@ router.post(
       customerPhotoUrl: data.customerPhotoUrl || undefined,
       startLat: data.startLat ?? undefined,
       startLng: data.startLng ?? undefined,
+      lastPingAt: data.startLat != null ? startTime : undefined,
+      locationHistory:
+        data.startLat != null && data.startLng != null
+          ? [{ lat: data.startLat, lng: data.startLng, ts: startTime }]
+          : [],
       notes: data.notes || undefined,
     });
 
@@ -299,8 +406,15 @@ router.post(
     session.partyId = partyId || null;
     session.rate = rate;
     session.status = newStatus;
-    if (data.endLat != null) session.endLat = data.endLat;
-    if (data.endLng != null) session.endLng = data.endLng;
+    if (data.endLat != null && data.endLng != null) {
+      session.endLat = data.endLat;
+      session.endLng = data.endLng;
+      session.lastPingAt = endTime;
+      session.locationHistory = [
+        ...(session.locationHistory || []),
+        { lat: data.endLat, lng: data.endLng, ts: endTime },
+      ];
+    }
     if (data.notes) session.notes = data.notes;
     await session.save();
 
