@@ -26,6 +26,26 @@ function formatTimer(doc) {
   };
 }
 
+// PATCH /api/timers/:id/location - Live GPS ping while driver work is running
+router.patch(
+  '/:id/location',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      lat: z.number(),
+      lng: z.number(),
+    });
+    const { lat, lng } = schema.parse(req.body);
+    const updated = await TimerSession.findByIdAndUpdate(
+      req.params.id,
+      { endLat: lat, endLng: lng },
+      { new: true }
+    );
+    if (!updated) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    res.json({ success: true, lat, lng });
+  })
+);
+
 // GET /api/timers/map-locations - Latest GPS position for every vehicle (Admin Fleet Map)
 router.get(
   '/map-locations',
@@ -47,14 +67,15 @@ router.get(
     for (const doc of docs) {
       const t = formatTimer(doc);
       if (!latestByVehicle.has(t.vehicleId)) {
-        const lat = t.status === 'running' ? (t.startLat ?? t.endLat) : (t.endLat ?? t.startLat);
-        const lng = t.status === 'running' ? (t.startLng ?? t.endLng) : (t.endLng ?? t.startLng);
+        const lat = t.endLat ?? t.startLat;
+        const lng = t.endLng ?? t.startLng;
         latestByVehicle.set(t.vehicleId, {
           timerId: t.id,
           vehicleId: t.vehicleId,
           vehicleName: t.vehicleName,
           registrationNo: t.registrationNo,
           driverName: t.driverName,
+          driverMobile: doc.driverId?.mobile || null,
           partyName: t.partyName,
           status: t.status,
           startTime: t.startTime,

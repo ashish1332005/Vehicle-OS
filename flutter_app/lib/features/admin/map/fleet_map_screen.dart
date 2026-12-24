@@ -10,7 +10,7 @@ import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 
 /// Live Fleet Map using OpenStreetMap (no paid Google Maps API key required).
-/// Displays GPS pins captured whenever drivers press START / STOP.
+/// Displays live GPS pins & full driver/vehicle/party details on tap.
 class FleetMapScreen extends StatefulWidget {
   const FleetMapScreen({super.key});
 
@@ -38,6 +38,78 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
           .toList();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+  }
+
+  void _showDriverDetails(Map<String, dynamic> p) {
+    final lat = (p['lat'] as num).toDouble();
+    final lng = (p['lng'] as num).toDouble();
+    final mobile = p['driverMobile']?.toString();
+    final isRunning = p['status'] == 'running';
+    final startTime = p['startTime']?.toString() ?? '';
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${p['vehicleName']} (${p['registrationNo'] ?? ''})',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                isRunning ? StatusBadge.success('RUNNING') : StatusBadge.info('STOPPED'),
+              ],
+            ),
+            const Divider(height: 20),
+            Text('ड्राइवर: ${p['driverName'] ?? '-'}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            if (mobile != null && mobile.isNotEmpty)
+              Text('मोबाइल: $mobile', style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+            Text('पार्टी: ${p['partyName'] ?? '-'}', style: const TextStyle(fontSize: 15)),
+            if (startTime.length >= 16)
+              Text('शुरू समय: ${startTime.substring(0, 16).replaceAll('T', ' ')}',
+                  style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+            Text('GPS: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                if (mobile != null && mobile.isNotEmpty) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50)),
+                      icon: const Icon(Icons.call, color: AppColors.success),
+                      label: const Text('कॉल करें'),
+                      onPressed: () => launchUrl(Uri.parse('tel:$mobile')),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(minimumSize: const Size(0, 50)),
+                    icon: const Icon(Icons.navigation),
+                    label: const Text('Google Maps'),
+                    onPressed: () => launchUrl(
+                      Uri.parse('https://www.google.com/maps?q=$lat,$lng'),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -80,10 +152,7 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
                     width: 48,
                     height: 48,
                     child: GestureDetector(
-                      onTap: () {
-                        final uri = Uri.parse('https://www.google.com/maps?q=$lat,$lng');
-                        launchUrl(uri, mode: LaunchMode.externalApplication);
-                      },
+                      onTap: () => _showDriverDetails(p),
                       child: Container(
                         decoration: BoxDecoration(
                           color: isRunning ? AppColors.success : AppColors.primary,
@@ -110,14 +179,9 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
               itemBuilder: (ctx, i) {
                 final p = _pins[i];
                 final isRunning = p['status'] == 'running';
-                final lat = (p['lat'] as num).toDouble();
-                final lng = (p['lng'] as num).toDouble();
                 return AppCard(
                   padding: const EdgeInsets.all(12),
-                  onTap: () => launchUrl(
-                    Uri.parse('https://www.google.com/maps?q=$lat,$lng'),
-                    mode: LaunchMode.externalApplication,
-                  ),
+                  onTap: () => _showDriverDetails(p),
                   child: Row(
                     children: [
                       Icon(Icons.location_on,

@@ -26,6 +26,7 @@ class DriverHomeScreen extends StatefulWidget {
 
 class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Timer? _ticker;
+  Timer? _gpsPingTicker;
   Duration _elapsed = Duration.zero;
   bool _busy = false;
   bool _isOnline = true;
@@ -36,12 +37,31 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     super.initState();
     _checkOffline();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _updateElapsed());
+    // Send live GPS location to Admin Map every 30 seconds while machine is running
+    _gpsPingTicker = Timer.periodic(const Duration(seconds: 30), (_) => _sendLiveGpsPing());
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _gpsPingTicker?.cancel();
     super.dispose();
+  }
+
+  Future<void> _sendLiveGpsPing() async {
+    if (!mounted) return;
+    final data = context.read<AppDataProvider>();
+    final driverId = context.read<AuthProvider>().user?.driverId;
+    final active = _myActiveTimer(data, driverId);
+    if (active == null) return;
+    final coords = await LocationService.getCurrentCoords();
+    if (coords == null) return;
+    try {
+      await ApiClient.patch('/timers/${active.id}/location', body: {
+        'lat': coords['lat'],
+        'lng': coords['lng'],
+      });
+    } catch (_) {}
   }
 
   Future<void> _checkOffline() async {
