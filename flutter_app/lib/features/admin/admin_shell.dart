@@ -1,25 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/language_switcher.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../auth/user_profile_screen.dart';
-import 'notifications/notifications_screen.dart';
+import 'calendar/calendar_attachments_screen.dart';
 import 'credit_parts/credit_parts_screen.dart';
 import 'dashboard/admin_dashboard_screen.dart';
 import 'drivers/drivers_screen.dart';
 import 'expenses/expenses_screen.dart';
+import 'ledger/day_ledger_screen.dart';
+import 'map/fleet_map_screen.dart';
+import 'notifications/notifications_screen.dart';
 import 'parties/parties_screen.dart';
 import 'rent/rent_list_screen.dart';
 import 'reports/reports_screen.dart';
 import 'service/service_screen.dart';
 import 'settings/settings_screen.dart';
 import 'timer/live_timer_screen.dart';
-import 'map/fleet_map_screen.dart';
-import 'calendar/calendar_attachments_screen.dart';
-import 'ledger/day_ledger_screen.dart';
 import 'vehicles/vehicles_list_screen.dart';
 
 class AdminNavItem {
@@ -37,6 +39,10 @@ class AdminShell extends StatefulWidget {
 
 class _AdminShellState extends State<AdminShell> {
   int _selectedIndex = 0;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  // Mobile bottom navigation maps to the 4 most important daily modules + "More" drawer
+  static const List<int> _bottomScreenIndices = [0, 1, 3, 9];
 
   @override
   void initState() {
@@ -50,6 +56,33 @@ class _AdminShellState extends State<AdminShell> {
     setState(() => _selectedIndex = index);
   }
 
+  int get _currentBottomIndex {
+    final pos = _bottomScreenIndices.indexOf(_selectedIndex);
+    return pos >= 0 ? pos : 4; // Highlight "अधिक" when viewing secondary screen
+  }
+
+  Future<void> _handleBack() async {
+    if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
+    if (_selectedIndex != 0) {
+      setState(() => _selectedIndex = 0);
+      return;
+    }
+    final exit = await showConfirmDialog(
+      context,
+      title: 'ऐप बंद करें?',
+      message: 'क्या आप Vehicle OS से बाहर निकलना चाहते हैं?',
+      confirmText: 'हाँ, बंद करें',
+      cancelText: 'नहीं',
+      confirmColor: AppColors.danger,
+    );
+    if (exit) {
+      await SystemNavigator.pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -59,7 +92,7 @@ class _AdminShellState extends State<AdminShell> {
 
     final navItems = [
       AdminNavItem(s.dashboard, Icons.dashboard_outlined),
-      AdminNavItem('रोज़ खाता (Day Ledger)', Icons.menu_book_outlined),
+      AdminNavItem('रोज़ खाता', Icons.menu_book_outlined),
       AdminNavItem(s.vehicles, Icons.agriculture_outlined),
       AdminNavItem(s.rent, Icons.receipt_long_outlined),
       AdminNavItem(s.liveTimer, Icons.timer_outlined),
@@ -92,116 +125,120 @@ class _AdminShellState extends State<AdminShell> {
     ];
 
     final sidebar = Container(
-      width: 256,
+      width: 260,
       color: AppColors.darkNavy,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
-            alignment: Alignment.centerLeft,
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: AppColors.warning,
-                    borderRadius: BorderRadius.circular(10),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+              alignment: Alignment.centerLeft,
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.construction, color: AppColors.darkNavy, size: 24),
                   ),
-                  child: const Icon(Icons.construction, color: AppColors.darkNavy, size: 22),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'FleetManager',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 18,
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Vehicle OS',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 19),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const Divider(color: Colors.white12, height: 1),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-              itemCount: navItems.length,
-              itemBuilder: (ctx, i) {
-                final active = i == _selectedIndex;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Material(
-                    color: active ? AppColors.primary : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
+            const Divider(color: Colors.white12, height: 1),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                itemCount: navItems.length,
+                itemBuilder: (ctx, i) {
+                  final active = i == _selectedIndex;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Material(
+                      color: active ? AppColors.primary : Colors.transparent,
                       borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        _navigate(i);
-                        if (!isDesktop) Navigator.pop(ctx);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                        child: Row(
-                          children: [
-                            Icon(
-                              navItems[i].icon,
-                              color: active ? Colors.white : Colors.white70,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                navItems[i].label,
-                                style: TextStyle(
-                                  color: active ? Colors.white : Colors.white70,
-                                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                  fontSize: 14,
-                                ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          _navigate(i);
+                          if (!isDesktop && Navigator.canPop(ctx)) Navigator.pop(ctx);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                          child: Row(
+                            children: [
+                              Icon(
+                                navItems[i].icon,
+                                color: active ? AppColors.darkNavy : Colors.white70,
+                                size: 20,
                               ),
-                            ),
-                            if (i == 11 && data.pendingCreditParts.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppColors.warning,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
+                              const SizedBox(width: 12),
+                              Expanded(
                                 child: Text(
-                                  '${data.pendingCreditParts.length}',
-                                  style: const TextStyle(
-                                    color: AppColors.darkNavy,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                                  navItems[i].label,
+                                  style: TextStyle(
+                                    color: active ? AppColors.darkNavy : Colors.white70,
+                                    fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                                    fontSize: 14,
                                   ),
                                 ),
                               ),
-                          ],
+                              if (i == 11 && data.pendingCreditParts.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.danger,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '${data.pendingCreditParts.length}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-          const Divider(color: Colors.white12, height: 1),
-          ListTile(
-            leading: const Icon(Icons.logout, color: Colors.white70),
-            title: Text(s.logout, style: const TextStyle(color: Colors.white70)),
-            onTap: () => auth.logout(),
-          ),
-        ],
+            const Divider(color: Colors.white12, height: 1),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.white70),
+              title: Text(s.logout, style: const TextStyle(color: Colors.white70)),
+              onTap: () => auth.logout(),
+            ),
+          ],
+        ),
       ),
     );
 
     final topBar = AppBar(
       title: Text(
         navItems[_selectedIndex].label,
-        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
       ),
+      leading: (!isDesktop && _selectedIndex != 0)
+          ? IconButton(
+              icon: const Icon(Icons.arrow_back),
+              onPressed: () => setState(() => _selectedIndex = 0),
+            )
+          : null,
       actions: [
         IconButton(
           tooltip: 'Notifications',
@@ -225,33 +262,100 @@ class _AdminShellState extends State<AdminShell> {
           ),
           icon: const Icon(Icons.account_circle_outlined),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
       ],
     );
 
     if (isDesktop) {
-      return Scaffold(
-        body: Row(
-          children: [
-            sidebar,
-            Expanded(
-              child: Column(
-                children: [
-                  topBar,
-                  const Divider(height: 1),
-                  Expanded(child: screens[_selectedIndex]),
-                ],
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _handleBack();
+        },
+        child: Scaffold(
+          key: _scaffoldKey,
+          body: Row(
+            children: [
+              sidebar,
+              Expanded(
+                child: Column(
+                  children: [
+                    topBar,
+                    const Divider(height: 1),
+                    Expanded(child: screens[_selectedIndex]),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
-    return Scaffold(
-      appBar: topBar,
-      drawer: Drawer(child: sidebar),
-      body: screens[_selectedIndex],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: topBar,
+        drawer: Drawer(child: sidebar),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: screens[_selectedIndex],
+        ),
+        bottomNavigationBar: Container(
+          decoration: const BoxDecoration(
+            color: AppColors.card,
+            border: Border(top: BorderSide(color: AppColors.border, width: 1)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: NavigationBar(
+              selectedIndex: _currentBottomIndex,
+              height: 66,
+              backgroundColor: AppColors.card,
+              indicatorColor: AppColors.primaryLight,
+              onDestinationSelected: (idx) {
+                if (idx == 4) {
+                  _scaffoldKey.currentState?.openDrawer();
+                } else {
+                  _navigate(_bottomScreenIndices[idx]);
+                }
+              },
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.dashboard_outlined),
+                  selectedIcon: const Icon(Icons.dashboard, color: AppColors.darkNavy),
+                  label: s.dashboard,
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.menu_book_outlined),
+                  selectedIcon: Icon(Icons.menu_book, color: AppColors.darkNavy),
+                  label: 'रोज़ खाता',
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  selectedIcon: const Icon(Icons.receipt_long, color: AppColors.darkNavy),
+                  label: s.rent,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.people_outline),
+                  selectedIcon: const Icon(Icons.people, color: AppColors.darkNavy),
+                  label: s.parties,
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.menu),
+                  selectedIcon: Icon(Icons.menu_open, color: AppColors.darkNavy),
+                  label: 'अधिक',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
