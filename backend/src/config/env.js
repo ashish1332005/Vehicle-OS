@@ -25,4 +25,7 @@ export const env = {
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
   DEFAULT_UPI_ID: process.env.DEFAULT_UPI_ID || 'business@upi',
   DEFAULT_UPI_NAME: process.env.DEFAULT_UPI_NAME || 'Vehicle Machinery Rental',
+  CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || '',
+  CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || '',
+  CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || '',
 };

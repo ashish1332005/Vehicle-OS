@@ -226,7 +226,8 @@ class _CalendarAttachmentsScreenState extends State<CalendarAttachmentsScreen> {
               else
                 ...selectedItems.map((raw) {
                   final a = Map<String, dynamic>.from(raw as Map);
-                  final url = '${ApiConfig.baseUrl}${a['url']}';
+                  final rawUrl = a['url']?.toString() ?? '';
+                  final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: AppCard(

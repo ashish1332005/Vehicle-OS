@@ -1,4 +1,7 @@
+import fs from 'fs';
 import { Router } from 'express';
+import { v2 as cloudinary } from 'cloudinary';
+import { env } from '../config/env.js';
 import { Attachment } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
@@ -8,7 +11,20 @@ import { currentMonthStr, getMonthRange, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
-// POST /api/uploads - Upload photo/bill/document attached to any date/entity
+const hasCloudinary = Boolean(
+  env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
+);
+
+if (hasCloudinary) {
+  cloudinary.config({
+    cloud_name: env.CLOUDINARY_CLOUD_NAME,
+    api_key: env.CLOUDINARY_API_KEY,
+    api_secret: env.CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+}
+
+// POST /api/uploads - Uploads to Cloudinary when configured, falls back to local disk
 router.post(
   '/',
   authenticate,
@@ -23,14 +39,29 @@ router.post(
     const date = String(req.body.date || todayStr()).trim();
     const title = req.body.title ? String(req.body.title).trim() : req.file.originalname;
     const notes = req.body.notes ? String(req.body.notes).trim() : undefined;
-    const url = `/uploads/${req.file.filename}`;
+
+    let url = `/uploads/${req.file.filename}`;
+    let fileName = req.file.filename;
+
+    if (hasCloudinary) {
+      const resourceType = req.file.mimetype === 'application/pdf' ? 'raw' : 'image';
+      const uploaded = await cloudinary.uploader.upload(req.file.path, {
+        folder: `vehicle-os/${entityType}`,
+        resource_type: resourceType,
+      });
+      url = uploaded.secure_url;
+      fileName = uploaded.public_id;
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch (_) {}
+    }
 
     const created = await Attachment.create({
       entityType,
       entityId,
       date,
       title,
-      fileName: req.file.filename,
+      fileName,
       originalName: req.file.originalname,
       mimeType: req.file.mimetype,
       size: req.file.size,
@@ -45,14 +76,14 @@ router.post(
       action: 'UPLOAD',
       entityType,
       entityId,
-      summary: `Uploaded ${category} attachment (${title}) on ${date}`,
+      summary: `Uploaded ${category} attachment (${title}) on ${date}${hasCloudinary ? ' [Cloudinary]' : ''}`,
       newData: created.toJSON(),
     });
-    res.status(201).json({ success: true, data: created.toJSON() });
+    res.status(201).json({ success: true, storage: hasCloudinary ? 'cloudinary' : 'local', data: created.toJSON() });
   })
 );
 
-// GET /api/uploads/calendar?month=YYYY-MM - Group attachments by date for Calendar view
+// GET /api/uploads/calendar?month=YYYY-MM
 router.get(
   '/calendar',
   authenticate,
