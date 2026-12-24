@@ -9,6 +9,7 @@ class TimerModel {
   final String? partyName;
   final String startTime;
   final String? endTime;
+  final int? durationMinutes;
   final double? durationHours;
   final int tripsCount;
   final double? startReadingHours;
@@ -34,6 +35,7 @@ class TimerModel {
     this.partyName,
     required this.startTime,
     this.endTime,
+    this.durationMinutes,
     this.durationHours,
     this.tripsCount = 1,
     this.startReadingHours,
@@ -51,6 +53,13 @@ class TimerModel {
 
   bool get isRunning => status == 'running';
 
+  String get formattedDuration {
+    final mins = durationMinutes ?? ((durationHours ?? 0) * 60).round();
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return '$h घं $m मि';
+  }
+
   factory TimerModel.fromJson(Map<String, dynamic> json) {
     return TimerModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
@@ -63,6 +72,7 @@ class TimerModel {
       partyName: json['partyName']?.toString(),
       startTime: json['startTime']?.toString() ?? '',
       endTime: json['endTime']?.toString(),
+      durationMinutes: (json['durationMinutes'] as num?)?.toInt(),
       durationHours: (json['durationHours'] as num?)?.toDouble(),
       tripsCount: (json['tripsCount'] as num?)?.toInt() ?? 1,
       startReadingHours: (json['startReadingHours'] as num?)?.toDouble(),

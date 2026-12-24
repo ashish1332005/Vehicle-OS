@@ -156,11 +156,32 @@ router.put(
     const existing = await RentEntry.findById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Rent entry not found' });
     const data = rentSchema.partial().parse(req.body);
-    const quantity = data.quantity ?? existing.quantity;
-    const rate = data.rate ?? existing.rate;
+
+    let normalizedItems = existing.items || [];
+    let totalAmount = existing.totalAmount;
+    let billingMode = data.billingMode ?? existing.billingMode;
+    let quantity = data.quantity ?? existing.quantity;
+    let rate = data.rate ?? existing.rate;
+
+    if (data.items && data.items.length > 0) {
+      normalizedItems = data.items.map((it) => ({
+        itemType: it.itemType,
+        label: it.label || it.itemType.replace('_', ' '),
+        quantity: it.quantity,
+        rate: it.rate,
+        amount: round2(it.quantity * it.rate),
+      }));
+      totalAmount = round2(normalizedItems.reduce((s, it) => s + it.amount, 0));
+      billingMode = normalizedItems.length > 1 ? 'multi_item' : normalizedItems[0].itemType;
+      quantity = round2(normalizedItems.reduce((s, it) => s + it.quantity, 0));
+      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : totalAmount;
+    } else {
+      totalAmount = round2(quantity * rate);
+    }
+
     const updated = await RentEntry.findByIdAndUpdate(
       req.params.id,
-      { ...data, quantity, rate, totalAmount: round2(quantity * rate) },
+      { ...data, billingMode, items: normalizedItems, quantity, rate, totalAmount },
       { new: true }
     );
     await logAudit({

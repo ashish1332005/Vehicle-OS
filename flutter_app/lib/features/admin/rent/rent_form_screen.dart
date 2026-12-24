@@ -66,11 +66,21 @@ class _RentFormScreenState extends State<RentFormScreen> {
     _dateCtrl = TextEditingController(text: r?.date ?? DateFormat('yyyy-MM-dd').format(DateTime.now()));
     _locCtrl = TextEditingController(text: r?.location ?? '');
     _notesCtrl = TextEditingController(text: r?.notes ?? '');
-    _items.add(_RentLineItem(
-      itemType: r?.billingMode ?? 'jcb_hour',
-      qty: (r?.quantity ?? 1).toString(),
-      rate: (r?.rate ?? 1100).toString(),
-    ));
+    if (r != null && r.items.isNotEmpty) {
+      for (final it in r.items) {
+        _items.add(_RentLineItem(
+          itemType: it['itemType']?.toString() ?? 'jcb_hour',
+          qty: (it['quantity'] ?? 1).toString(),
+          rate: (it['rate'] ?? 0).toString(),
+        ));
+      }
+    } else {
+      _items.add(_RentLineItem(
+        itemType: r?.billingMode ?? 'jcb_hour',
+        qty: (r?.quantity ?? 1).toString(),
+        rate: (r?.rate ?? 1100).toString(),
+      ));
+    }
   }
 
   @override

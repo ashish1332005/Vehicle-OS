@@ -31,6 +31,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _busy = false;
   bool _isOnline = true;
   int _offlinePending = 0;
+  String? _selectedPartyId;
+  String _selectedMode = 'per_hour';
 
   @override
   void initState() {
@@ -109,12 +111,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     await VoiceService.speak(msg, language: lang);
   }
 
+  dynamic _resolveAssignedVehicle(AppDataProvider data, String? driverId) {
+    if (data.vehicles.isEmpty) return null;
+    if (driverId != null && driverId.isNotEmpty) {
+      final dMatches = data.drivers.where((d) => d.id == driverId);
+      if (dMatches.isNotEmpty && dMatches.first.assignedVehicleId != null) {
+        final vMatches = data.vehicles.where((v) => v.id == dMatches.first.assignedVehicleId);
+        if (vMatches.isNotEmpty) return vMatches.first;
+      }
+    }
+    return data.vehicles.first;
+  }
+
+  String _todayISTStr() {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final y = now.year.toString();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
   Future<void> _handleStart() async {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
     final s = auth.strings;
     final driverId = auth.user?.driverId ?? (data.drivers.isNotEmpty ? data.drivers.first.id : null);
-    final vehicle = data.vehicles.isNotEmpty ? data.vehicles.first : null;
+    final vehicle = _resolveAssignedVehicle(data, driverId);
     if (vehicle == null || driverId == null) {
       await VoiceService.speak('वाहन नहीं मिला। मालिक को फोन करें।', language: auth.language);
       return;
@@ -126,7 +148,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       await ApiClient.post('/timers/start', body: {
         'vehicleId': vehicle.id,
         'driverId': driverId,
-        'billingMode': 'per_hour',
+        'partyId': _selectedPartyId,
+        'billingMode': _selectedMode,
         if (coords != null) 'startLat': coords['lat'],
         if (coords != null) 'startLng': coords['lng'],
       });
@@ -235,9 +258,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     final activeTimer = _myActiveTimer(data, user?.driverId);
     final isRunning = activeTimer != null;
-    final assignedVehicle = data.vehicles.isNotEmpty ? data.vehicles.first : null;
-    final completedToday = data.timers.where((t) => !t.isRunning).toList();
-    final totalHours = completedToday.fold<double>(0, (sum, t) => sum + (t.durationHours ?? 0));
+    final assignedVehicle = _resolveAssignedVehicle(data, user?.driverId);
+    final todayIST = _todayISTStr();
+    final completedToday = data.timers.where((t) {
+      if (t.isRunning) return false;
+      final dt = DateTime.tryParse(t.startTime);
+      if (dt == null) return false;
+      final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+      final dStr = '${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
+      final sameDriver = user?.driverId == null || t.driverId == user!.driverId;
+      return dStr == todayIST && sameDriver;
+    }).toList();
+    final totalMinutes = completedToday.fold<int>(
+        0, (sum, t) => sum + (t.durationMinutes ?? ((t.durationHours ?? 0) * 60).round()));
+    final todayFormatted = '${totalMinutes ~/ 60}:${(totalMinutes % 60).toString().padLeft(2, '0')}';
     final totalTrips = completedToday.fold<int>(0, (sum, t) => sum + t.tripsCount);
 
     return RefreshIndicator(
@@ -377,6 +411,56 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             const SizedBox(height: 16),
           ],
 
+          // Optional Quick Party & Mode selector before START
+          if (!isRunning) ...[
+            AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String?>(
+                    value: _selectedPartyId,
+                    decoration: const InputDecoration(
+                      labelText: 'ग्राहक / पार्टी (वैकल्पिक)',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('बाद में चुनें')),
+                      ...data.parties.map((p) => DropdownMenuItem(
+                            value: p.id,
+                            child: Text(p.displayLabel, overflow: TextOverflow.ellipsis),
+                          )),
+                    ],
+                    onChanged: (v) => setState(() => _selectedPartyId = v),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (final opt in const [
+                        ('per_hour', 'JCB घंटा'),
+                        ('breaker_hour', 'ब्रेकर'),
+                        ('per_trip', 'फेरा'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: ChoiceChip(
+                              label: Text(opt.$2, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                              selected: _selectedMode == opt.$1,
+                              selectedColor: AppColors.primary,
+                              labelStyle: TextStyle(color: _selectedMode == opt.$1 ? Colors.white : AppColors.text),
+                              onSelected: (_) => setState(() => _selectedMode = opt.$1),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+
           // EXTRA-LARGE GREEN START BUTTON (112px tall!)
           _MegaDriverButton(
             label: s.startWork,
@@ -414,7 +498,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       const SizedBox(height: 4),
                       FittedBox(
                         child: Text(
-                          totalHours.toStringAsFixed(1),
+                          todayFormatted,
                           style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: AppColors.darkNavy),
                         ),
                       ),

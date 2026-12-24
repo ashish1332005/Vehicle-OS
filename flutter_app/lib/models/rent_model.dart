@@ -9,7 +9,8 @@ class RentModel {
   final String? partyVillage;
   final String? driverId;
   final String? driverName;
-  final String billingMode; // per_trip, per_hour, per_day, fixed
+  final String billingMode; // per_trip, per_hour, multi_item, etc.
+  final List<Map<String, dynamic>> items;
   final double quantity;
   final double rate;
   final double totalAmount;
@@ -30,6 +31,7 @@ class RentModel {
     this.driverId,
     this.driverName,
     required this.billingMode,
+    this.items = const [],
     required this.quantity,
     required this.rate,
     required this.totalAmount,
@@ -52,6 +54,9 @@ class RentModel {
       driverId: json['driverId']?.toString(),
       driverName: json['driverName']?.toString(),
       billingMode: json['billingMode']?.toString() ?? 'per_hour',
+      items: (json['items'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList(),
       quantity: (json['quantity'] as num?)?.toDouble() ?? 0,
       rate: (json['rate'] as num?)?.toDouble() ?? 0,
       totalAmount: (json['totalAmount'] as num?)?.toDouble() ?? 0,

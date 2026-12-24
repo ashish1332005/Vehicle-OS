@@ -5,7 +5,7 @@ import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { pushNotification } from './notifications.js';
-import { round2, todayStr } from '../utils/helpers.js';
+import { calculatePerMinuteAmount, formatMinutesToHHMM, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
@@ -127,7 +127,7 @@ router.post(
       startTime: z.string().optional(),
       startReadingHours: z.number().min(0).nullable().optional(),
       startReadingKm: z.number().min(0).nullable().optional(),
-      billingMode: z.enum(['per_trip', 'per_hour']).default('per_hour'),
+      billingMode: z.enum(['per_trip', 'per_hour', 'jcb_hour', 'breaker_hour']).default('per_hour'),
       rate: z.number().min(0).nullable().optional(),
       location: z.string().nullable().optional(),
       startLat: z.number().nullable().optional(),
@@ -224,13 +224,15 @@ router.post(
 
     const startMs = new Date(session.startTime).getTime();
     const endMs = new Date(endTime).getTime();
-    let durationHours = Math.max(0.01, (endMs - startMs) / (1000 * 60 * 60));
+    const rawMinutes = Math.max(0, (endMs - startMs) / (1000 * 60));
+    let durationMinutes = Math.floor(rawMinutes);
 
+    // If hour-meter readings were explicitly entered and increased, use reading difference in minutes
     if (data.endReadingHours != null && session.startReadingHours != null && data.endReadingHours > session.startReadingHours) {
-      durationHours = data.endReadingHours - session.startReadingHours;
+      durationMinutes = Math.round((data.endReadingHours - session.startReadingHours) * 60);
     }
-    durationHours = round2(durationHours);
 
+    const durationHours = round2(durationMinutes / 60);
     const tripsCount = data.tripsCount ?? session.tripsCount ?? 1;
     const partyId = data.partyId ?? session.partyId;
     const rate = data.rate ?? session.rate ?? 0;
@@ -243,28 +245,42 @@ router.post(
     let rentEntry = null;
     let newStatus = 'completed';
 
-    if (data.autoCreateRent && partyId) {
-      const quantity = session.billingMode === 'per_trip' ? tripsCount : durationHours;
-      const totalAmount = round2(quantity * rate);
+    // Exact per-minute calculation; accidental click (< 1 min) on hourly mode charges Rs. 0 and is NOT billed
+    const isTripMode = session.billingMode === 'per_trip';
+    if (data.autoCreateRent && partyId && (isTripMode || durationMinutes >= 1)) {
+      const quantity = isTripMode ? tripsCount : durationMinutes;
+      const totalAmount = isTripMode
+        ? round2(tripsCount * rate)
+        : calculatePerMinuteAmount(durationMinutes, rate);
       rentEntry = await RentEntry.create({
         date: todayStr(),
         vehicleId: session.vehicleId,
         partyId,
         driverId: session.driverId,
         billingMode: session.billingMode,
+        items: [
+          {
+            itemType: isTripMode ? 'per_trip' : 'jcb_minute',
+            label: isTripMode ? 'Trip' : formatMinutesToHHMM(durationMinutes),
+            quantity: isTripMode ? tripsCount : durationMinutes,
+            rate: isTripMode ? rate : round2(rate / 60),
+            amount: totalAmount,
+          },
+        ],
         quantity,
         rate,
         totalAmount,
         startReading: session.startReadingHours,
         endReading: nextHours,
         location: session.location,
-        notes: data.notes ?? session.notes ?? 'Auto-created from Start/Stop Timer',
+        notes: data.notes ?? session.notes ?? `Timer: ${formatMinutesToHHMM(durationMinutes)}`,
         createdBy: req.user.id,
       });
       newStatus = 'billed';
     }
 
     session.endTime = endTime;
+    session.durationMinutes = durationMinutes;
     session.durationHours = durationHours;
     session.tripsCount = tripsCount;
     session.endReadingHours = nextHours;
@@ -281,13 +297,13 @@ router.post(
       action: 'TIMER_STOP',
       entityType: 'timer_session',
       entityId: session._id,
-      summary: `Stopped timer: ${durationHours} hrs, ${tripsCount} trip(s)${rentEntry ? `, billed Rs.${rentEntry.totalAmount}` : ''}`,
+      summary: `Stopped timer: ${formatMinutesToHHMM(durationMinutes)}, ${tripsCount} trip(s)${rentEntry ? `, billed Rs.${rentEntry.totalAmount}` : ' (not billed)'}`,
       newData: { timer: session.toJSON(), rentEntry: rentEntry ? rentEntry.toJSON() : null },
     });
     await pushNotification({
       type: 'timer_stop',
       title: '■ काम पूरा हुआ',
-      message: `${durationHours} घंटे, ${tripsCount} फेरे${rentEntry ? ` • ₹${rentEntry.totalAmount}` : ''}`,
+      message: `${formatMinutesToHHMM(durationMinutes)}, ${tripsCount} फेरे${rentEntry ? ` • ₹${rentEntry.totalAmount}` : ''}`,
       entityType: 'timer_session',
       entityId: session._id,
       lat: data.endLat,

@@ -118,8 +118,15 @@ router.post(
   authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const data = vehicleSchema.parse(req.body);
+    // Default last service readings to currentHours so newly added used machines don't trigger fake overdue alerts
+    const lastOil =
+      req.body.lastEngineOilServiceHours !== undefined ? data.lastEngineOilServiceHours : data.currentHours;
+    const lastTrans =
+      req.body.lastTransmissionServiceHours !== undefined ? data.lastTransmissionServiceHours : data.currentHours;
     const created = await Vehicle.create({
       ...data,
+      lastEngineOilServiceHours: lastOil,
+      lastTransmissionServiceHours: lastTrans,
       registrationNo: data.registrationNo.toUpperCase().trim(),
     });
     await logAudit({

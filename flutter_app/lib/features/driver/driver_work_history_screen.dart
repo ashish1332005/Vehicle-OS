@@ -58,7 +58,7 @@ class DriverWorkHistoryScreen extends StatelessWidget {
                         style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                       ),
                       Text(
-                        'कुल घंटे: ${t.durationHours ?? "-"} • फेरे: ${t.tripsCount}',
+                        'कुल समय: ${t.isRunning ? "चल रहा है" : t.formattedDuration} • फेरे: ${t.tripsCount}',
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                       ),
                     ],

@@ -1,16 +1,36 @@
-export function todayStr() {
+// Always compute dates in IST (Asia/Kolkata, UTC+5:30) so Render UTC servers never shift dates
+function nowIST() {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  return new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+}
+
+export function todayStr() {
+  const d = nowIST();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 export function currentMonthStr() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = nowIST();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
+}
+
+export function formatMinutesToHHMM(totalMinutes) {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h} घंटे ${m} मिनट`;
+}
+
+export function calculatePerMinuteAmount(totalMinutes, hourlyRate) {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  if (mins === 0) return 0;
+  return Math.round((mins * (Number(hourlyRate) || 0)) / 60);
 }
 
 export function getMonthRange(monthStr) {
