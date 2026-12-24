@@ -7,6 +7,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/status_badge.dart';
 import 'attendance_screen.dart';
+import 'driver_detail_screen.dart';
 import 'driver_form_screen.dart';
 import 'salary_screen.dart';
 
@@ -111,6 +112,15 @@ class _DriversScreenState extends State<DriversScreen> {
                         final isActive = d['isActive'] == true || d['isActive'] == 1;
                         final name = d['name']?.toString() ?? '-';
                         return AppCard(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => DriverDetailScreen(
+                                driverId: d['id'].toString(),
+                                driverName: name,
+                              ),
+                            ),
+                          ),
                           child: Row(
                             children: [
                               CircleAvatar(

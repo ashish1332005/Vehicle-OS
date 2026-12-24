@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../../core/constants/api_config.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/services/biometric_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../drivers/driver_detail_screen.dart';
 
 /// KhataBook-style Day Ledger & Family Fingerprint Cash Handover Management (Admin).
 /// Tap any date on the calendar to inspect ALL drivers' work, Income, Expenses,
@@ -39,6 +41,20 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
       _family = famRes['data'] as List<dynamic>? ?? [];
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+  }
+
+  String _formatIstTime(dynamic iso) {
+    if (iso == null) return '-';
+    final dt = DateTime.tryParse(iso.toString());
+    if (dt == null) return '-';
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('hh:mm a').format(ist);
+  }
+
+  String _photoUrl(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    if (raw.startsWith('http')) return raw;
+    return '${ApiConfig.baseUrl}$raw';
   }
 
   void _shiftMonth(int delta) {
@@ -244,24 +260,68 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
             ...timers.map((raw) {
               final t = Map<String, dynamic>.from(raw as Map);
               final isLower = t['isLowerRate'] == true;
+              final drv = t['driverId'] as Map?;
+              final drvId = drv?['id']?.toString() ?? drv?['_id']?.toString() ?? '';
+              final drvName = drv?['name']?.toString() ?? '-';
+              final vehName = (t['vehicleId'] as Map?)?['name']?.toString() ?? '-';
+              final startTxt = _formatIstTime(t['startTime']);
+              final endTxt = t['status'] == 'running' ? 'चल रहा है' : _formatIstTime(t['endTime']);
+              final photo = _photoUrl(t['customerPhotoUrl']?.toString());
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: AppCard(
                   padding: const EdgeInsets.all(12),
+                  onTap: drvId.isNotEmpty
+                      ? () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => DriverDetailScreen(
+                                driverId: drvId,
+                                driverName: drvName,
+                                initialDate: _selectedDate,
+                              ),
+                            ),
+                          )
+                      : null,
                   child: Row(
                     children: [
+                      if (photo.isNotEmpty) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network(
+                            photo,
+                            width: 48,
+                            height: 48,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${(t['driverId'] as Map?)?['name'] ?? '-'} • ${(t['vehicleId'] as Map?)?['name'] ?? '-'}',
-                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                            Text('$drvName • $vehName',
+                                style: const TextStyle(fontWeight: FontWeight.w800)),
+                            Text(
+                              '$startTxt → $endTxt',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.darkNavy,
+                              ),
+                            ),
                             Text('ग्राहक: ${t['customerName'] ?? (t['partyId'] as Map?)?['name'] ?? '-'} ${t['customerMobile'] ?? ''}',
                                 style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
                           ],
                         ),
                       ),
-                      if (isLower) StatusBadge.warning('कम रेट') else StatusBadge.success(t['status']?.toString().toUpperCase() ?? ''),
+                      if (isLower)
+                        StatusBadge.warning('कम रेट')
+                      else
+                        StatusBadge.success(t['status']?.toString().toUpperCase() ?? ''),
                     ],
                   ),
                 ),

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Driver, Attendance, DriverAdvance } from '../models/index.js';
+import { Driver, Attendance, DriverAdvance, TimerSession, RentEntry, Expense, CashHandover } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -254,6 +254,95 @@ router.get(
       totalNetPayable: round2(summaries.reduce((s, x) => s + Math.max(0, x.netPayable), 0)),
     };
     res.json({ success: true, month, totals, data: summaries });
+  })
+);
+
+// GET /api/drivers/:id/day-detail?date=YYYY-MM-DD
+// Returns complete date-wise work sessions (with Start/Stop IST times & customer photo),
+// rents, expenses, advances, cash handovers, attendance, and active month dates for calendar highlighting.
+router.get(
+  '/:id/day-detail',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const driver = await Driver.findById(req.params.id).populate('assignedVehicleId', 'name registrationNo');
+    if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
+
+    const date = String(req.query.date || todayStr());
+    const month = date.slice(0, 7);
+    const { start: monthStart, end: monthEnd } = getMonthRange(month);
+
+    const dayStartIso = new Date(`${date}T00:00:00+05:30`).toISOString();
+    const dayEndIso = new Date(`${date}T23:59:59.999+05:30`).toISOString();
+    const monthStartIso = new Date(`${monthStart}T00:00:00+05:30`).toISOString();
+    const monthEndIso = new Date(`${monthEnd}T23:59:59.999+05:30`).toISOString();
+
+    const [timers, rents, expenses, advances, handovers, attendance, monthTimers, monthExpenses] = await Promise.all([
+      TimerSession.find({
+        driverId: driver._id,
+        startTime: { $gte: dayStartIso, $lte: dayEndIso },
+      })
+        .populate('vehicleId', 'name registrationNo')
+        .populate('partyId', 'name fatherName village mobile')
+        .sort({ startTime: 1 }),
+      RentEntry.find({ driverId: driver._id, date })
+        .populate('vehicleId', 'name')
+        .populate('partyId', 'name village mobile')
+        .sort({ createdAt: -1 }),
+      Expense.find({ driverId: driver._id, date })
+        .populate('vehicleId', 'name')
+        .sort({ createdAt: -1 }),
+      DriverAdvance.find({ driverId: driver._id, date }).sort({ createdAt: -1 }),
+      CashHandover.find({ driverId: driver._id, date }).sort({ createdAt: -1 }),
+      Attendance.findOne({ driverId: driver._id, date }),
+      TimerSession.find({
+        driverId: driver._id,
+        startTime: { $gte: monthStartIso, $lte: monthEndIso },
+      }).select('startTime'),
+      Expense.find({
+        driverId: driver._id,
+        date: { $gte: monthStart, $lte: monthEnd },
+      }).select('date'),
+    ]);
+
+    const toIstDate = (iso) => {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return String(iso).slice(0, 10);
+      const ist = new Date(dt.getTime() + 5.5 * 60 * 60 * 1000);
+      return ist.toISOString().slice(0, 10);
+    };
+
+    const workedDatesSet = new Set();
+    for (const t of monthTimers) workedDatesSet.add(toIstDate(t.startTime));
+    for (const e of monthExpenses) workedDatesSet.add(e.date);
+
+    const totalMinutes = timers.reduce((s, t) => s + Number(t.durationMinutes || 0), 0);
+    const totalIncome = round2(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+    const totalExpenses = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const totalAdvance = round2(advances.reduce((s, a) => s + Number(a.amount || 0), 0));
+    const totalHandover = round2(handovers.reduce((s, h) => s + Number(h.amount || 0), 0));
+
+    res.json({
+      success: true,
+      date,
+      month,
+      driver: driver.toJSON(),
+      attendance: attendance ? attendance.toJSON() : null,
+      workedDates: Array.from(workedDatesSet).sort(),
+      summary: {
+        workCount: timers.length,
+        totalMinutes,
+        totalHours: round2(totalMinutes / 60),
+        totalIncome,
+        totalExpenses,
+        totalAdvance,
+        totalHandover,
+      },
+      timers: timers.map((t) => t.toJSON()),
+      rents: rents.map((r) => r.toJSON()),
+      expenses: expenses.map((e) => e.toJSON()),
+      advances: advances.map((a) => a.toJSON()),
+      handovers: handovers.map((h) => h.toJSON()),
+    });
   })
 );
 

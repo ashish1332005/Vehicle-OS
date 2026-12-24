@@ -37,6 +37,14 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
     return '${ist.year}-${ist.month.toString().padLeft(2, '0')}-${ist.day.toString().padLeft(2, '0')}';
   }
 
+  String _formatIstTime(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '-';
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('hh:mm a').format(ist);
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
@@ -149,8 +157,16 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                               Text('ग्राहक: ${t.partyName ?? "-"}',
                                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                               Text(
-                                'समय: ${t.isRunning ? "चल रहा है" : t.formattedDuration} • फेरे: ${t.tripsCount}',
-                                style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                                '${_formatIstTime(t.startTime)} → ${t.isRunning ? "चल रहा है" : _formatIstTime(t.endTime)}',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.darkNavy,
+                                ),
+                              ),
+                              Text(
+                                'कुल: ${t.isRunning ? "चल रहा है" : t.formattedDuration} • फेरे: ${t.tripsCount}',
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                               ),
                             ],
                           ),

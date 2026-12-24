@@ -24,11 +24,17 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const date = String(req.query.date || todayStr());
+    const dayStartIso = new Date(`${date}T00:00:00+05:30`).toISOString();
+    const dayEndIso = new Date(`${date}T23:59:59.999+05:30`).toISOString();
     const [rents, expenses, payments, timers, handovers] = await Promise.all([
       RentEntry.find({ date }).populate('vehicleId', 'name').populate('partyId', 'name village').populate('driverId', 'name'),
       Expense.find({ date }).populate('vehicleId', 'name'),
       Payment.find({ date }).populate('partyId', 'name village'),
-      TimerSession.find({ startTime: { $regex: `^${date}` } }).populate('vehicleId', 'name').populate('driverId', 'name').populate('partyId', 'name'),
+      TimerSession.find({ startTime: { $gte: dayStartIso, $lte: dayEndIso } })
+        .populate('vehicleId', 'name')
+        .populate('driverId', 'name mobile')
+        .populate('partyId', 'name mobile village')
+        .sort({ startTime: 1 }),
       CashHandover.find({ date }).populate('driverId', 'name'),
     ]);
 
