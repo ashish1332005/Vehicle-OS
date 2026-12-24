@@ -26,6 +26,47 @@ function formatTimer(doc) {
   };
 }
 
+// GET /api/timers/map-locations - Latest GPS position for every vehicle (Admin Fleet Map)
+router.get(
+  '/map-locations',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const docs = await TimerSession.find({
+      $or: [
+        { startLat: { $ne: null }, startLng: { $ne: null } },
+        { endLat: { $ne: null }, endLng: { $ne: null } },
+      ],
+    })
+      .populate('vehicleId', 'name registrationNo type')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village')
+      .sort({ createdAt: -1 })
+      .limit(100);
+
+    const latestByVehicle = new Map();
+    for (const doc of docs) {
+      const t = formatTimer(doc);
+      if (!latestByVehicle.has(t.vehicleId)) {
+        const lat = t.status === 'running' ? (t.startLat ?? t.endLat) : (t.endLat ?? t.startLat);
+        const lng = t.status === 'running' ? (t.startLng ?? t.endLng) : (t.endLng ?? t.startLng);
+        latestByVehicle.set(t.vehicleId, {
+          timerId: t.id,
+          vehicleId: t.vehicleId,
+          vehicleName: t.vehicleName,
+          registrationNo: t.registrationNo,
+          driverName: t.driverName,
+          partyName: t.partyName,
+          status: t.status,
+          startTime: t.startTime,
+          lat,
+          lng,
+        });
+      }
+    }
+    res.json({ success: true, count: latestByVehicle.size, data: Array.from(latestByVehicle.values()) });
+  })
+);
+
 // GET /api/timers
 router.get(
   '/',

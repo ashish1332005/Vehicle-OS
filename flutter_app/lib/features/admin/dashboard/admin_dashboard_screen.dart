@@ -119,21 +119,21 @@ class AdminDashboardScreen extends StatelessWidget {
                 icon: Icons.account_balance_wallet,
                 color: AppColors.danger,
                 subtitle: '${c['monthExpensesCount'] ?? 0} बिल',
-                onTap: () => onNavigate(4),
+                onTap: () => onNavigate(6),
               ),
               StatCard(
                 label: s.pendingPayments,
                 value: '₹${_fmt(c['pendingFromParties'])}',
                 icon: Icons.pending_actions,
                 color: AppColors.warning,
-                onTap: () => onNavigate(6),
+                onTap: () => onNavigate(8),
               ),
               StatCard(
                 label: s.salaryPending,
                 value: '₹${_fmt(c['driverSalaryPending'])}',
                 icon: Icons.payments_outlined,
                 color: AppColors.darkNavy,
-                onTap: () => onNavigate(5),
+                onTap: () => onNavigate(7),
               ),
               StatCard(
                 label: '${s.totalVehicles} / ${s.serviceDue}',
@@ -199,7 +199,7 @@ class AdminDashboardScreen extends StatelessWidget {
           SectionHeader(
             title: 'अलर्ट एवं सूचनाएँ (${data.alerts.length})',
             trailing: TextButton(
-              onPressed: () => onNavigate(7),
+              onPressed: () => onNavigate(9),
               child: const Text('सर्विस देखें →'),
             ),
           ),

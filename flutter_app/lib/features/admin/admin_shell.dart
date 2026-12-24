@@ -17,6 +17,8 @@ import 'reports/reports_screen.dart';
 import 'service/service_screen.dart';
 import 'settings/settings_screen.dart';
 import 'timer/live_timer_screen.dart';
+import 'map/fleet_map_screen.dart';
+import 'calendar/calendar_attachments_screen.dart';
 import 'vehicles/vehicles_list_screen.dart';
 
 class AdminNavItem {
@@ -59,6 +61,8 @@ class _AdminShellState extends State<AdminShell> {
       AdminNavItem(s.vehicles, Icons.agriculture_outlined),
       AdminNavItem(s.rent, Icons.receipt_long_outlined),
       AdminNavItem(s.liveTimer, Icons.timer_outlined),
+      AdminNavItem('लाइव मैप', Icons.map_outlined),
+      AdminNavItem('कैलेंडर फाइलें', Icons.calendar_month_outlined),
       AdminNavItem(s.expenses, Icons.account_balance_wallet_outlined),
       AdminNavItem(s.drivers, Icons.badge_outlined),
       AdminNavItem(s.parties, Icons.people_outline),
@@ -73,6 +77,8 @@ class _AdminShellState extends State<AdminShell> {
       const VehiclesListScreen(),
       const RentListScreen(),
       const LiveTimerScreen(),
+      const FleetMapScreen(),
+      const CalendarAttachmentsScreen(),
       const ExpensesScreen(),
       const DriversScreen(),
       const PartiesScreen(),
@@ -153,7 +159,7 @@ class _AdminShellState extends State<AdminShell> {
                                 ),
                               ),
                             ),
-                            if (i == 8 && data.pendingCreditParts.isNotEmpty)
+                            if (i == 10 && data.pendingCreditParts.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(

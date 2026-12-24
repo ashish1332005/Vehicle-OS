@@ -6,6 +6,7 @@ class UserModel {
   final String role; // owner, manager, operator, driver
   final String language; // hi, gu, en
   final String? driverId;
+  final bool fingerprintEnabled;
   final bool isActive;
 
   UserModel({
@@ -16,6 +17,7 @@ class UserModel {
     required this.role,
     this.language = 'hi',
     this.driverId,
+    this.fingerprintEnabled = true,
     this.isActive = true,
   });
 
@@ -31,6 +33,7 @@ class UserModel {
       role: json['role']?.toString() ?? 'operator',
       language: json['language']?.toString() ?? 'hi',
       driverId: json['driverId']?.toString(),
+      fingerprintEnabled: json['fingerprintEnabled'] != false,
       isActive: json['isActive'] == 1 || json['isActive'] == true,
     );
   }
@@ -43,6 +46,7 @@ class UserModel {
         'role': role,
         'language': language,
         'driverId': driverId,
+        'fingerprintEnabled': fingerprintEnabled,
         'isActive': isActive,
       };
 }

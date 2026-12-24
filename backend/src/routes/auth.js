@@ -274,6 +274,7 @@ router.patch(
       role: z.enum(['owner', 'manager', 'operator', 'driver']).optional(),
       language: z.enum(['hi', 'gu', 'en']).optional(),
       driverId: z.string().nullable().optional(),
+      fingerprintEnabled: z.boolean().optional(),
       isActive: z.boolean().optional(),
       password: z.string().min(4).optional(),
     });

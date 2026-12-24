@@ -8,15 +8,25 @@ import { groupByDate, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
+const rentItemZod = z.object({
+  itemType: z.enum(['jcb_hour', 'jcb_minute', 'breaker_hour', 'breaker_minute', 'per_trip', 'per_hour', 'per_day', 'fixed']),
+  label: z.string().optional(),
+  quantity: z.number().positive(),
+  rate: z.number().min(0),
+});
+
 const rentSchema = z.object({
   clientId: z.string().optional(),
   date: z.string().default(todayStr()),
   vehicleId: z.string().min(1),
   partyId: z.string().min(1),
   driverId: z.string().nullable().optional(),
-  billingMode: z.enum(['per_trip', 'per_hour', 'per_day', 'fixed']).default('per_hour'),
-  quantity: z.number().positive(),
-  rate: z.number().min(0),
+  billingMode: z
+    .enum(['per_trip', 'per_hour', 'per_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'])
+    .default('per_hour'),
+  items: z.array(rentItemZod).optional(),
+  quantity: z.number().positive().default(1),
+  rate: z.number().min(0).default(0),
   startReading: z.number().min(0).nullable().optional(),
   endReading: z.number().min(0).nullable().optional(),
   location: z.string().nullable().optional(),
@@ -86,9 +96,34 @@ router.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const data = rentSchema.parse(req.body);
-    const totalAmount = round2(data.quantity * data.rate);
+    let normalizedItems = [];
+    let totalAmount = 0;
+    let billingMode = data.billingMode;
+    let quantity = data.quantity;
+    let rate = data.rate;
+
+    if (data.items && data.items.length > 0) {
+      normalizedItems = data.items.map((it) => ({
+        itemType: it.itemType,
+        label: it.label || it.itemType.replace('_', ' '),
+        quantity: it.quantity,
+        rate: it.rate,
+        amount: round2(it.quantity * it.rate),
+      }));
+      totalAmount = round2(normalizedItems.reduce((s, it) => s + it.amount, 0));
+      billingMode = normalizedItems.length > 1 ? 'multi_item' : normalizedItems[0].itemType;
+      quantity = round2(normalizedItems.reduce((s, it) => s + it.quantity, 0));
+      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : totalAmount;
+    } else {
+      totalAmount = round2(data.quantity * data.rate);
+    }
+
     const created = await RentEntry.create({
       ...data,
+      billingMode,
+      items: normalizedItems,
+      quantity,
+      rate,
       driverId: data.driverId || null,
       totalAmount,
       createdBy: req.user.id,

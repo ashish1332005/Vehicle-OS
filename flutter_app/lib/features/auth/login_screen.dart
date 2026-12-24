@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/services/biometric_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/language_switcher.dart';
 
@@ -17,6 +18,19 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passCtrl = TextEditingController();
   bool _obscure = true;
   bool _remember = true;
+  bool _bioAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkBiometric();
+  }
+
+  Future<void> _checkBiometric() async {
+    final supported = await BiometricService.isSupported();
+    final saved = await BiometricService.hasSavedBiometric();
+    if (mounted) setState(() => _bioAvailable = supported && saved);
+  }
 
   @override
   void dispose() {
@@ -28,11 +42,53 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthProvider>();
-    final ok = await auth.login(_idCtrl.text.trim(), _passCtrl.text);
-    if (!ok && mounted) {
+    final id = _idCtrl.text.trim();
+    final pass = _passCtrl.text;
+    final ok = await auth.login(id, pass);
+    if (ok) {
+      if (_remember && (auth.user?.fingerprintEnabled ?? true)) {
+        await BiometricService.saveCredentialsForBiometric(id, pass);
+      }
+      return;
+    }
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(auth.error ?? 'Login failed'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _fingerprintLogin() async {
+    final auth = context.read<AuthProvider>();
+    final creds = await BiometricService.getSavedCredentials();
+    if (creds == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('पहले एक बार मोबाइल और पासवर्ड से लॉगिन करें')),
+        );
+      }
+      return;
+    }
+    final verified = await BiometricService.authenticate();
+    if (!verified) return;
+    final ok = await auth.login(creds['identifier']!, creds['password']!);
+    if (ok && auth.user?.fingerprintEnabled == false) {
+      await auth.logout();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('एडमिन ने आपका फिंगरप्रिंट एक्सेस बंद कर रखा है।'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+    } else if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(auth.error ?? 'Fingerprint login failed'),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -146,8 +202,22 @@ class _LoginScreenState extends State<LoginScreen> {
                               )
                             : Text(s.login),
                       ),
+                      if (_bioAvailable) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 56),
+                            side: const BorderSide(color: AppColors.success, width: 1.5),
+                          ),
+                          icon: const Icon(Icons.fingerprint, color: AppColors.success, size: 30),
+                          label: const Text(
+                            'फिंगरप्रिंट से लॉगिन करें',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.success),
+                          ),
+                          onPressed: auth.loading ? null : _fingerprintLogin,
+                        ),
+                      ],
                       const SizedBox(height: 14),
-                      // Admin-managed access notice (no OTP reset, no visible passwords)
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(

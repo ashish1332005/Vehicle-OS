@@ -22,6 +22,7 @@ const userSchema = new Schema(
     role: { type: String, enum: ['owner', 'manager', 'operator', 'driver'], default: 'operator' },
     language: { type: String, enum: ['hi', 'gu', 'en'], default: 'hi' },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
+    fingerprintEnabled: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -96,6 +97,21 @@ const expenseCategorySchema = new Schema(
   { timestamps: true }
 );
 
+const rentItemSchema = new Schema(
+  {
+    itemType: {
+      type: String,
+      enum: ['jcb_hour', 'jcb_minute', 'breaker_hour', 'breaker_minute', 'per_trip', 'per_hour', 'per_day', 'fixed'],
+      required: true,
+    },
+    label: String,
+    quantity: { type: Number, required: true },
+    rate: { type: Number, required: true },
+    amount: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
 const rentEntrySchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
@@ -103,7 +119,12 @@ const rentEntrySchema = new Schema(
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
     partyId: { type: Schema.Types.ObjectId, ref: 'Party', required: true },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
-    billingMode: { type: String, enum: ['per_trip', 'per_hour', 'per_day', 'fixed'], default: 'per_hour' },
+    billingMode: {
+      type: String,
+      enum: ['per_trip', 'per_hour', 'per_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'],
+      default: 'per_hour',
+    },
+    items: { type: [rentItemSchema], default: [] },
     quantity: { type: Number, required: true },
     rate: { type: Number, required: true },
     totalAmount: { type: Number, required: true },
@@ -272,12 +293,15 @@ const attachmentSchema = new Schema(
   {
     entityType: { type: String, required: true },
     entityId: { type: String, required: true },
+    date: { type: String, index: true },
+    title: String,
     fileName: { type: String, required: true },
     originalName: { type: String, required: true },
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
     url: { type: String, required: true },
     category: { type: String, default: 'bill' },
+    notes: String,
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }

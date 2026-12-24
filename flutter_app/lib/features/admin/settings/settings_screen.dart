@@ -78,41 +78,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final mobileCtrl = TextEditingController(text: u['mobile']?.toString() ?? '');
     final emailCtrl = TextEditingController(text: u['email']?.toString() ?? '');
     final passCtrl = TextEditingController();
+    bool fpEnabled = u['fingerprintEnabled'] != false;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text('${u['name']} — लॉगिन अपडेट करें'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: mobileCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'मोबाइल नंबर'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: emailCtrl,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'ईमेल'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: passCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'नया पासवर्ड (optional)'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text('${u['name']} — लॉगिन अपडेट करें'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: mobileCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'मोबाइल नंबर'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'ईमेल'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'नया पासवर्ड (optional)'),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('फिंगरप्रिंट लॉगिन अनुमति', style: TextStyle(fontSize: 14)),
+                value: fpEnabled,
+                onChanged: (v) => setD(() => fpEnabled = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('अपडेट'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('अपडेट'),
-          ),
-        ],
       ),
     );
     if (ok == true) {
@@ -121,6 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (mobileCtrl.text.trim().isNotEmpty) 'mobile': mobileCtrl.text.trim(),
           if (emailCtrl.text.trim().isNotEmpty) 'email': emailCtrl.text.trim(),
           if (passCtrl.text.trim().isNotEmpty) 'password': passCtrl.text.trim(),
+          'fingerprintEnabled': fpEnabled,
         };
         await ApiClient.patch('/auth/users/${u['id']}', body: body);
         await _load();
