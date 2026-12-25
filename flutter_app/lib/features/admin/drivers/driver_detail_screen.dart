@@ -10,9 +10,12 @@ import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../map/fleet_map_screen.dart';
 
-/// Complete date-wise Admin view for a single Driver:
-/// Calendar picker highlighting worked days -> exact Start/Stop times (IST),
-/// customer details + photo (zoomable), expenses, rent entries, advances & handovers.
+/// Clean Table-Based Driver Day Detail Screen:
+/// 1. Calendar picker (Yellow = worked days)
+/// 2. Table 1: Driver Info Table (Photo, Name, Father, Mobile, JCB, Attendance, Work/Break, Income/Expense/Cash)
+/// 3. Table 2: Customers Worked For Today (Photo | Customer & Village | Time | Work | Discount | Bill)
+///    -> Tap any Customer row -> Complete Customer Detail Sheet (Photos + 3 Structured Tables + Yellow JCB PDF!)
+/// 4. Table 3: Driver Expenses & Upad Table
 class DriverDetailScreen extends StatefulWidget {
   final String driverId;
   final String driverName;
@@ -113,7 +116,47 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
-  void _showCustomerBillSheet(Map<String, dynamic> t) {
+  void _showPhotoDialog(String url, String title) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBar(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              title: Text(title, style: const TextStyle(fontSize: 15)),
+              leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+            ),
+            InteractiveViewer(
+              child: Image.network(
+                url,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Icon(Icons.broken_image, color: Colors.white54, size: 60),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  int _calcBill(Map<String, dynamic> t) {
+    final workMins = ((t['totalWorkMinutes'] as num?) ?? (t['durationMinutes'] as num?) ?? 0).toDouble();
+    final rate = ((t['agreedRate'] as num?) ?? (t['rate'] as num?) ?? 0).toDouble();
+    if (t['billingMode'] == 'per_trip') {
+      return (((t['tripsCount'] as num?) ?? 1) * rate).round();
+    }
+    return ((workMins * rate) / 60).round();
+  }
+
+  void _showCustomerDetailSheet(Map<String, dynamic> t) {
     final party = t['partyId'] as Map?;
     final vehicle = t['vehicleId'] as Map?;
     final custName = (t['customerName']?.toString().isNotEmpty == true)
@@ -124,7 +167,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
         : (party?['mobile']?.toString() ?? '');
     final custVillage = (t['customerVillage']?.toString().isNotEmpty == true)
         ? t['customerVillage'].toString()
-        : (party?['village']?.toString() ?? '');
+        : (party?['village']?.toString() ?? '-');
     final photo = _photoUrl(t['customerPhotoUrl']?.toString());
     final meterPhoto = _photoUrl(t['meterPhotoUrl']?.toString());
     final slots = (t['workSlots'] as List<dynamic>?) ?? [];
@@ -132,9 +175,10 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     final breakMins = (t['totalBreakMinutes'] as num?) ?? 0;
     final lat = (t['endLat'] ?? t['startLat']) as num?;
     final lng = (t['endLng'] ?? t['startLng']) as num?;
-    final isLower = t['isLowerRate'] == true;
     final disc = (t['discountAmount'] as num?) ?? 0;
+    final billed = _calcBill(t);
     final timerId = (t['id'] ?? t['_id'] ?? '').toString();
+    final serial = t['serialNo']?.toString() ?? (timerId.length >= 4 ? timerId.substring(timerId.length - 4) : timerId);
 
     showModalBottomSheet(
       context: context,
@@ -143,48 +187,100 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.82,
-        maxChildSize: 0.95,
+        initialChildSize: 0.88,
+        maxChildSize: 0.96,
         builder: (_, scrollCtrl) => ListView(
           controller: scrollCtrl,
           padding: const EdgeInsets.all(16),
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                if (photo.isNotEmpty) ...[
-                  InkWell(
-                    onTap: () => _showPhotoDialog(photo, 'ग्राहक: $custName'),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.network(photo, width: 64, height: 64, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                Text('ग्राहक विवरण • पर्ची #$serial',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Photos Row (Customer Photo + Meter Photo — large zoomable!)
+            if (photo.isNotEmpty || meterPhoto.isNotEmpty) ...[
+              Row(
+                children: [
+                  if (photo.isNotEmpty)
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => _showPhotoDialog(photo, 'ग्राहक फोटो: $custName'),
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                photo,
+                                height: 110,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  height: 110,
+                                  color: AppColors.background,
+                                  child: const Icon(Icons.person, size: 40, color: AppColors.textMuted),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text('ग्राहक फोटो (टच करें)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
+                  if (photo.isNotEmpty && meterPhoto.isNotEmpty) const SizedBox(width: 10),
+                  if (meterPhoto.isNotEmpty)
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => _showPhotoDialog(meterPhoto, 'मीटर फोटो'),
+                        child: Column(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                meterPhoto,
+                                height: 110,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  height: 110,
+                                  color: AppColors.background,
+                                  child: const Icon(Icons.speed, size: 40, color: AppColors.textMuted),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text('मीटर फोटो (टच करें)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
                 ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('पर्ची #${t['serialNo'] ?? timerId.substring(timerId.length - 4)} • $custName',
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
-                      if (custVillage.isNotEmpty)
-                        Text('गाँव: $custVillage', style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                      Text('${vehicle?['name'] ?? '-'} • ${t['workName'] ?? 'JCB कार्य'}',
-                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                    ],
-                  ),
-                ),
-                if (custMob.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.call, color: AppColors.success),
-                    onPressed: () => _call(custMob),
-                  ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // TABLE 1: Customer & Work Info Table
+            _InfoTable(
+              title: 'ग्राहक व काम की जानकारी',
+              rows: [
+                ('ग्राहक नाम', custName),
+                ('गाँव', custVillage),
+                ('मोबाइल नंबर', custMob.isNotEmpty ? custMob : '-'),
+                ('गाड़ी / मशीन', '${vehicle?['name'] ?? '-'} (${vehicle?['registrationNo'] ?? '-'})'),
+                ('कार्य का नाम', t['workName']?.toString() ?? 'JCB कार्य'),
+                ('रिडिंग (घंटे)', '${t['startReadingHours'] ?? '-'} → ${t['endReadingHours'] ?? '-'}'),
+                if ((t['location']?.toString() ?? '').isNotEmpty) ('स्थान', t['location'].toString()),
               ],
             ),
             const SizedBox(height: 12),
 
-            // Authentic Yellow JCB-2011 चालू / बन्द / कुल Table
+            // TABLE 2: JCB-2011 चालू / बन्द / कुल / प्रकार Table
             Container(
               decoration: BoxDecoration(
                 color: AppColors.primaryLight,
@@ -272,33 +368,45 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
             ),
             const SizedBox(height: 12),
 
-            if (isLower)
-              AppCard(
-                color: AppColors.dangerLight,
-                padding: const EdgeInsets.all(10),
-                child: Text(
-                  'छूट दी गई: ₹${disc.toStringAsFixed(0)} (एडमिन रेट ₹${t['maxRate'] ?? '-'} → तय रेट ₹${t['agreedRate'] ?? t['rate'] ?? '-'})',
-                  style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w800, fontSize: 13),
-                ),
-              ),
+            // TABLE 3: Billing & Discount Table
+            _InfoTable(
+              title: 'बिल और छूट हिसाब',
+              rows: [
+                ('एडमिन अधिकतम रेट', '₹${t['maxRate'] ?? t['rate'] ?? 0}'),
+                ('ड्राइवर तय रेट', '₹${t['agreedRate'] ?? t['rate'] ?? 0}'),
+                ('छूट (Discount)', disc > 0 ? '- ₹${disc.toStringAsFixed(0)}' : '₹0'),
+                ('अंतिम बिल राशि', '₹$billed'),
+              ],
+            ),
             const SizedBox(height: 12),
 
+            // Action Buttons
             Row(
               children: [
+                if (custMob.isNotEmpty) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.call, color: AppColors.success),
+                      label: const Text('कॉल'),
+                      onPressed: () => _call(custMob),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 if (lat != null && lng != null) ...[
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.location_on, color: AppColors.danger),
-                      label: const Text('लोकेशन मैप'),
+                      label: const Text('मैप'),
                       onPressed: () => _openGoogleMaps(lat, lng),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                 ],
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.map_outlined, color: AppColors.success),
-                    label: const Text('पूरा रूट'),
+                    icon: const Icon(Icons.map_outlined, color: AppColors.darkNavy),
+                    label: const Text('रूट'),
                     onPressed: () {
                       Navigator.pop(ctx);
                       Navigator.push(
@@ -313,16 +421,6 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                     },
                   ),
                 ),
-                if (meterPhoto.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.speed, color: AppColors.darkNavy),
-                      label: const Text('मीटर'),
-                      onPressed: () => _showPhotoDialog(meterPhoto, 'मीटर फोटो'),
-                    ),
-                  ),
-                ],
               ],
             ),
             const SizedBox(height: 10),
@@ -342,37 +440,6 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     );
   }
 
-  void _showPhotoDialog(String url, String title) {
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppBar(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              title: Text(title, style: const TextStyle(fontSize: 15)),
-              leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
-            ),
-            InteractiveViewer(
-              child: Image.network(
-                url,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Icon(Icons.broken_image, color: Colors.white54, size: 60),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final dt = DateTime.parse('$_month-01');
@@ -382,11 +449,12 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     final driver = Map<String, dynamic>.from((_data?['driver'] as Map?) ?? {});
     final attendance = _data?['attendance'] as Map?;
     final timers = _data?['timers'] as List<dynamic>? ?? [];
-    final rents = _data?['rents'] as List<dynamic>? ?? [];
     final expenses = _data?['expenses'] as List<dynamic>? ?? [];
     final advances = _data?['advances'] as List<dynamic>? ?? [];
     final handovers = _data?['handovers'] as List<dynamic>? ?? [];
 
+    final drvPhoto = _photoUrl(driver['photoUrl']?.toString());
+    final assignedVeh = (driver['assignedVehicleId'] as Map?)?['name']?.toString() ?? '-';
     final attStatus = attendance?['status']?.toString();
     final attLabel = attStatus == 'full'
         ? 'हाज़िर (Full)'
@@ -413,22 +481,20 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
         child: ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            // Month switcher
+            // Month switcher + compact calendar
             AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   IconButton(onPressed: () => _shiftMonth(-1), icon: const Icon(Icons.chevron_left)),
                   Text(DateFormat('MMMM yyyy').format(dt),
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                   IconButton(onPressed: () => _shiftMonth(1), icon: const Icon(Icons.chevron_right)),
                 ],
               ),
             ),
             const SizedBox(height: 8),
-
-            // Date Calendar grid (Yellow = active work/expense day)
             AppCard(
               padding: const EdgeInsets.all(10),
               child: Wrap(
@@ -446,8 +512,8 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                     },
                     borderRadius: BorderRadius.circular(10),
                     child: Container(
-                      width: 40,
-                      height: 40,
+                      width: 38,
+                      height: 38,
                       decoration: BoxDecoration(
                         color: selected
                             ? AppColors.darkNavy
@@ -474,22 +540,49 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                 }),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
 
             if (_loading)
               const LoadingView()
             else ...[
-              // Day Summary Header Card
+              // TABLE 1: DRIVER INFO & DAILY SUMMARY TABLE
               AppCard(
-                color: AppColors.darkNavy,
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('$_selectedDate का पूरा रिकॉर्ड',
-                            style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 15)),
+                        InkWell(
+                          onTap: drvPhoto.isNotEmpty
+                              ? () => _showPhotoDialog(drvPhoto, widget.driverName)
+                              : null,
+                          child: CircleAvatar(
+                            radius: 26,
+                            backgroundColor: AppColors.darkNavy,
+                            backgroundImage: drvPhoto.isNotEmpty ? NetworkImage(drvPhoto) : null,
+                            child: drvPhoto.isEmpty
+                                ? Text(
+                                    widget.driverName.isNotEmpty ? widget.driverName[0].toUpperCase() : 'D',
+                                    style: const TextStyle(color: AppColors.primary, fontSize: 20, fontWeight: FontWeight.w800),
+                                  )
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(widget.driverName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                              if ((driver['fatherName']?.toString() ?? '').isNotEmpty)
+                                Text('पिता: ${driver['fatherName']}',
+                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                              Text('${driver['mobile'] ?? '-'} • गाड़ी: $assignedVeh',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                            ],
+                          ),
+                        ),
                         attStatus == 'full'
                             ? StatusBadge.success(attLabel)
                             : attStatus == 'absent'
@@ -497,14 +590,14 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                                 : StatusBadge.warning(attLabel),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _MiniStat('कुल समय', _formatMinutes(summary['totalMinutes'] as num?), AppColors.primary),
-                        _MiniStat('कमाई', '₹${summary['totalIncome'] ?? 0}', AppColors.success),
-                        _MiniStat('खर्च', '₹${summary['totalExpenses'] ?? 0}', AppColors.danger),
-                        _MiniStat('उपाड़/जमा', '₹${summary['totalAdvance'] ?? 0}', Colors.white),
+                    const SizedBox(height: 10),
+                    _InfoTable(
+                      title: '$_selectedDate — ड्राइवर हिसाब टेबल',
+                      rows: [
+                        ('कुल काम समय', _formatMinutes(summary['totalMinutes'] as num?)),
+                        ('कुल कमाई (बिल)', '₹${summary['totalIncome'] ?? 0}'),
+                        ('ड्राइवर खर्च', '₹${summary['totalExpenses'] ?? 0}'),
+                        ('उपाड़ / कैश जमा', 'उपाड़ ₹${summary['totalAdvance'] ?? 0} • जमा ₹${summary['totalHandover'] ?? 0}'),
                       ],
                     ),
                   ],
@@ -512,317 +605,112 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
               ),
               const SizedBox(height: 14),
 
-              // WORK SESSIONS (Exact Start → Stop time + Customer Photo & Details)
-              Text('काम और ग्राहक विवरण (${timers.length})',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              // TABLE 2: CUSTOMERS TABLE FOR SELECTED DAY (Tap any row -> Complete Customer Sheet!)
+              Text('उस दिन के ग्राहक (${timers.length}) — पूरी जानकारी के लिए ग्राहक पर टच करें',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
               if (timers.isEmpty)
-                const AppCard(child: Text('इस तारीख को कोई लाइव काम रिकॉर्ड नहीं है।',
-                    style: TextStyle(color: AppColors.textSecondary)))
+                const AppCard(
+                  child: Text('इस तारीख को कोई काम दर्ज नहीं है।', style: TextStyle(color: AppColors.textSecondary)),
+                )
               else
-                ...timers.map((raw) {
-                  final t = Map<String, dynamic>.from(raw as Map);
-                  final party = t['partyId'] as Map?;
-                  final vehicle = t['vehicleId'] as Map?;
-                  final isRunning = t['status'] == 'running';
-                  final isLower = t['isLowerRate'] == true;
-                  final startTxt = _formatIstTime(t['startTime']);
-                  final endTxt = isRunning ? 'चल रहा है' : _formatIstTime(t['endTime']);
-                  final custName = (t['customerName']?.toString().isNotEmpty == true)
-                      ? t['customerName'].toString()
-                      : (party?['name']?.toString() ?? '-');
-                  final custMob = (t['customerMobile']?.toString().isNotEmpty == true)
-                      ? t['customerMobile'].toString()
-                      : (party?['mobile']?.toString() ?? '');
-                  final custVillage = party?['village']?.toString() ?? '';
-                  final photo = _photoUrl(t['customerPhotoUrl']?.toString());
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      headingRowColor: WidgetStateProperty.all(AppColors.primaryLight),
+                      columnSpacing: 14,
+                      horizontalMargin: 10,
+                      columns: const [
+                        DataColumn(label: Text('फोटो', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('ग्राहक व गाँव', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('समय', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('काम', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('छूट', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('बिल', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                      ],
+                      rows: timers.map((raw) {
+                        final t = Map<String, dynamic>.from(raw as Map);
+                        final party = t['partyId'] as Map?;
+                        final custName = (t['customerName']?.toString().isNotEmpty == true)
+                            ? t['customerName'].toString()
+                            : (party?['name']?.toString() ?? '-');
+                        final custVillage = (t['customerVillage']?.toString().isNotEmpty == true)
+                            ? t['customerVillage'].toString()
+                            : (party?['village']?.toString() ?? '');
+                        final photo = _photoUrl(t['customerPhotoUrl']?.toString());
+                        final workMins = (t['totalWorkMinutes'] as num?) ?? (t['durationMinutes'] as num?) ?? 0;
+                        final disc = (t['discountAmount'] as num?) ?? 0;
+                        final bill = _calcBill(t);
 
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: AppCard(
-                      onTap: () => _showCustomerBillSheet(t),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Time banner
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: isRunning ? AppColors.successLight : AppColors.primaryLight,
-                              borderRadius: BorderRadius.circular(8),
+                        return DataRow(
+                          onSelectChanged: (_) => _showCustomerDetailSheet(t),
+                          cells: [
+                            DataCell(
+                              photo.isNotEmpty
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Image.network(photo, width: 34, height: 34, fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => const Icon(Icons.person, size: 22)),
+                                    )
+                                  : const CircleAvatar(radius: 16, child: Icon(Icons.person, size: 16)),
                             ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.access_time_filled,
-                                    size: 18, color: isRunning ? AppColors.success : AppColors.darkNavy),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '$startTxt  →  $endTxt',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w900,
-                                      color: AppColors.darkNavy,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  isRunning ? 'चालू' : _formatMinutes(t['durationMinutes'] as num?),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: isRunning ? AppColors.success : AppColors.darkNavy,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Customer Photo thumbnail
-                              if (photo.isNotEmpty) ...[
-                                InkWell(
-                                  onTap: () => _showPhotoDialog(photo, 'ग्राहक: $custName'),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: Image.network(
-                                      photo,
-                                      width: 68,
-                                      height: 68,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Container(
-                                        width: 68,
-                                        height: 68,
-                                        color: AppColors.background,
-                                        child: const Icon(Icons.person, color: AppColors.textMuted),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                              ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('ग्राहक: $custName',
-                                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                                    if (custVillage.isNotEmpty)
-                                      Text('गांव: $custVillage',
-                                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                                    if (custMob.isNotEmpty)
-                                      InkWell(
-                                        onTap: () => _call(custMob),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 2),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.call, size: 14, color: AppColors.success),
-                                              const SizedBox(width: 4),
-                                              Text(custMob,
-                                                  style: const TextStyle(
-                                                      color: AppColors.success,
-                                                      fontWeight: FontWeight.w700,
-                                                      fontSize: 13)),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    Text(
-                                      'गाड़ी: ${vehicle?['name'] ?? '-'} • फेरे: ${t['tripsCount'] ?? 1}',
-                                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                    ),
-                                    if ((t['location']?.toString() ?? '').isNotEmpty)
-                                      Text('स्थान: ${t['location']}',
-                                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                                  ],
-                                ),
-                              ),
-                              if (isLower) StatusBadge.warning('कम रेट'),
-                            ],
-                          ),
-                          if (t['agreedRate'] != null || t['maxRate'] != null) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: isLower ? AppColors.dangerLight : AppColors.background,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'तय रेट: ₹${t['agreedRate'] ?? t['rate'] ?? '-'}  /  एडमिन रेट: ₹${t['maxRate'] ?? '-'}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: isLower ? AppColors.danger : AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                  if (isLower && ((t['discountAmount'] as num?) ?? 0) > 0)
-                                    Text(
-                                      'छूट: ₹${(t['discountAmount'] as num).toStringAsFixed(0)}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w900,
-                                        color: AppColors.danger,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          if ((t['meterPhotoUrl']?.toString() ?? '').isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            InkWell(
-                              onTap: () => _showPhotoDialog(_photoUrl(t['meterPhotoUrl']?.toString()), 'मीटर फोटो'),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.speed, size: 16, color: AppColors.darkNavy),
-                                  const SizedBox(width: 6),
-                                  const Text('मीटर फोटो देखें',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.darkNavy,
-                                        decoration: TextDecoration.underline,
-                                      )),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-
-              // EXPENSES
-              const SizedBox(height: 12),
-              Text('ड्राइवर खर्च (${expenses.length})',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 8),
-              if (expenses.isEmpty)
-                const AppCard(child: Text('इस तारीख को कोई खर्च दर्ज नहीं है।',
-                    style: TextStyle(color: AppColors.textSecondary)))
-              else
-                ...expenses.map((raw) {
-                  final e = Map<String, dynamic>.from(raw as Map);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
+                            DataCell(Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(e['categoryKey']?.toString() ?? 'Expense',
-                                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                                Text(
-                                  '${(e['vehicleId'] as Map?)?['name'] ?? 'सामान्य'} • ${e['paymentMode']?.toString().toUpperCase() ?? ''}',
-                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                ),
-                                if ((e['description']?.toString() ?? '').isNotEmpty)
-                                  Text(e['description'].toString(), style: const TextStyle(fontSize: 12)),
+                                Text(custName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                                if (custVillage.isNotEmpty)
+                                  Text(custVillage, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
                               ],
-                            ),
-                          ),
-                          Text('₹${e['amount'] ?? 0}',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.danger)),
-                        ],
-                      ),
+                            )),
+                            DataCell(Text(
+                              '${_formatIstTime(t['startTime'])}\n→ ${t['status'] == 'running' ? 'चालू' : _formatIstTime(t['endTime'])}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                            )),
+                            DataCell(Text(_formatMinutes(workMins), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                            DataCell(Text(
+                              disc > 0 ? '₹${disc.toStringAsFixed(0)}' : '-',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: disc > 0 ? AppColors.danger : AppColors.textSecondary,
+                              ),
+                            )),
+                            DataCell(Text('₹$bill',
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.success))),
+                          ],
+                        );
+                      }).toList(),
                     ),
-                  );
-                }),
+                  ),
+                ),
 
-              // RENT ENTRIES
-              if (rents.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('किराया बिल एंट्री (${rents.length})',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                ...rents.map((raw) {
-                  final r = Map<String, dynamic>.from(raw as Map);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('${(r['partyId'] as Map?)?['name'] ?? '-'}',
-                                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                                Text('${(r['vehicleId'] as Map?)?['name'] ?? '-'} • ${r['billingMode']}',
-                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                              ],
-                            ),
-                          ),
-                          Text('₹${r['totalAmount'] ?? 0}',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.success)),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-              ],
-
-              // ADVANCES & CASH HANDOVERS
-              if (advances.isNotEmpty || handovers.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('उपाड़ और कैश जमा', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                ...advances.map((raw) {
-                  final a = Map<String, dynamic>.from(raw as Map);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('उपाड़ / एडवांस', style: TextStyle(fontWeight: FontWeight.w700)),
-                          Text('₹${a['amount'] ?? 0}',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.warning)),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-                ...handovers.map((raw) {
-                  final h = Map<String, dynamic>.from(raw as Map);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: AppCard(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'कैश जमा → ${h['receiverName'] ?? '-'}${h['verifiedByBiometric'] == true ? ' (FP ✓)' : ''}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          Text('₹${h['amount'] ?? 0}',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.success)),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
+              // TABLE 3: EXPENSES & CASH HANDOVERS TABLE
+              if (expenses.isNotEmpty || advances.isNotEmpty || handovers.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _InfoTable(
+                  title: 'खर्च, उपाड़ व कैश जमा',
+                  rows: [
+                    ...expenses.map((raw) {
+                      final e = Map<String, dynamic>.from(raw as Map);
+                      return ('खर्च: ${e['categoryKey']} (${(e['vehicleId'] as Map?)?['name'] ?? ''})', '₹${e['amount']} (${e['paymentMode']?.toString().toUpperCase() ?? ''})');
+                    }),
+                    ...advances.map((raw) {
+                      final a = Map<String, dynamic>.from(raw as Map);
+                      return ('उपाड़ / एडवांस', '₹${a['amount']}');
+                    }),
+                    ...handovers.map((raw) {
+                      final h = Map<String, dynamic>.from(raw as Map);
+                      return ('कैश जमा → ${h['receiverName']}${h['verifiedByBiometric'] == true ? ' ✓' : ''}', '₹${h['amount']}');
+                    }),
+                  ],
+                ),
               ],
             ],
           ],
@@ -832,20 +720,58 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
   }
 }
 
-class _MiniStat extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-  const _MiniStat(this.label, this.value, this.color);
+class _InfoTable extends StatelessWidget {
+  final String title;
+  final List<(String, String)> rows;
+  const _InfoTable({required this.title, required this.rows});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-        Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15)),
-      ],
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: AppColors.darkNavy,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
+            ),
+            child: Text(title,
+                style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 13)),
+          ),
+          ...rows.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final r = entry.value;
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: idx.isEven ? Colors.white : AppColors.background,
+                border: const Border(top: BorderSide(color: AppColors.border, width: 0.6)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Text(r.$1, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
+                  ),
+                  Expanded(
+                    flex: 5,
+                    child: Text(r.$2,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.darkNavy)),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
 }

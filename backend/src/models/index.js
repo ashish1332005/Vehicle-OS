@@ -346,6 +346,7 @@ const attachmentSchema = new Schema(
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
     url: { type: String, required: true },
+    fileData: { type: Buffer, select: false },
     category: { type: String, default: 'bill' },
     notes: String,
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User' },

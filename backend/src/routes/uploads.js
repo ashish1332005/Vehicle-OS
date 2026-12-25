@@ -4,7 +4,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { env } from '../config/env.js';
 import { Attachment } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
-import { upload } from '../middleware/upload.js';
+import { upload, inferMimeType } from '../middleware/upload.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { currentMonthStr, getMonthRange, todayStr } from '../utils/helpers.js';
@@ -24,7 +24,21 @@ if (hasCloudinary) {
   });
 }
 
-// POST /api/uploads - Uploads to Cloudinary when configured, falls back to local disk
+// GET /api/uploads/file/:id - Streams persistent MongoDB-backed image/PDF (survives Render restarts!)
+router.get(
+  '/file/:id',
+  asyncHandler(async (req, res) => {
+    const doc = await Attachment.findById(req.params.id).select('+fileData mimeType originalName');
+    if (!doc || !doc.fileData) {
+      return res.status(404).json({ success: false, error: 'File not found' });
+    }
+    res.setHeader('Content-Type', doc.mimeType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000');
+    res.send(doc.fileData);
+  })
+);
+
+// POST /api/uploads - Uploads to Cloudinary when configured, falls back to persistent MongoDB storage
 router.post(
   '/',
   authenticate,
@@ -39,22 +53,43 @@ router.post(
     const date = String(req.body.date || todayStr()).trim();
     const title = req.body.title ? String(req.body.title).trim() : req.file.originalname;
     const notes = req.body.notes ? String(req.body.notes).trim() : undefined;
+    const mimeType = inferMimeType(req.file);
 
     let url = `/uploads/${req.file.filename}`;
     let fileName = req.file.filename;
+    let fileData = undefined;
+    let storageUsed = 'local';
 
     if (hasCloudinary) {
-      const resourceType = req.file.mimetype === 'application/pdf' ? 'raw' : 'image';
-      const uploaded = await cloudinary.uploader.upload(req.file.path, {
-        folder: `vehicle-os/${entityType}`,
-        resource_type: resourceType,
-      });
-      url = uploaded.secure_url;
-      fileName = uploaded.public_id;
       try {
-        fs.unlinkSync(req.file.path);
+        const resourceType = mimeType === 'application/pdf' ? 'raw' : 'image';
+        const uploaded = await cloudinary.uploader.upload(req.file.path, {
+          folder: `vehicle-os/${entityType}`,
+          resource_type: resourceType,
+        });
+        url = uploaded.secure_url;
+        fileName = uploaded.public_id;
+        storageUsed = 'cloudinary';
+      } catch (_) {
+        // Graceful fallback to MongoDB if Cloudinary fails — never crash with 502!
+      }
+    }
+
+    if (storageUsed !== 'cloudinary') {
+      try {
+        const buf = fs.readFileSync(req.file.path);
+        if (buf.length <= 5 * 1024 * 1024) {
+          fileData = buf;
+          storageUsed = 'mongodb';
+        }
       } catch (_) {}
     }
+
+    try {
+      if (storageUsed !== 'local' && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
+    } catch (_) {}
 
     const created = await Attachment.create({
       entityType,
@@ -63,23 +98,32 @@ router.post(
       title,
       fileName,
       originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
+      mimeType,
       size: req.file.size,
       url,
+      fileData,
       category,
       notes,
       uploadedBy: req.user.id,
     });
+
+    if (storageUsed === 'mongodb') {
+      created.url = `/api/uploads/file/${created._id}`;
+      await created.save();
+    }
+
+    const safeDoc = created.toJSON();
+    delete safeDoc.fileData;
 
     await logAudit({
       user: req.user,
       action: 'UPLOAD',
       entityType,
       entityId,
-      summary: `Uploaded ${category} attachment (${title}) on ${date}${hasCloudinary ? ' [Cloudinary]' : ''}`,
-      newData: created.toJSON(),
+      summary: `Uploaded ${category} attachment (${title}) on ${date} [${storageUsed}]`,
+      newData: safeDoc,
     });
-    res.status(201).json({ success: true, storage: hasCloudinary ? 'cloudinary' : 'local', data: created.toJSON() });
+    res.status(201).json({ success: true, storage: storageUsed, data: safeDoc });
   })
 );
 

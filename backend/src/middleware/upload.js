@@ -12,7 +12,7 @@ const storage = multer.diskStorage({
     cb(null, env.UPLOAD_DIR);
   },
   filename: (req, file, cb) => {
-    const safeExt = path.extname(file.originalname || '').toLowerCase().replace(/[^a-z0-9.]/g, '');
+    const safeExt = path.extname(file.originalname || '').toLowerCase().replace(/[^a-z0-9.]/g, '') || '.jpg';
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     cb(null, `${unique}${safeExt}`);
   },
@@ -25,13 +25,27 @@ const allowedMime = new Set([
   'image/webp',
   'image/heic',
   'application/pdf',
+  'application/octet-stream', // Flutter http.MultipartFile.fromPath default
 ]);
+
+const allowedExt = new Set(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.pdf']);
+
+export function inferMimeType(file) {
+  if (file.mimetype && file.mimetype !== 'application/octet-stream') return file.mimetype;
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.heic') return 'image/heic';
+  if (ext === '.pdf') return 'application/pdf';
+  return 'image/jpeg';
+}
 
 export const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    if (allowedMime.has(file.mimetype)) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (allowedMime.has(file.mimetype) || allowedExt.has(ext)) {
       cb(null, true);
     } else {
       cb(new Error('Only JPG, PNG, WebP, HEIC images and PDF files are allowed'));
