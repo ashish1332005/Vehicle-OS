@@ -148,6 +148,7 @@ class AdminDashboardScreen extends StatelessWidget {
                     () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DriverFormScreen()))),
                 _QuickChip('+ Category', Icons.category_outlined, AppColors.primaryDark,
                     () => _showAddCategoryDialog(context)),
+                _QuickChip('कैश / ऑनलाइन', Icons.account_balance_outlined, AppColors.success, () => onNavigate(15)),
                 _QuickChip('लाइव मैप', Icons.map_outlined, AppColors.success, () => onNavigate(5)),
                 _QuickChip('कैलेंडर', Icons.calendar_month, AppColors.darkNavy, () => onNavigate(6)),
                 _QuickChip('बैकअप / ट्रैश', Icons.restore_from_trash_outlined, AppColors.danger, () => onNavigate(13)),

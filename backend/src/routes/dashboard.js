@@ -9,6 +9,8 @@ import {
   TimerSession,
   CreditPart,
   CashHandover,
+  DriverAdvance,
+  Setting,
 } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -43,6 +45,22 @@ router.get(
     const totalReceived = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
     const totalHandovers = round2(handovers.reduce((s, h) => s + Number(h.amount || 0), 0));
     const netProfit = round2(totalIncome - totalExpenses);
+
+    const isOnlineMode = (m) => m === 'upi' || m === 'bank';
+    const cashReceived = Math.round(
+      payments.filter((p) => !isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0) +
+        handovers.filter((h) => !isOnlineMode(h.paymentMode)).reduce((s, h) => s + Number(h.amount || 0), 0)
+    );
+    const onlineReceived = Math.round(
+      payments.filter((p) => isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0) +
+        handovers.filter((h) => isOnlineMode(h.paymentMode)).reduce((s, h) => s + Number(h.amount || 0), 0)
+    );
+    const cashExpenses = Math.round(
+      expenses.filter((e) => !isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
+    );
+    const onlineExpenses = Math.round(
+      expenses.filter((e) => isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
+    );
 
     // Group day activity cleanly by Driver for Calendar -> Driver Cards -> Customer Drill-Down
     const drvMap = new Map();
@@ -103,13 +121,153 @@ router.get(
     res.json({
       success: true,
       date,
-      summary: { totalIncome, totalExpenses, totalReceived, totalHandovers, netProfit },
+      summary: {
+        totalIncome,
+        totalExpenses,
+        totalReceived,
+        totalHandovers,
+        netProfit,
+        cashReceived,
+        onlineReceived,
+        cashExpenses,
+        onlineExpenses,
+      },
       driverSummaries,
       rents: rents.map((r) => r.toJSON()),
       expenses: expenses.map((e) => e.toJSON()),
       payments: payments.map((p) => p.toJSON()),
       timers: timers.map((t) => t.toJSON()),
       handovers: handovers.map((h) => h.toJSON()),
+    });
+  })
+);
+
+// GET /api/dashboard/cashbook?from=YYYY-MM-DD&to=YYYY-MM-DD&mode=all|cash|online
+// Unified Cash vs Online (UPI/Bank) Diary with Opening & Closing Galla Balances
+router.get(
+  '/cashbook',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { start: monthStart } = getMonthRange();
+    const from = String(req.query.from || monthStart);
+    const to = String(req.query.to || todayStr());
+    const modeFilter = String(req.query.mode || 'all');
+
+    const dateQuery = { $gte: from, $lte: to };
+    const [payments, handovers, expenses, advances, settingDocs] = await Promise.all([
+      Payment.find({ date: dateQuery }).populate('partyId', 'name village mobile').sort({ date: -1, createdAt: -1 }),
+      CashHandover.find({ date: dateQuery }).populate('driverId', 'name mobile').sort({ date: -1, createdAt: -1 }),
+      Expense.find({ date: dateQuery }).populate('vehicleId', 'name').populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
+      DriverAdvance.find({ date: dateQuery }).populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
+      Setting.find({ key: { $in: ['opening_cash_balance', 'opening_online_balance'] } }),
+    ]);
+
+    const sMap = {};
+    for (const s of settingDocs) sMap[s.key] = Number(s.value || 0);
+    const openingCash = Math.round(sMap.opening_cash_balance || 0);
+    const openingOnline = Math.round(sMap.opening_online_balance || 0);
+
+    const toChannel = (m) => (m === 'upi' || m === 'bank' ? 'online' : 'cash');
+    const allEntries = [];
+
+    for (const p of payments) {
+      const ch = toChannel(p.paymentMode);
+      allEntries.push({
+        id: `pay_${p._id}`,
+        date: p.date,
+        createdAt: p.createdAt,
+        direction: 'in',
+        channel: ch,
+        paymentMode: p.paymentMode || 'cash',
+        sourceType: 'party_payment',
+        sourceLabel: 'पार्टी पेमेंट',
+        title: p.partyId?.name || 'Party',
+        subtitle: `${p.partyId?.village ? `${p.partyId.village} • ` : ''}${p.referenceNo || p.notes || ''}`.trim(),
+        amount: Math.round(Number(p.amount || 0)),
+      });
+    }
+
+    for (const h of handovers) {
+      const ch = toChannel(h.paymentMode);
+      allEntries.push({
+        id: `hnd_${h._id}`,
+        date: h.date,
+        createdAt: h.createdAt,
+        direction: 'in',
+        channel: ch,
+        paymentMode: h.paymentMode || 'cash',
+        sourceType: 'cash_handover',
+        sourceLabel: 'ड्राइवर कैश जमा',
+        title: `${h.driverId?.name || 'Driver'} → ${h.receiverName}`,
+        subtitle: h.verifiedByBiometric ? `वेरिफाइड ✓ (${h.verificationMethod || 'biometric'})` : (h.notes || ''),
+        amount: Math.round(Number(h.amount || 0)),
+      });
+    }
+
+    for (const e of expenses) {
+      const ch = toChannel(e.paymentMode);
+      allEntries.push({
+        id: `exp_${e._id}`,
+        date: e.date,
+        createdAt: e.createdAt,
+        direction: 'out',
+        channel: ch,
+        paymentMode: e.paymentMode || 'cash',
+        sourceType: 'expense',
+        sourceLabel: `खर्च (${e.categoryKey})`,
+        title: e.vendorName || e.vehicleId?.name || e.categoryKey,
+        subtitle: `${e.vehicleId?.name ? `${e.vehicleId.name} • ` : ''}${e.description || ''}`.trim(),
+        amount: Math.round(Number(e.amount || 0)),
+      });
+    }
+
+    for (const a of advances) {
+      const ch = toChannel(a.paymentMode);
+      allEntries.push({
+        id: `adv_${a._id}`,
+        date: a.date,
+        createdAt: a.createdAt,
+        direction: 'out',
+        channel: ch,
+        paymentMode: a.paymentMode || 'cash',
+        sourceType: 'driver_advance',
+        sourceLabel: 'ड्राइवर उपाड़',
+        title: a.driverId?.name || 'Driver',
+        subtitle: a.notes || 'एडवांस / उपाड़',
+        amount: Math.round(Number(a.amount || 0)),
+      });
+    }
+
+    allEntries.sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    });
+
+    const cashIn = allEntries.filter((x) => x.channel === 'cash' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
+    const cashOut = allEntries.filter((x) => x.channel === 'cash' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
+    const onlineIn = allEntries.filter((x) => x.channel === 'online' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
+    const onlineOut = allEntries.filter((x) => x.channel === 'online' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
+
+    const filtered = modeFilter === 'all' ? allEntries : allEntries.filter((x) => x.channel === modeFilter);
+
+    res.json({
+      success: true,
+      from,
+      to,
+      summary: {
+        openingCash,
+        cashIn,
+        cashOut,
+        cashBalance: openingCash + cashIn - cashOut,
+        openingOnline,
+        onlineIn,
+        onlineOut,
+        onlineBalance: openingOnline + onlineIn - onlineOut,
+        totalIn: cashIn + onlineIn,
+        totalOut: cashOut + onlineOut,
+      },
+      count: filtered.length,
+      entries: filtered,
     });
   })
 );

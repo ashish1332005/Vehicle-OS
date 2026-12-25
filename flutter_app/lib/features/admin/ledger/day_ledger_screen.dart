@@ -320,6 +320,11 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                       _SumItem('मुनाफा', '₹${net.toStringAsFixed(0)}', net >= 0 ? AppColors.primary : AppColors.danger),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '💵 कैश आया: ₹${summary['cashReceived'] ?? 0} (खर्च ₹${summary['cashExpenses'] ?? 0})  •  📱 ऑनलाइन: ₹${summary['onlineReceived'] ?? 0} (खर्च ₹${summary['onlineExpenses'] ?? 0})',
+                    style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
                 ],
               ),
             ),

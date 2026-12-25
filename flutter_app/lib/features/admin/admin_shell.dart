@@ -9,6 +9,7 @@ import '../../core/widgets/language_switcher.dart';
 import '../../core/widgets/responsive_layout.dart';
 import '../auth/user_profile_screen.dart';
 import 'calendar/calendar_attachments_screen.dart';
+import 'cashbook/cashbook_diary_screen.dart';
 import 'credit_parts/credit_parts_screen.dart';
 import 'dashboard/admin_dashboard_screen.dart';
 import 'drivers/drivers_screen.dart';
@@ -107,6 +108,7 @@ class _AdminShellState extends State<AdminShell> {
       AdminNavItem(s.reports, Icons.bar_chart_outlined),
       const AdminNavItem('डिलीट बैकअप', Icons.restore_from_trash_outlined),
       AdminNavItem(s.settings, Icons.settings_outlined),
+      const AdminNavItem('कैश / ऑनलाइन डायरी', Icons.account_balance_outlined),
     ];
 
     final screens = [
@@ -125,6 +127,7 @@ class _AdminShellState extends State<AdminShell> {
       const ReportsScreen(),
       const TrashBackupScreen(),
       const SettingsScreen(),
+      const CashbookDiaryScreen(),
     ];
 
     final sidebar = Container(
