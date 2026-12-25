@@ -434,7 +434,7 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
 
         const SizedBox(height: 18),
         BigActionButton(
-          label: _mode == 'expense' ? 'डीज़ल / सर्विस बिल सेव करें' : s.submit,
+          label: _mode == 'expense' ? 'डीज़ल / सर्विस बिल सेव करें' : 'उधार सामान सेव करें',
           icon: Icons.check_circle_rounded,
           color: AppColors.success,
           loading: _saving,
