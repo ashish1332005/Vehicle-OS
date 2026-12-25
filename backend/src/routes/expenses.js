@@ -139,6 +139,7 @@ router.get(
     }
     if (req.query.categoryKey) filter.categoryKey = req.query.categoryKey;
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
+    if (req.query.driverId) filter.driverId = req.query.driverId;
     if (req.query.paymentMode) filter.paymentMode = req.query.paymentMode;
 
     const [docs, categories] = await Promise.all([

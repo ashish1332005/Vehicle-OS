@@ -192,19 +192,26 @@ router.get(
   })
 );
 
-// GET /api/timers/discounts - All jobs where driver charged less than Admin's max rate
+// GET /api/timers/discounts?from=&to=&vehicleId=&driverId= - All jobs where driver gave a discount
 router.get(
   '/discounts',
   authenticate,
   asyncHandler(async (req, res) => {
-    const docs = await TimerSession.find({
-      $or: [{ isLowerRate: true }, { discountAmount: { $gt: 0 } }],
-    })
+    const filter = { $or: [{ isLowerRate: true }, { discountAmount: { $gt: 0 } }] };
+    if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
+    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.query.from || req.query.to) {
+      filter.startTime = {};
+      if (req.query.from) filter.startTime.$gte = new Date(`${req.query.from}T00:00:00+05:30`).toISOString();
+      if (req.query.to) filter.startTime.$lte = new Date(`${req.query.to}T23:59:59.999+05:30`).toISOString();
+    }
+
+    const docs = await TimerSession.find(filter)
       .populate('vehicleId', 'name registrationNo')
       .populate('driverId', 'name mobile')
       .populate('partyId', 'name village mobile')
       .sort({ startTime: -1 })
-      .limit(100);
+      .limit(150);
 
     const rows = docs.map((d) => d.toJSON());
     const totalDiscount = round2(rows.reduce((s, r) => s + Number(r.discountAmount || 0), 0));

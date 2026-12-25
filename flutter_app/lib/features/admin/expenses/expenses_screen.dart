@@ -18,13 +18,18 @@ class ExpensesScreen extends StatefulWidget {
 
 class _ExpensesScreenState extends State<ExpensesScreen> {
   String _categoryFilter = 'all';
+  String? _vehicleFilter;
+  String? _driverFilter;
 
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
-    final filtered = data.expenses
-        .where((e) => _categoryFilter == 'all' || e.categoryKey == _categoryFilter)
-        .toList();
+    final filtered = data.expenses.where((e) {
+      if (_categoryFilter != 'all' && e.categoryKey != _categoryFilter) return false;
+      if (_vehicleFilter != null && e.vehicleId != _vehicleFilter) return false;
+      if (_driverFilter != null && e.driverId != _driverFilter) return false;
+      return true;
+    }).toList();
     final total = filtered.fold<double>(0, (s, e) => s + e.amount);
 
     return Scaffold(
@@ -110,7 +115,46 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String?>(
+                    value: _vehicleFilter,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'गाड़ी चुनें',
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    ),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('सभी गाड़ियाँ')),
+                      ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
+                    ],
+                    onChanged: (v) => setState(() => _vehicleFilter = v),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String?>(
+                    value: _driverFilter,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'ड्राइवर चुनें',
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    ),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('सभी ड्राइवर')),
+                      ...data.drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))),
+                    ],
+                    onChanged: (v) => setState(() => _driverFilter = v),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
           Expanded(
             child: filtered.isEmpty
                 ? EmptyState(
@@ -148,8 +192,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                   children: [
                                     Text(e.categoryNameHi ?? e.categoryKey,
                                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                                    Text('${e.date} • ${e.vehicleName ?? "सामान्य"}',
-                                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                                    Text(
+                                      '${e.date} • ${e.vehicleName ?? "सामान्य"}${e.driverName != null ? " • ${e.driverName}" : ""}',
+                                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                                    ),
                                     if (e.description != null && e.description!.isNotEmpty)
                                       Text(e.description!, style: const TextStyle(fontSize: 12)),
                                   ],

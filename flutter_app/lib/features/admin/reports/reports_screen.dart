@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/api_config.dart';
+import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -25,6 +27,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Map<String, dynamic>? _pl;
   List<dynamic> _discounts = [];
   double _totalDiscount = 0;
+  String? _vehicleId;
+  String? _driverId;
   bool _loading = false;
 
   @override
@@ -43,12 +47,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _loadProfitLoss() async {
     setState(() => _loading = true);
     try {
-      final res = await ApiClient.get('/reports/profit-loss', query: {
+      final q = <String, String>{
         'from': _fromCtrl.text.trim(),
         'to': _toCtrl.text.trim(),
-      });
+        if (_vehicleId != null) 'vehicleId': _vehicleId!,
+        if (_driverId != null) 'driverId': _driverId!,
+      };
+      final res = await ApiClient.get('/reports/profit-loss', query: q);
       _pl = res['data'] as Map<String, dynamic>?;
-      final discRes = await ApiClient.get('/timers/discounts');
+      final discRes = await ApiClient.get('/timers/discounts', query: q);
       _discounts = discRes['data'] as List<dynamic>? ?? [];
       _totalDiscount = (discRes['totalDiscount'] as num?)?.toDouble() ?? 0;
     } catch (_) {}
@@ -77,6 +84,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final data = context.watch<AppDataProvider>();
     final summary = _pl?['summary'] as Map<String, dynamic>? ?? {};
     final netProfit = (summary['netProfit'] as num?)?.toDouble() ?? 0;
 
@@ -107,6 +115,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String?>(
+                      value: _vehicleId,
+                      isDense: true,
+                      decoration: const InputDecoration(labelText: 'गाड़ी (Optional)'),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('सभी गाड़ियाँ')),
+                        ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _vehicleId = v);
+                        _loadProfitLoss();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<String?>(
+                      value: _driverId,
+                      isDense: true,
+                      decoration: const InputDecoration(labelText: 'ड्राइवर (Optional)'),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('सभी ड्राइवर')),
+                        ...data.drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _driverId = v);
+                        _loadProfitLoss();
+                      },
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               ElevatedButton.icon(
                 icon: const Icon(Icons.analytics_outlined),
@@ -128,6 +172,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                 const Divider(height: 20),
                 _Row('कुल कमाई (Rent Income)', '₹${summary['totalRentIncome'] ?? 0}', AppColors.success),
+                if (((summary['totalDiscount'] as num?) ?? 0) > 0)
+                  _Row('कुल छूट दी (Discount)', '₹${summary['totalDiscount']}', AppColors.warning),
                 _Row('कुल खर्च (Expenses)', '₹${summary['totalExpenses'] ?? 0}', AppColors.danger),
                 _Row('ड्राइवर सैलरी', '₹${summary['totalDriverSalary'] ?? 0}', AppColors.warning),
                 const Divider(height: 16),

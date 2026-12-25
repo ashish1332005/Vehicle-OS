@@ -133,24 +133,38 @@ router.get(
   })
 );
 
-// GET /api/reports/profit-loss
+// GET /api/reports/profit-loss?from=&to=&vehicleId=&driverId=
 router.get(
   '/profit-loss',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { from, to } = defaultDateRange(req);
-    const { format = 'json' } = req.query;
+    const { format = 'json', vehicleId, driverId } = req.query;
 
+    const rentFilter = { date: { $gte: from, $lte: to } };
+    const expFilter = { date: { $gte: from, $lte: to } };
+    if (vehicleId) {
+      rentFilter.vehicleId = vehicleId;
+      expFilter.vehicleId = vehicleId;
+    }
+    if (driverId) {
+      rentFilter.driverId = driverId;
+      expFilter.driverId = driverId;
+    }
+
+    const driverQuery = driverId ? { _id: driverId } : { isActive: true };
     const [rents, expenses, vehicles, drivers, businessName] = await Promise.all([
-      RentEntry.find({ date: { $gte: from, $lte: to } }),
-      Expense.find({ date: { $gte: from, $lte: to } }),
-      Vehicle.find().sort({ name: 1 }),
-      Driver.find({ isActive: true }),
+      RentEntry.find(rentFilter),
+      Expense.find(expFilter),
+      Vehicle.find(vehicleId ? { _id: vehicleId } : {}).sort({ name: 1 }),
+      Driver.find(driverQuery),
       getBusinessName(),
     ]);
 
     const totalRentIncome = round2(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
     const totalExpenses = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const totalDiscount = round2(rents.reduce((s, r) => s + Number(r.discountAmount || 0), 0));
 
     const months = new Set();
     const cursor = new Date(from.slice(0, 7) + '-01T00:00:00');
@@ -195,7 +209,7 @@ router.get(
       from,
       to,
       businessName,
-      summary: { totalRentIncome, totalExpenses, totalDriverSalary, netProfit },
+      summary: { totalRentIncome, totalExpenses, totalDriverSalary, totalDiscount, netProfit },
       vehicleBreakdown,
       categoryBreakdown,
     };
