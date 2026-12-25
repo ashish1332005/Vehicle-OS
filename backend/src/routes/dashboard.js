@@ -12,7 +12,7 @@ import {
   DriverAdvance,
   Setting,
 } from '../models/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { currentMonthStr, getMonthRange, round2, todayStr } from '../utils/helpers.js';
 import { calculateDriverSalaryForMonth } from './drivers.js';
@@ -24,6 +24,7 @@ const router = Router();
 router.get(
   '/day-ledger',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const date = String(req.query.date || todayStr());
     const dayStartIso = new Date(`${date}T00:00:00+05:30`).toISOString();
@@ -143,10 +144,11 @@ router.get(
 );
 
 // GET /api/dashboard/cashbook?from=YYYY-MM-DD&to=YYYY-MM-DD&mode=all|cash|online
-// Unified Cash vs Online (UPI/Bank) Diary with Opening & Closing Galla Balances
+// Unified Cash vs Online (UPI/Bank) Diary with True Brought-Forward Galla Balances (ZERO double-counting!)
 router.get(
   '/cashbook',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { start: monthStart } = getMonthRange();
     const from = String(req.query.from || monthStart);
@@ -154,20 +156,38 @@ router.get(
     const modeFilter = String(req.query.mode || 'all');
 
     const dateQuery = { $gte: from, $lte: to };
-    const [payments, handovers, expenses, advances, settingDocs] = await Promise.all([
+    const priorQuery = { $lt: from };
+    const [payments, handovers, expenses, advances, priorPayments, priorExpenses, priorAdvances, settingDocs] = await Promise.all([
       Payment.find({ date: dateQuery }).populate('partyId', 'name village mobile').sort({ date: -1, createdAt: -1 }),
       CashHandover.find({ date: dateQuery }).populate('driverId', 'name mobile').sort({ date: -1, createdAt: -1 }),
       Expense.find({ date: dateQuery }).populate('vehicleId', 'name').populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
       DriverAdvance.find({ date: dateQuery }).populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
+      Payment.find({ date: priorQuery }).select('amount paymentMode'),
+      Expense.find({ date: priorQuery }).select('amount paymentMode'),
+      DriverAdvance.find({ date: priorQuery }).select('amount paymentMode'),
       Setting.find({ key: { $in: ['opening_cash_balance', 'opening_online_balance'] } }),
     ]);
 
     const sMap = {};
     for (const s of settingDocs) sMap[s.key] = Number(s.value || 0);
-    const openingCash = Math.round(sMap.opening_cash_balance || 0);
-    const openingOnline = Math.round(sMap.opening_online_balance || 0);
+    const baseOpeningCash = Math.round(sMap.opening_cash_balance || 0);
+    const baseOpeningOnline = Math.round(sMap.opening_online_balance || 0);
 
     const toChannel = (m) => (m === 'upi' || m === 'bank' ? 'online' : 'cash');
+
+    // True brought-forward balance = base opening + all prior IN - all prior OUT before `from`
+    const priorCashIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'cash').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
+    const priorCashOut =
+      priorExpenses.filter((e) => toChannel(e.paymentMode) === 'cash').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
+      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'cash').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0);
+    const priorOnlineIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'online').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
+    const priorOnlineOut =
+      priorExpenses.filter((e) => toChannel(e.paymentMode) === 'online').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
+      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'online').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0);
+
+    const openingCash = baseOpeningCash + priorCashIn - priorCashOut;
+    const openingOnline = baseOpeningOnline + priorOnlineIn - priorOnlineOut;
+
     const allEntries = [];
 
     for (const p of payments) {
@@ -177,6 +197,7 @@ router.get(
         date: p.date,
         createdAt: p.createdAt,
         direction: 'in',
+        countsInBalance: true,
         channel: ch,
         paymentMode: p.paymentMode || 'cash',
         sourceType: 'party_payment',
@@ -187,6 +208,7 @@ router.get(
       });
     }
 
+    // Show Driver Cash Handovers as verified internal transfers (excluded from balance sum to prevent double-counting with Party Payment!)
     for (const h of handovers) {
       const ch = toChannel(h.paymentMode);
       allEntries.push({
@@ -194,10 +216,11 @@ router.get(
         date: h.date,
         createdAt: h.createdAt,
         direction: 'in',
+        countsInBalance: false,
         channel: ch,
         paymentMode: h.paymentMode || 'cash',
         sourceType: 'cash_handover',
-        sourceLabel: 'ड्राइवर कैश जमा',
+        sourceLabel: 'ड्राइवर जमा (आंतरिक ट्रांसफर)',
         title: `${h.driverId?.name || 'Driver'} → ${h.receiverName}`,
         subtitle: h.verifiedByBiometric ? `वेरिफाइड ✓ (${h.verificationMethod || 'biometric'})` : (h.notes || ''),
         amount: Math.round(Number(h.amount || 0)),
@@ -211,6 +234,7 @@ router.get(
         date: e.date,
         createdAt: e.createdAt,
         direction: 'out',
+        countsInBalance: true,
         channel: ch,
         paymentMode: e.paymentMode || 'cash',
         sourceType: 'expense',
@@ -228,6 +252,7 @@ router.get(
         date: a.date,
         createdAt: a.createdAt,
         direction: 'out',
+        countsInBalance: true,
         channel: ch,
         paymentMode: a.paymentMode || 'cash',
         sourceType: 'driver_advance',
@@ -243,10 +268,10 @@ router.get(
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
     });
 
-    const cashIn = allEntries.filter((x) => x.channel === 'cash' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
-    const cashOut = allEntries.filter((x) => x.channel === 'cash' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
-    const onlineIn = allEntries.filter((x) => x.channel === 'online' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
-    const onlineOut = allEntries.filter((x) => x.channel === 'online' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
+    const cashIn = allEntries.filter((x) => x.countsInBalance && x.channel === 'cash' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
+    const cashOut = allEntries.filter((x) => x.countsInBalance && x.channel === 'cash' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
+    const onlineIn = allEntries.filter((x) => x.countsInBalance && x.channel === 'online' && x.direction === 'in').reduce((s, x) => s + x.amount, 0);
+    const onlineOut = allEntries.filter((x) => x.countsInBalance && x.channel === 'online' && x.direction === 'out').reduce((s, x) => s + x.amount, 0);
 
     const filtered = modeFilter === 'all' ? allEntries : allEntries.filter((x) => x.channel === modeFilter);
 
@@ -276,6 +301,7 @@ router.get(
 router.get(
   '/',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const today = todayStr();
     const month = req.query.month || currentMonthStr();

@@ -9,12 +9,12 @@ import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
-// GET /api/handovers/family - List registered family members authorized to verify cash handover
+// GET /api/handovers/family - List registered family members (NEVER expose secretPin!)
 router.get(
   '/family',
   authenticate,
   asyncHandler(async (req, res) => {
-    const members = await FamilyMember.find({ isActive: true }).sort({ name: 1 });
+    const members = await FamilyMember.find({ isActive: true }).select('-secretPin').sort({ name: 1 });
     res.json({ success: true, count: members.length, data: members.map((m) => m.toJSON()) });
   })
 );

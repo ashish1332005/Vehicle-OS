@@ -83,9 +83,31 @@ router.post(
   })
 );
 
+// Simple in-memory brute-force protection for /login (max 15 attempts per 15 min per IP)
+const loginAttempts = new Map();
+function checkLoginRateLimit(req, res, next) {
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const entry = loginAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + windowMs });
+    return next();
+  }
+  if (entry.count >= 15) {
+    return res.status(429).json({
+      success: false,
+      error: 'बहुत ज़्यादा गलत लॉगिन प्रयास! कृपया 15 मिनट बाद कोशिश करें।',
+    });
+  }
+  entry.count += 1;
+  return next();
+}
+
 // POST /api/auth/login
 router.post(
   '/login',
+  checkLoginRateLimit,
   asyncHandler(async (req, res) => {
     const { identifier, password } = loginSchema.parse(req.body);
     const trimmed = identifier.trim();

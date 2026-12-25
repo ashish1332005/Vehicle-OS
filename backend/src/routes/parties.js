@@ -82,13 +82,51 @@ router.get(
   })
 );
 
+// Batch-compute totals for many parties in 2 single MongoDB aggregations (eliminates N+1 query storm!)
+async function computePartiesTotalsBatch(partyDocs) {
+  if (!partyDocs.length) return [];
+  const ids = partyDocs.map((p) => p._id);
+  const [rentAgg, payAgg] = await Promise.all([
+    RentEntry.aggregate([
+      { $match: { partyId: { $in: ids } } },
+      { $group: { _id: '$partyId', sum: { $sum: '$totalAmount' }, count: { $sum: 1 } } },
+    ]),
+    Payment.aggregate([
+      { $match: { partyId: { $in: ids } } },
+      { $group: { _id: '$partyId', sum: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const rentMap = new Map(rentAgg.map((r) => [String(r._id), r]));
+  const payMap = new Map(payAgg.map((p) => [String(p._id), p]));
+
+  return partyDocs.map((doc) => {
+    const party = typeof doc.toJSON === 'function' ? doc.toJSON() : { ...doc };
+    const id = String(party._id);
+    const r = rentMap.get(id);
+    const p = payMap.get(id);
+    const totalWork = round2((party.openingBalance || 0) + Number(r?.sum || 0));
+    const totalPaid = round2(Number(p?.sum || 0));
+    const dueAmount = round2(totalWork - totalPaid);
+    return {
+      ...party,
+      totalWork,
+      totalPaid,
+      dueAmount,
+      workCount: r?.count || 0,
+      paymentCount: p?.count || 0,
+      displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.caste ? ` [${party.caste}]` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
+    };
+  });
+}
+
 // GET /api/parties
 router.get(
   '/',
   authenticate,
   asyncHandler(async (req, res) => {
     const rows = await Party.find().sort({ name: 1 });
-    let data = await Promise.all(rows.map(computePartyTotals));
+    let data = await computePartiesTotalsBatch(rows);
     if (req.query.dueOnly === 'true') {
       data = data.filter((p) => p.dueAmount > 0);
     }

@@ -28,7 +28,7 @@ class _DriverShellState extends State<DriverShell> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AppDataProvider>().loadAll();
+      context.read<AppDataProvider>().loadForDriver();
     });
   }
 

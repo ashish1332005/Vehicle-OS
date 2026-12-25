@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { RentEntry, Expense, ServiceLog, Vehicle, Driver, Setting } from '../models/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { getMonthRange, round2, todayStr } from '../utils/helpers.js';
 import { calculateDriverSalaryForMonth } from './drivers.js';
@@ -30,6 +30,7 @@ function defaultDateRange(req) {
 router.get(
   '/rent',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { from, to } = defaultDateRange(req);
     const { vehicleId, partyId, format = 'json' } = req.query;
@@ -68,6 +69,7 @@ router.get(
 router.get(
   '/expenses',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { from, to } = defaultDateRange(req);
     const { vehicleId, categoryKey, format = 'json' } = req.query;
@@ -103,6 +105,7 @@ router.get(
 router.get(
   '/service-history',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { vehicleId, format = 'json' } = req.query;
     const vehicle = vehicleId ? await Vehicle.findById(vehicleId) : null;
@@ -206,6 +209,7 @@ router.get(
 router.get(
   '/export-csv',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const { from, to } = defaultDateRange(req);
     const [rents, expenses] = await Promise.all([
