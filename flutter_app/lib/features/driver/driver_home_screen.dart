@@ -673,11 +673,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ],
 
           // PAUSE (BREAK) / RESUME BUTTON WHEN ACTIVE
-          if (isRunning) ...[
+          if (activeTimer != null) ...[
             _MegaDriverButton(
               label: activeTimer.isPaused ? 'ब्रेक खत्म / फिर शुरू' : 'ब्रेक लें (खाना / चाय)',
               subLabel: activeTimer.isPaused ? '▶ RESUME' : '⏸ PAUSE BREAK',
-              icon: activeTimer.isPaused ? Icons.play_circle_fill : Icons.pause_circle_filled,
+              icon: activeTimer.isPaused ? Icons.play_circle_filled : Icons.pause_circle_filled,
               color: activeTimer.isPaused ? AppColors.success : AppColors.warning,
               enabled: true,
               loading: _busy,
@@ -692,9 +692,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             subLabel: '■ STOP',
             icon: Icons.stop_rounded,
             color: AppColors.danger,
-            enabled: isRunning,
-            loading: _busy && isRunning,
-            onPressed: isRunning ? () => _handleStop(activeTimer) : null,
+            enabled: activeTimer != null,
+            loading: _busy && activeTimer != null,
+            onPressed: activeTimer != null ? () => _handleStop(activeTimer) : null,
           ),
 
           const SizedBox(height: 20),
