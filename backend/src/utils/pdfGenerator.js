@@ -321,3 +321,162 @@ export function streamPartyStatementPdf(res, data) {
   addFooter(doc, fonts);
   doc.end();
 }
+
+
+/**
+ * Generates the authentic Yellow JCB-2011 Paper Bill Slip PDF matching
+ * the traditional Indian JCB work slip (क्रमांक, दिनांक, नाम, गाँव, कार्य का नाम,
+ * रिडिंग, मोबाईल नम्बर, चालू / बन्द / कुल table, टोटल घन्टा, अन्य विवरण, हस्ताक्षर).
+ */
+export function streamJcbBillPdf(res, { businessName, timer }) {
+  const serial = timer.serialNo || String(timer.id || '').slice(-4);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="jcb-bill-${serial}.pdf"`);
+
+  const doc = new PDFDocument({ margin: 28, size: 'A5' });
+  doc.pipe(res);
+  const fonts = registerFonts(doc);
+
+  const fmtIstTime = (iso) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    const hh = ist.getUTCHours();
+    const mm = String(ist.getUTCMinutes()).padStart(2, '0');
+    const ampm = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${String(h12).padStart(2, '0')}:${mm} ${ampm}`;
+  };
+  const fmtIstDate = (iso) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+    const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    return `${String(ist.getUTCDate()).padStart(2, '0')}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${ist.getUTCFullYear()}`;
+  };
+  const fmtHHMM = (mins) => {
+    const m = Math.max(0, Math.round(Number(mins || 0)));
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return `${h}:${String(r).padStart(2, '0')}`;
+  };
+
+  // Authentic JCB Yellow Page Background + Black Outer Border
+  const pw = doc.page.width;
+  const ph = doc.page.height;
+  doc.rect(0, 0, pw, ph).fill('#FACC15');
+  doc.lineWidth(1.5).rect(22, 22, pw - 44, ph - 44).stroke('#111827');
+
+  const x0 = 32;
+  const w = pw - 64;
+  let y = 30;
+
+  const vehLabel = `${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`;
+  doc.fillColor('#111827').font(fonts.bold).fontSize(16).text(vehLabel, x0, y, { width: w, align: 'center' });
+  y += 20;
+  doc.font(fonts.regular).fontSize(9).text(businessName || '', x0, y, { width: w, align: 'center' });
+  y += 16;
+
+  doc.font(fonts.bold).fontSize(10).fillColor('#111827').text('क्रमांक: ', x0, y, { continued: true });
+  doc.fillColor('#DC2626').text(String(serial));
+  doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 135, y, { width: 135, align: 'right' });
+  y += 18;
+  doc.moveTo(x0, y).lineTo(x0 + w, y).lineWidth(0.8).stroke('#111827');
+  y += 6;
+
+  const custName = timer.customerName || timer.partyName || '-';
+  const village = timer.customerVillage || timer.partyVillage || '-';
+  const mobile = timer.customerMobile || timer.partyMobile || '-';
+  const workName = timer.workName || (timer.billingMode === 'per_trip' ? 'फेरा / ट्रिप' : 'JCB कार्य');
+  const reading = `${timer.startReadingHours ?? '-'} -> ${timer.endReadingHours ?? '-'}`;
+
+  const drawField = (label, val) => {
+    doc.font(fonts.bold).fontSize(9.5).fillColor('#111827').text(`${label}: `, x0, y, { continued: true });
+    doc.font(fonts.regular).text(String(val));
+    y += 17;
+    doc.moveTo(x0, y - 3).lineTo(x0 + w, y - 3).lineWidth(0.5).stroke('#111827');
+  };
+
+  drawField('नाम', custName);
+  drawField('गाँव', village);
+  drawField('कार्य का नाम', workName);
+
+  doc.font(fonts.bold).fontSize(9.5).text('रिडिंग: ', x0, y, { continued: true });
+  doc.font(fonts.regular).text(reading);
+  doc.font(fonts.bold).text('मोबाईल: ', x0 + w / 2, y, { continued: true });
+  doc.font(fonts.regular).text(mobile);
+  y += 19;
+
+  const cols = [w * 0.27, w * 0.27, w * 0.20, w * 0.26];
+  const headers = ['चालू', 'बन्द', 'कुल', 'विवरण'];
+  doc.rect(x0, y, w, 20).fillAndStroke('#EAB308', '#111827');
+  let cx = x0;
+  headers.forEach((h, i) => {
+    doc.fillColor('#111827').font(fonts.bold).fontSize(9.5).text(h, cx + 4, y + 5, { width: cols[i] - 8, align: 'center' });
+    cx += cols[i];
+  });
+  y += 20;
+
+  const slots = Array.isArray(timer.workSlots) && timer.workSlots.length > 0
+    ? timer.workSlots
+    : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
+
+  const minRows = Math.max(6, slots.length);
+  for (let i = 0; i < minRows; i++) {
+    const sl = slots[i];
+    doc.rect(x0, y, w, 18).stroke('#111827');
+    let rx = x0;
+    const rowVals = sl
+      ? [
+          fmtIstTime(sl.startTime),
+          sl.endTime ? fmtIstTime(sl.endTime) : 'चालू',
+          fmtHHMM(sl.durationMinutes),
+          sl.type === 'break' ? 'ब्रेक (छूट)' : 'काम',
+        ]
+      : ['', '', '', ''];
+    rowVals.forEach((val, idx) => {
+      if (idx > 0) doc.moveTo(rx, y).lineTo(rx, y + 18).stroke('#111827');
+      doc.fillColor(sl?.type === 'break' ? '#B45309' : '#111827')
+        .font(fonts.regular)
+        .fontSize(8.5)
+        .text(val, rx + 3, y + 4, { width: cols[idx] - 6, align: 'center' });
+      rx += cols[idx];
+    });
+    y += 18;
+  }
+
+  const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
+  doc.rect(x0, y, w, 22).fillAndStroke('#EAB308', '#111827');
+  doc.fillColor('#111827').font(fonts.bold).fontSize(10).text('टोटल घन्टा (काम)', x0 + 6, y + 6, { width: cols[0] + cols[1] - 10, align: 'right' });
+  doc.text(fmtHHMM(workMins), x0 + cols[0] + cols[1] + 4, y + 6, { width: cols[2] - 8, align: 'center' });
+  const rate = Number(timer.rate || 0);
+  const billed = timer.billingMode === 'per_trip'
+    ? round2((timer.tripsCount || 1) * rate)
+    : round2((workMins * rate) / 60);
+  doc.text(`₹${billed.toFixed(0)}`, x0 + cols[0] + cols[1] + cols[2] + 4, y + 6, { width: cols[3] - 8, align: 'center' });
+  y += 28;
+
+  doc.fillColor('#111827').font(fonts.bold).fontSize(10).text('अन्य विवरण', x0, y, { width: w, align: 'center' });
+  y += 16;
+  const maxRate = Number(timer.maxRate || 0);
+  const disc = Number(timer.discountAmount || 0);
+  const detailLines = [
+    `रेट: ₹${rate}/घंटा${maxRate > rate ? ` (अधिकतम ₹${maxRate}, छूट: ₹${disc.toFixed(0)})` : ''} • कुल राशि: ₹${billed.toFixed(0)}`,
+    timer.totalBreakMinutes > 0 ? `कुल ब्रेक समय: ${fmtHHMM(timer.totalBreakMinutes)} (बिल में शामिल नहीं)` : '',
+    timer.location ? `स्थान: ${timer.location}` : '',
+    timer.notes ? `नोट: ${timer.notes}` : '',
+  ].filter(Boolean);
+
+  detailLines.forEach((line) => {
+    doc.font(fonts.regular).fontSize(8.8).fillColor('#111827').text(line, x0 + 4, y, { width: w - 8 });
+    y += 15;
+  });
+
+  const sigY = ph - 52;
+  doc.font(fonts.bold).fontSize(9.5).fillColor('#111827');
+  doc.text(`ड्राईवर के हस्ताक्षर (${timer.driverName || ''})`, x0, sigY, { width: w / 2 });
+  doc.text('पार्टी के हस्ताक्षर', x0 + w / 2, sigY, { width: w / 2, align: 'right' });
+
+  doc.end();
+}

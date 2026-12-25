@@ -27,15 +27,15 @@ router.get(
     const dayStartIso = new Date(`${date}T00:00:00+05:30`).toISOString();
     const dayEndIso = new Date(`${date}T23:59:59.999+05:30`).toISOString();
     const [rents, expenses, payments, timers, handovers] = await Promise.all([
-      RentEntry.find({ date }).populate('vehicleId', 'name').populate('partyId', 'name village').populate('driverId', 'name'),
-      Expense.find({ date }).populate('vehicleId', 'name'),
+      RentEntry.find({ date }).populate('vehicleId', 'name registrationNo').populate('partyId', 'name village mobile').populate('driverId', 'name fatherName mobile photoUrl'),
+      Expense.find({ date }).populate('vehicleId', 'name').populate('driverId', 'name'),
       Payment.find({ date }).populate('partyId', 'name village'),
       TimerSession.find({ startTime: { $gte: dayStartIso, $lte: dayEndIso } })
-        .populate('vehicleId', 'name')
-        .populate('driverId', 'name mobile')
+        .populate('vehicleId', 'name registrationNo')
+        .populate('driverId', 'name fatherName mobile photoUrl')
         .populate('partyId', 'name mobile village')
         .sort({ startTime: 1 }),
-      CashHandover.find({ date }).populate('driverId', 'name'),
+      CashHandover.find({ date }).populate('driverId', 'name mobile'),
     ]);
 
     const totalIncome = round2(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
@@ -44,10 +44,67 @@ router.get(
     const totalHandovers = round2(handovers.reduce((s, h) => s + Number(h.amount || 0), 0));
     const netProfit = round2(totalIncome - totalExpenses);
 
+    // Group day activity cleanly by Driver for Calendar -> Driver Cards -> Customer Drill-Down
+    const drvMap = new Map();
+    const ensureDriver = (dObj) => {
+      if (!dObj) return null;
+      const id = String(dObj._id || dObj.id || dObj);
+      if (!drvMap.has(id)) {
+        drvMap.set(id, {
+          driverId: id,
+          driverName: dObj.name || 'Driver',
+          fatherName: dObj.fatherName || null,
+          mobile: dObj.mobile || null,
+          photoUrl: dObj.photoUrl || null,
+          vehicles: new Set(),
+          workMinutes: 0,
+          breakMinutes: 0,
+          jobCount: 0,
+          income: 0,
+          expenses: 0,
+          discount: 0,
+          cashDeposited: 0,
+        });
+      }
+      return drvMap.get(id);
+    };
+
+    for (const t of timers) {
+      const entry = ensureDriver(t.driverId);
+      if (!entry) continue;
+      if (t.vehicleId?.name) entry.vehicles.add(t.vehicleId.name);
+      entry.jobCount += 1;
+      entry.workMinutes += Number(t.totalWorkMinutes || t.durationMinutes || 0);
+      entry.breakMinutes += Number(t.totalBreakMinutes || 0);
+      entry.discount = round2(entry.discount + Number(t.discountAmount || 0));
+    }
+    for (const r of rents) {
+      const entry = ensureDriver(r.driverId);
+      if (!entry) continue;
+      if (r.vehicleId?.name) entry.vehicles.add(r.vehicleId.name);
+      entry.income = round2(entry.income + Number(r.totalAmount || 0));
+    }
+    for (const e of expenses) {
+      const entry = ensureDriver(e.driverId);
+      if (!entry) continue;
+      entry.expenses = round2(entry.expenses + Number(e.amount || 0));
+    }
+    for (const h of handovers) {
+      const entry = ensureDriver(h.driverId);
+      if (!entry) continue;
+      entry.cashDeposited = round2(entry.cashDeposited + Number(h.amount || 0));
+    }
+
+    const driverSummaries = Array.from(drvMap.values()).map((d) => ({
+      ...d,
+      vehicles: Array.from(d.vehicles),
+    }));
+
     res.json({
       success: true,
       date,
       summary: { totalIncome, totalExpenses, totalReceived, totalHandovers, netProfit },
+      driverSummaries,
       rents: rents.map((r) => r.toJSON()),
       expenses: expenses.map((e) => e.toJSON()),
       payments: payments.map((p) => p.toJSON()),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../../../core/constants/api_config.dart';
+import 'package:provider/provider.dart';
+import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/services/biometric_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -9,9 +10,10 @@ import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../drivers/driver_detail_screen.dart';
 
-/// KhataBook-style Day Ledger & Family Fingerprint Cash Handover Management (Admin).
-/// Tap any date on the calendar to inspect ALL drivers' work, Income, Expenses,
-/// Net Profit/Loss, and Biometric-Verified Cash Handovers for that exact day.
+/// Clean KhataBook Calendar Screen (Admin):
+/// Level 1: Pick any date -> see Daily P&L Summary + Clean Driver Cards (NOT a long messy list).
+/// Tap any Driver Card -> Driver Header + Customers -> Tap Customer -> Yellow JCB-2011 Bill PDF!
+/// Also manages Family Members (with 4-digit Secret PIN) & real Biometric Cash Receive.
 class DayLedgerScreen extends StatefulWidget {
   const DayLedgerScreen({super.key});
 
@@ -43,20 +45,6 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  String _formatIstTime(dynamic iso) {
-    if (iso == null) return '-';
-    final dt = DateTime.tryParse(iso.toString());
-    if (dt == null) return '-';
-    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
-    return DateFormat('hh:mm a').format(ist);
-  }
-
-  String _photoUrl(String? raw) {
-    if (raw == null || raw.isEmpty) return '';
-    if (raw.startsWith('http')) return raw;
-    return '${ApiConfig.baseUrl}$raw';
-  }
-
   void _shiftMonth(int delta) {
     final dt = DateTime.parse('$_month-01');
     final next = DateTime(dt.year, dt.month + delta, 1);
@@ -67,24 +55,47 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
     _load();
   }
 
+  String _fmtMinutes(num? mins) {
+    final m = (mins ?? 0).round();
+    if (m <= 0) return '0 मि';
+    final h = m ~/ 60;
+    final rem = m % 60;
+    if (h == 0) return '$rem मि';
+    if (rem == 0) return '$h घं';
+    return '$h घं $rem मि';
+  }
+
   Future<void> _addFamilyMember() async {
     final nameCtrl = TextEditingController();
     final relCtrl = TextEditingController(text: 'Family');
     final mobCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text('परिवार सदस्य जोड़ें (कैश वेरिफाई हेतु)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'नाम *')),
-            const SizedBox(height: 10),
-            TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'रिश्ता (उदा. भाई, पिता, पत्नी)')),
-            const SizedBox(height: 10),
-            TextField(controller: mobCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'मोबाइल नंबर')),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'नाम *')),
+              const SizedBox(height: 10),
+              TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'रिश्ता (भाई, पिता, पत्नी)')),
+              const SizedBox(height: 10),
+              TextField(controller: mobCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'मोबाइल नंबर')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: '4-अंकों का गुप्त PIN *',
+                  helperText: 'ड्राइवर के फोन पर कैश वेरिफाई करने हेतु',
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
@@ -100,27 +111,128 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
       await ApiClient.post('/handovers/family', body: {
         'name': nameCtrl.text.trim(),
         'relation': relCtrl.text.trim(),
-        'mobile': mobCtrl.text.trim().isEmpty ? null : mobCtrl.text.trim(),
+        if (mobCtrl.text.trim().isNotEmpty) 'mobile': mobCtrl.text.trim(),
+        if (pinCtrl.text.trim().isNotEmpty) 'secretPin': pinCtrl.text.trim(),
         'fingerprintEnabled': true,
       });
       await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('परिवार सदस्य जुड़ गया!'), backgroundColor: AppColors.success),
+        );
+      }
     }
   }
 
-  Future<void> _verifyAndRecordHandover() async {
-    final verified = await BiometricService.authenticate(reason: 'कैश जमा पुष्टि के लिए फिंगरप्रिंट लगाएं');
-    if (!verified) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('फिंगरप्रिंट वेरिफिकेशन रद्द/असफल'), backgroundColor: AppColors.danger),
-        );
-      }
+  Future<void> _recordCashReceive() async {
+    final drivers = context.read<AppDataProvider>().drivers;
+    if (drivers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('पहले ड्राइवर जोड़ें।'), backgroundColor: AppColors.warning),
+      );
       return;
     }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('फिंगरप्रिंट वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
+
+    String selectedDriverId = drivers.first.id;
+    String receiverId = 'admin';
+    String receiverType = 'admin';
+    String receiverName = 'Admin / मालिक';
+    final amountCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('कैश लिया (फिंगरप्रिंट वेरिफाई)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: selectedDriverId,
+                  decoration: const InputDecoration(labelText: 'किस ड्राइवर से लिया?'),
+                  items: drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))).toList(),
+                  onChanged: (v) => setD(() => selectedDriverId = v ?? selectedDriverId),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: receiverId,
+                  decoration: const InputDecoration(labelText: 'किसने लिया?'),
+                  items: [
+                    const DropdownMenuItem(value: 'admin', child: Text('Admin / मालिक')),
+                    ..._family.map((raw) {
+                      final f = Map<String, dynamic>.from(raw as Map);
+                      return DropdownMenuItem(
+                        value: f['id'].toString(),
+                        child: Text('${f['name']} (${f['relation']})'),
+                      );
+                    }),
+                  ],
+                  onChanged: (v) {
+                    setD(() {
+                      receiverId = v ?? 'admin';
+                      if (receiverId == 'admin') {
+                        receiverType = 'admin';
+                        receiverName = 'Admin / मालिक';
+                      } else {
+                        receiverType = 'family';
+                        final m = _family.firstWhere((e) => (e as Map)['id'].toString() == receiverId);
+                        receiverName = '${(m as Map)['name']} (${m['relation']})';
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'राशि (₹) *'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.fingerprint, size: 18),
+              label: const Text('वेरिफाई करें'),
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      ),
     );
+
+    final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (ok == true && amt > 0) {
+      final verified = await BiometricService.authenticate(
+        reason: '$receiverName — ₹${amt.toStringAsFixed(0)} कैश प्राप्ति वेरिफाई करें',
+      );
+      if (!verified) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('फिंगरप्रिंट वेरिफिकेशन रद्द'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
+      await ApiClient.post('/handovers', body: {
+        'date': _selectedDate,
+        'driverId': selectedDriverId,
+        'receiverType': receiverType,
+        if (receiverType == 'family') 'receiverId': receiverId,
+        'receiverName': receiverName,
+        'amount': amt,
+        'verifiedByBiometric': true,
+      });
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('₹${amt.toStringAsFixed(0)} कैश जमा सेव व वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
+        );
+      }
+    }
   }
 
   @override
@@ -128,7 +240,7 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
     final dt = DateTime.parse('$_month-01');
     final daysInMonth = DateTime(dt.year, dt.month + 1, 0).day;
     final summary = Map<String, dynamic>.from((_ledger?['summary'] as Map?) ?? {});
-    final timers = _ledger?['timers'] as List<dynamic>? ?? [];
+    final driverSummaries = _ledger?['driverSummaries'] as List<dynamic>? ?? [];
     final handovers = _ledger?['handovers'] as List<dynamic>? ?? [];
     final net = (summary['netProfit'] as num?)?.toDouble() ?? 0;
 
@@ -187,16 +299,17 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
             ),
           ),
           const SizedBox(height: 12),
+
           if (_loading)
             const LoadingView()
           else ...[
-            // KhataBook Daily Summary Banner
+            // Daily P&L Summary Banner
             AppCard(
               color: AppColors.darkNavy,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('$_selectedDate का खाता-बही हिसाब',
+                  Text('$_selectedDate का पूरा हिसाब',
                       style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 16)),
                   const SizedBox(height: 10),
                   Row(
@@ -210,9 +323,106 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
 
-            // Family Fingerprint Verifiers
+            // LEVEL 1: CLEAN DRIVER CARDS (Tap Driver -> Driver Header + Customers -> JCB Bill!)
+            Text('आज काम करने वाले ड्राइवर (${driverSummaries.length})',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 8),
+            if (driverSummaries.isEmpty)
+              const AppCard(
+                child: Text('इस तारीख को किसी ड्राइवर का काम दर्ज नहीं है।',
+                    style: TextStyle(color: AppColors.textSecondary)),
+              )
+            else
+              ...driverSummaries.map((raw) {
+                final d = Map<String, dynamic>.from(raw as Map);
+                final name = d['driverName']?.toString() ?? 'Driver';
+                final vehs = (d['vehicles'] as List<dynamic>? ?? []).join(', ');
+                final workMins = (d['workMinutes'] as num?) ?? 0;
+                final breakMins = (d['breakMinutes'] as num?) ?? 0;
+                final inc = (d['income'] as num?) ?? 0;
+                final exp = (d['expenses'] as num?) ?? 0;
+                final cash = (d['cashDeposited'] as num?) ?? 0;
+                final disc = (d['discount'] as num?) ?? 0;
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: AppCard(
+                    padding: const EdgeInsets.all(14),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => DriverDetailScreen(
+                          driverId: d['driverId'].toString(),
+                          driverName: name,
+                          initialDate: _selectedDate,
+                        ),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 22,
+                              backgroundColor: AppColors.darkNavy,
+                              child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'D',
+                                style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 18),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                  Text(
+                                    '${vehs.isNotEmpty ? vehs : 'गाड़ी'} • ${d['jobCount'] ?? 0} ग्राहक',
+                                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (cash > 0)
+                              StatusBadge.success('कैश ₹${cash.toStringAsFixed(0)}')
+                            else
+                              StatusBadge.warning('कैश बाकी'),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right, color: AppColors.textSecondary),
+                          ],
+                        ),
+                        const Divider(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('काम: ${_fmtMinutes(workMins)}${breakMins > 0 ? " (ब्रेक: ${_fmtMinutes(breakMins)})" : ""}',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.darkNavy)),
+                            Text('कमाई: ₹${inc.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.success)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('खर्च: ₹${exp.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w700)),
+                            if (disc > 0)
+                              Text('छूट दी: ₹${disc.toStringAsFixed(0)}',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.warning, fontWeight: FontWeight.w800)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+
+            const SizedBox(height: 10),
+            // Family Cash Verification Card (Real Action!)
             AppCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -220,7 +430,7 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('कैश वेरिफाई (परिवार सदस्य)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      const Text('परिवार सदस्य (कैश वेरिफाई)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                       TextButton.icon(
                         icon: const Icon(Icons.person_add, size: 16),
                         label: const Text('जोड़ें'),
@@ -229,7 +439,8 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                     ],
                   ),
                   if (_family.isEmpty)
-                    const Text('कोई परिवार सदस्य नहीं जुड़ा है।', style: TextStyle(color: AppColors.textSecondary, fontSize: 12))
+                    const Text('कोई परिवार सदस्य नहीं जुड़ा है।',
+                        style: TextStyle(color: AppColors.textSecondary, fontSize: 12))
                   else
                     Wrap(
                       spacing: 8,
@@ -237,104 +448,30 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                       children: _family.map((raw) {
                         final f = Map<String, dynamic>.from(raw as Map);
                         return Chip(
-                          avatar: const Icon(Icons.fingerprint, size: 16, color: AppColors.success),
+                          avatar: const Icon(Icons.verified_user, size: 16, color: AppColors.success),
                           label: Text('${f['name']} (${f['relation']})'),
                           backgroundColor: AppColors.successLight,
                         );
                       }).toList(),
                     ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.fingerprint, color: AppColors.success),
-                    label: const Text('फिंगरप्रिंट से कैश वेरिफाई टेस्ट करें'),
-                    onPressed: _verifyAndRecordHandover,
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.success,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(double.infinity, 48),
+                    ),
+                    icon: const Icon(Icons.fingerprint),
+                    label: const Text('ड्राइवर से कैश लें (फिंगरप्रिंट से)'),
+                    onPressed: _recordCashReceive,
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-
-            Text('आज के ड्राइवर काम (${timers.length})',
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-            const SizedBox(height: 6),
-            ...timers.map((raw) {
-              final t = Map<String, dynamic>.from(raw as Map);
-              final isLower = t['isLowerRate'] == true;
-              final drv = t['driverId'] as Map?;
-              final drvId = drv?['id']?.toString() ?? drv?['_id']?.toString() ?? '';
-              final drvName = drv?['name']?.toString() ?? '-';
-              final vehName = (t['vehicleId'] as Map?)?['name']?.toString() ?? '-';
-              final startTxt = _formatIstTime(t['startTime']);
-              final endTxt = t['status'] == 'running' ? 'चल रहा है' : _formatIstTime(t['endTime']);
-              final photo = _photoUrl(t['customerPhotoUrl']?.toString());
-
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: AppCard(
-                  padding: const EdgeInsets.all(12),
-                  onTap: drvId.isNotEmpty
-                      ? () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => DriverDetailScreen(
-                                driverId: drvId,
-                                driverName: drvName,
-                                initialDate: _selectedDate,
-                              ),
-                            ),
-                          )
-                      : null,
-                  child: Row(
-                    children: [
-                      if (photo.isNotEmpty) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(
-                            photo,
-                            width: 48,
-                            height: 48,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('$drvName • $vehName',
-                                style: const TextStyle(fontWeight: FontWeight.w800)),
-                            Text(
-                              '$startTxt → $endTxt',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.darkNavy,
-                              ),
-                            ),
-                            Text('ग्राहक: ${t['customerName'] ?? (t['partyId'] as Map?)?['name'] ?? '-'} ${t['customerMobile'] ?? ''}',
-                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                          ],
-                        ),
-                      ),
-                      if (isLower)
-                        StatusBadge.warning(
-                          ((t['discountAmount'] as num?) ?? 0) > 0
-                              ? 'छूट ₹${(t['discountAmount'] as num).toStringAsFixed(0)}'
-                              : 'कम रेट',
-                        )
-                      else
-                        StatusBadge.success(t['status']?.toString().toUpperCase() ?? ''),
-                    ],
-                  ),
-                ),
-              );
-            }),
 
             if (handovers.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text('कैश जमा रिकॉर्ड (${handovers.length})',
+              const SizedBox(height: 12),
+              Text('आज के कैश जमा रिकॉर्ड (${handovers.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
               const SizedBox(height: 6),
               ...handovers.map((raw) {
@@ -346,8 +483,14 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('${(h['driverId'] as Map?)?['name'] ?? '-'} → ${h['receiverName']}'),
-                        Text('₹${h['amount']}', style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.success)),
+                        Expanded(
+                          child: Text(
+                            '${(h['driverId'] as Map?)?['name'] ?? '-'} → ${h['receiverName']}${h['verifiedByBiometric'] == true ? ' ✓' : ''}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        Text('₹${h['amount']}',
+                            style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.success)),
                       ],
                     ),
                   ),
@@ -373,7 +516,7 @@ class _SumItem extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-        Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 20)),
+        Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 19)),
       ],
     );
   }

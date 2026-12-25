@@ -316,42 +316,47 @@ class _AdminShellState extends State<AdminShell> {
           ),
           child: SafeArea(
             top: false,
-            child: NavigationBar(
-              selectedIndex: _currentBottomIndex,
-              height: 66,
+            child: BottomNavigationBar(
+              currentIndex: _currentBottomIndex,
+              type: BottomNavigationBarType.fixed,
               backgroundColor: AppColors.card,
-              indicatorColor: AppColors.primaryLight,
-              onDestinationSelected: (idx) {
+              selectedItemColor: AppColors.darkNavy,
+              unselectedItemColor: AppColors.textSecondary,
+              selectedFontSize: 11,
+              unselectedFontSize: 10,
+              iconSize: 22,
+              elevation: 0,
+              onTap: (idx) {
                 if (idx == 4) {
                   _scaffoldKey.currentState?.openDrawer();
                 } else {
                   _navigate(_bottomScreenIndices[idx]);
                 }
               },
-              destinations: [
-                NavigationDestination(
-                  icon: const Icon(Icons.dashboard_outlined),
-                  selectedIcon: const Icon(Icons.dashboard, color: AppColors.darkNavy),
-                  label: s.dashboard,
+              items: const [
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.dashboard_outlined),
+                  activeIcon: Icon(Icons.dashboard, color: AppColors.primaryDark),
+                  label: 'डैशबोर्ड',
                 ),
-                const NavigationDestination(
-                  icon: Icon(Icons.menu_book_outlined),
-                  selectedIcon: Icon(Icons.menu_book, color: AppColors.darkNavy),
-                  label: 'रोज़ खाता',
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.calendar_month_outlined),
+                  activeIcon: Icon(Icons.calendar_month, color: AppColors.primaryDark),
+                  label: 'कैलेंडर',
                 ),
-                NavigationDestination(
-                  icon: const Icon(Icons.receipt_long_outlined),
-                  selectedIcon: const Icon(Icons.receipt_long, color: AppColors.darkNavy),
-                  label: s.rent,
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.receipt_long_outlined),
+                  activeIcon: Icon(Icons.receipt_long, color: AppColors.primaryDark),
+                  label: 'कमाई',
                 ),
-                NavigationDestination(
-                  icon: const Icon(Icons.people_outline),
-                  selectedIcon: const Icon(Icons.people, color: AppColors.darkNavy),
-                  label: s.parties,
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.people_outline),
+                  activeIcon: Icon(Icons.people, color: AppColors.primaryDark),
+                  label: 'पार्टी',
                 ),
-                const NavigationDestination(
+                BottomNavigationBarItem(
                   icon: Icon(Icons.menu),
-                  selectedIcon: Icon(Icons.menu_open, color: AppColors.darkNavy),
+                  activeIcon: Icon(Icons.menu_open, color: AppColors.primaryDark),
                   label: 'अधिक',
                 ),
               ],

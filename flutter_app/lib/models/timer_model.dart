@@ -1,5 +1,6 @@
 class TimerModel {
   final String id;
+  final int? serialNo;
   final String vehicleId;
   final String vehicleName;
   final String? registrationNo;
@@ -7,9 +8,13 @@ class TimerModel {
   final String driverName;
   final String? partyId;
   final String? partyName;
+  final String? workName;
+  final String? customerVillage;
   final String startTime;
   final String? endTime;
   final int? durationMinutes;
+  final int totalWorkMinutes;
+  final int totalBreakMinutes;
   final double? durationHours;
   final int tripsCount;
   final double? startReadingHours;
@@ -26,6 +31,7 @@ class TimerModel {
 
   TimerModel({
     required this.id,
+    this.serialNo,
     required this.vehicleId,
     required this.vehicleName,
     this.registrationNo,
@@ -33,9 +39,13 @@ class TimerModel {
     required this.driverName,
     this.partyId,
     this.partyName,
+    this.workName,
+    this.customerVillage,
     required this.startTime,
     this.endTime,
     this.durationMinutes,
+    this.totalWorkMinutes = 0,
+    this.totalBreakMinutes = 0,
     this.durationHours,
     this.tripsCount = 1,
     this.startReadingHours,
@@ -52,9 +62,13 @@ class TimerModel {
   });
 
   bool get isRunning => status == 'running';
+  bool get isPaused => status == 'paused';
+  bool get isActive => status == 'running' || status == 'paused';
 
   String get formattedDuration {
-    final mins = durationMinutes ?? ((durationHours ?? 0) * 60).round();
+    final mins = totalWorkMinutes > 0
+        ? totalWorkMinutes
+        : (durationMinutes ?? ((durationHours ?? 0) * 60).round());
     final h = mins ~/ 60;
     final m = mins % 60;
     return '$h घं $m मि';
@@ -63,6 +77,7 @@ class TimerModel {
   factory TimerModel.fromJson(Map<String, dynamic> json) {
     return TimerModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
+      serialNo: (json['serialNo'] as num?)?.toInt(),
       vehicleId: (json['vehicleId'] ?? '').toString(),
       vehicleName: json['vehicleName']?.toString() ?? '-',
       registrationNo: json['registrationNo']?.toString(),
@@ -70,9 +85,13 @@ class TimerModel {
       driverName: json['driverName']?.toString() ?? '-',
       partyId: json['partyId']?.toString(),
       partyName: json['partyName']?.toString(),
+      workName: json['workName']?.toString(),
+      customerVillage: json['customerVillage']?.toString(),
       startTime: json['startTime']?.toString() ?? '',
       endTime: json['endTime']?.toString(),
       durationMinutes: (json['durationMinutes'] as num?)?.toInt(),
+      totalWorkMinutes: (json['totalWorkMinutes'] as num?)?.toInt() ?? 0,
+      totalBreakMinutes: (json['totalBreakMinutes'] as num?)?.toInt() ?? 0,
       durationHours: (json['durationHours'] as num?)?.toDouble(),
       tripsCount: (json['tripsCount'] as num?)?.toInt() ?? 1,
       startReadingHours: (json['startReadingHours'] as num?)?.toDouble(),

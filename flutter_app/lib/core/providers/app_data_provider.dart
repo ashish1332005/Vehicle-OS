@@ -24,7 +24,7 @@ class AppDataProvider extends ChangeNotifier {
   List<TimerModel> timers = [];
   List<CreditPartModel> creditParts = [];
 
-  List<TimerModel> get runningTimers => timers.where((t) => t.isRunning).toList();
+  List<TimerModel> get runningTimers => timers.where((t) => t.isActive).toList();
   List<CreditPartModel> get pendingCreditParts => creditParts.where((c) => c.isPending).toList();
 
   Future<void> loadAll() async {

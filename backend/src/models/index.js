@@ -57,6 +57,8 @@ const vehicleSchema = new Schema(
 const driverSchema = new Schema(
   {
     name: { type: String, required: true },
+    fatherName: String,
+    photoUrl: String,
     mobile: String,
     salaryType: { type: String, enum: ['fixed_monthly', 'daily_rate'], default: 'fixed_monthly' },
     salaryAmount: { type: Number, default: 0 },
@@ -227,14 +229,29 @@ const serviceLogSchema = new Schema(
   { timestamps: true }
 );
 
+const workSlotSchema = new Schema(
+  {
+    type: { type: String, enum: ['work', 'break'], default: 'work' },
+    startTime: { type: String, required: true },
+    endTime: String,
+    durationMinutes: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
 const timerSessionSchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
+    serialNo: { type: Number, index: true },
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
     partyId: { type: Schema.Types.ObjectId, ref: 'Party', default: null },
+    workName: String,
     startTime: { type: String, required: true },
     endTime: String,
+    workSlots: { type: [workSlotSchema], default: [] },
+    totalWorkMinutes: { type: Number, default: 0 },
+    totalBreakMinutes: { type: Number, default: 0 },
     durationMinutes: Number,
     durationHours: Number,
     tripsCount: { type: Number, default: 1 },
@@ -242,9 +259,10 @@ const timerSessionSchema = new Schema(
     endReadingHours: Number,
     billingMode: { type: String, enum: ['per_trip', 'per_hour', 'jcb_hour', 'breaker_hour'], default: 'per_hour' },
     rate: Number,
-    status: { type: String, enum: ['running', 'completed', 'billed', 'cancelled'], default: 'running' },
+    status: { type: String, enum: ['running', 'paused', 'completed', 'billed', 'cancelled'], default: 'running' },
     location: String,
     customerName: String,
+    customerVillage: String,
     customerMobile: String,
     customerPhotoUrl: String,
     agreedRate: Number,
@@ -377,6 +395,7 @@ const familyMemberSchema = new Schema(
     name: { type: String, required: true },
     relation: { type: String, default: 'Family' },
     mobile: String,
+    secretPin: String,
     fingerprintEnabled: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true },
   },
@@ -393,6 +412,7 @@ const cashHandoverSchema = new Schema(
     amount: { type: Number, required: true },
     paymentMode: { type: String, enum: ['cash', 'upi', 'bank'], default: 'cash' },
     verifiedByBiometric: { type: Boolean, default: false },
+    verificationMethod: { type: String, enum: ['biometric', 'pin', 'manual'], default: 'manual' },
     verifiedAt: String,
     notes: String,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },

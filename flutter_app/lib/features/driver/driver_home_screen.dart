@@ -36,6 +36,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   String? _selectedPartyId;
   String _selectedMode = 'per_hour';
   final _custNameCtrl = TextEditingController();
+  final _custVillageCtrl = TextEditingController();
+  final _workNameCtrl = TextEditingController();
   final _custMobileCtrl = TextEditingController();
   final _agreedRateCtrl = TextEditingController();
   final _picker = ImagePicker();
@@ -56,6 +58,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     _ticker?.cancel();
     _gpsPingTicker?.cancel();
     _custNameCtrl.dispose();
+    _custVillageCtrl.dispose();
+    _workNameCtrl.dispose();
     _custMobileCtrl.dispose();
     _agreedRateCtrl.dispose();
     super.dispose();
@@ -187,6 +191,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         'partyId': _selectedPartyId,
         'billingMode': _selectedMode,
         if (_custNameCtrl.text.trim().isNotEmpty) 'customerName': _custNameCtrl.text.trim(),
+        if (_custVillageCtrl.text.trim().isNotEmpty) 'customerVillage': _custVillageCtrl.text.trim(),
+        if (_workNameCtrl.text.trim().isNotEmpty) 'workName': _workNameCtrl.text.trim(),
         if (_custMobileCtrl.text.trim().isNotEmpty) 'customerMobile': _custMobileCtrl.text.trim(),
         if (photoUrl != null) 'customerPhotoUrl': photoUrl,
         if (meterUrl != null) 'meterPhotoUrl': meterUrl,
@@ -195,6 +201,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         if (coords != null) 'startLng': coords['lng'],
       });
       _custNameCtrl.clear();
+      _custVillageCtrl.clear();
+      _workNameCtrl.clear();
       _custMobileCtrl.clear();
       _agreedRateCtrl.clear();
       if (mounted) {
@@ -230,6 +238,54 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             content: Text('इंटरनेट नहीं है — काम फोन में सेव हो गया!'),
             backgroundColor: AppColors.warning,
           ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handlePause(TimerModel active) async {
+    final auth = context.read<AuthProvider>();
+    final data = context.read<AppDataProvider>();
+    setState(() => _busy = true);
+    try {
+      await ApiClient.post('/timers/${active.id}/pause');
+      await data.loadTimers();
+      await VoiceService.speak('ब्रेक शुरू हो गया है। काम फिर शुरू करने पर हरा बटन दबाएं।', language: auth.language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ब्रेक चालू हो गया (बिल समय रुका है)'), backgroundColor: AppColors.warning),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleResume(TimerModel active) async {
+    final auth = context.read<AuthProvider>();
+    final data = context.read<AppDataProvider>();
+    setState(() => _busy = true);
+    try {
+      await ApiClient.post('/timers/${active.id}/resume');
+      await data.loadTimers();
+      await VoiceService.speak('काम फिर से शुरू हो गया है।', language: auth.language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ब्रेक खत्म — काम फिर से चालू!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
         );
       }
     } finally {
@@ -565,16 +621,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           ],
 
           // EXTRA-LARGE GREEN START BUTTON (112px tall!)
-          _MegaDriverButton(
-            label: s.startWork,
-            subLabel: '▶ START',
-            icon: Icons.play_arrow_rounded,
-            color: AppColors.success,
-            enabled: !isRunning,
-            loading: _busy && !isRunning,
-            onPressed: _handleStart,
-          ),
-          const SizedBox(height: 14),
+          if (!isRunning) ...[
+            _MegaDriverButton(
+              label: s.startWork,
+              subLabel: '▶ START',
+              icon: Icons.play_arrow_rounded,
+              color: AppColors.success,
+              enabled: true,
+              loading: _busy,
+              onPressed: _handleStart,
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          // PAUSE (BREAK) / RESUME BUTTON WHEN ACTIVE
+          if (isRunning) ...[
+            _MegaDriverButton(
+              label: activeTimer.isPaused ? 'ब्रेक खत्म / फिर शुरू' : 'ब्रेक लें (खाना / चाय)',
+              subLabel: activeTimer.isPaused ? '▶ RESUME' : '⏸ PAUSE BREAK',
+              icon: activeTimer.isPaused ? Icons.play_circle_fill : Icons.pause_circle_filled,
+              color: activeTimer.isPaused ? AppColors.success : AppColors.warning,
+              enabled: true,
+              loading: _busy,
+              onPressed: () => activeTimer.isPaused ? _handleResume(activeTimer) : _handlePause(activeTimer),
+            ),
+            const SizedBox(height: 14),
+          ],
 
           // EXTRA-LARGE RED STOP BUTTON (112px tall!)
           _MegaDriverButton(

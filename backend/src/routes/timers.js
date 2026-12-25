@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { TimerSession, Vehicle, RentEntry } from '../models/index.js';
+import { TimerSession, Vehicle, RentEntry, Setting } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { pushNotification } from './notifications.js';
 import { calculatePerMinuteAmount, formatMinutesToHHMM, round2, todayStr } from '../utils/helpers.js';
+import { streamJcbBillPdf } from '../utils/pdfGenerator.js';
 
 const router = Router();
 
@@ -22,6 +23,7 @@ function formatTimer(doc) {
     driverId: t.driverId?.id || t.driverId,
     partyName: t.partyId?.name || null,
     partyVillage: t.partyId?.village || null,
+    partyMobile: t.partyId?.mobile || null,
     partyId: t.partyId?.id || t.partyId || null,
   };
 }
@@ -251,8 +253,10 @@ router.post(
       startReadingKm: z.number().min(0).nullable().optional(),
       billingMode: z.enum(['per_trip', 'per_hour', 'jcb_hour', 'breaker_hour']).default('per_hour'),
       rate: z.number().min(0).nullable().optional(),
+      workName: z.string().nullable().optional(),
       location: z.string().nullable().optional(),
       customerName: z.string().nullable().optional(),
+      customerVillage: z.string().nullable().optional(),
       customerMobile: z.string().nullable().optional(),
       customerPhotoUrl: z.string().nullable().optional(),
       meterPhotoUrl: z.string().nullable().optional(),
@@ -268,11 +272,11 @@ router.post(
     const driverId = data.driverId || req.user.driverId;
     if (!driverId) return res.status(400).json({ success: false, error: 'driverId is required' });
 
-    const active = await TimerSession.findOne({ vehicleId: vehicle._id, status: 'running' });
+    const active = await TimerSession.findOne({ vehicleId: vehicle._id, status: { $in: ['running', 'paused'] } });
     if (active) {
       return res.status(409).json({
         success: false,
-        error: 'A timer is already running for this vehicle. Stop it first.',
+        error: 'A timer is already running/paused for this vehicle. Stop it first.',
         activeTimerId: String(active._id),
       });
     }
@@ -282,12 +286,19 @@ router.post(
     const rate = data.agreedRate ?? data.rate ?? maxRate;
     const isLowerRate = maxRate > 0 && rate < maxRate;
 
+    // Auto-increment serial number starting at 1001
+    const lastSerial = await TimerSession.findOne({ serialNo: { $ne: null } }).sort({ serialNo: -1 }).select('serialNo');
+    const nextSerial = (lastSerial?.serialNo || 1000) + 1;
+
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
+      serialNo: nextSerial,
       vehicleId: vehicle._id,
       driverId,
       partyId: data.partyId || null,
+      workName: data.workName || undefined,
       startTime,
+      workSlots: [{ type: 'work', startTime }],
       startReadingHours: data.startReadingHours ?? vehicle.currentHours,
       billingMode: data.billingMode,
       rate,
@@ -297,6 +308,7 @@ router.post(
       status: 'running',
       location: data.location || undefined,
       customerName: data.customerName || undefined,
+      customerVillage: data.customerVillage || undefined,
       customerMobile: data.customerMobile || undefined,
       customerPhotoUrl: data.customerPhotoUrl || undefined,
       meterPhotoUrl: data.meterPhotoUrl || undefined,
@@ -337,6 +349,81 @@ router.post(
   })
 );
 
+// POST /api/timers/:id/pause - Start Lunch/Tea/Breakdown Break (NOT billed!)
+router.post(
+  '/:id/pause',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const session = await TimerSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (session.status !== 'running') {
+      return res.status(400).json({ success: false, error: 'Only a running timer can be paused' });
+    }
+    const nowIso = new Date().toISOString();
+    const slots = Array.isArray(session.workSlots) && session.workSlots.length > 0
+      ? [...session.workSlots]
+      : [{ type: 'work', startTime: session.startTime }];
+
+    const last = slots[slots.length - 1];
+    if (last && !last.endTime) {
+      last.endTime = nowIso;
+      last.durationMinutes = Math.max(0, Math.round((new Date(nowIso) - new Date(last.startTime)) / 60000));
+    }
+    slots.push({ type: 'break', startTime: nowIso });
+
+    session.workSlots = slots;
+    session.totalWorkMinutes = slots.filter((s) => s.type === 'work').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    session.status = 'paused';
+    await session.save();
+
+    res.json({ success: true, data: session.toJSON() });
+  })
+);
+
+// POST /api/timers/:id/resume - Resume Work after Break
+router.post(
+  '/:id/resume',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const session = await TimerSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (session.status !== 'paused') {
+      return res.status(400).json({ success: false, error: 'Only a paused timer can be resumed' });
+    }
+    const nowIso = new Date().toISOString();
+    const slots = [...(session.workSlots || [])];
+    const last = slots[slots.length - 1];
+    if (last && last.type === 'break' && !last.endTime) {
+      last.endTime = nowIso;
+      last.durationMinutes = Math.max(0, Math.round((new Date(nowIso) - new Date(last.startTime)) / 60000));
+    }
+    slots.push({ type: 'work', startTime: nowIso });
+
+    session.workSlots = slots;
+    session.totalBreakMinutes = slots.filter((s) => s.type === 'break').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    session.status = 'running';
+    await session.save();
+
+    res.json({ success: true, data: session.toJSON() });
+  })
+);
+
+// GET /api/timers/:id/jcb-bill-pdf - Authentic Yellow JCB-2011 Paper Slip PDF
+router.get(
+  '/:id/jcb-bill-pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const doc = await TimerSession.findById(req.params.id)
+      .populate('vehicleId', 'name registrationNo')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village mobile');
+    if (!doc) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    const setting = await Setting.findOne({ key: 'business_name' });
+    const businessName = setting?.value || 'Vehicle OS';
+    return streamJcbBillPdf(res, { businessName, timer: formatTimer(doc) });
+  })
+);
+
 // POST /api/timers/:id/stop
 router.post(
   '/:id/stop',
@@ -344,7 +431,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const session = await TimerSession.findById(req.params.id);
     if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
-    if (session.status !== 'running') {
+    if (session.status !== 'running' && session.status !== 'paused') {
       return res.status(400).json({ success: false, error: `Timer is already ${session.status}` });
     }
 
@@ -355,6 +442,7 @@ router.post(
       tripsCount: z.number().int().positive().optional(),
       partyId: z.string().nullable().optional(),
       rate: z.number().min(0).optional(),
+      agreedRate: z.number().min(0).nullable().optional(),
       autoCreateRent: z.boolean().default(true),
       endLat: z.number().nullable().optional(),
       endLng: z.number().nullable().optional(),
@@ -363,12 +451,21 @@ router.post(
     const data = schema.parse(req.body);
     const endTime = data.endTime || new Date().toISOString();
 
-    const startMs = new Date(session.startTime).getTime();
-    const endMs = new Date(endTime).getTime();
-    const rawMinutes = Math.max(0, (endMs - startMs) / (1000 * 60));
-    let durationMinutes = Math.floor(rawMinutes);
+    // Close any open work/break slot and sum ONLY work slots (base-60 minutes; breaks never billed!)
+    const slots = Array.isArray(session.workSlots) && session.workSlots.length > 0
+      ? [...session.workSlots]
+      : [{ type: 'work', startTime: session.startTime }];
+    const lastSlot = slots[slots.length - 1];
+    if (lastSlot && !lastSlot.endTime) {
+      lastSlot.endTime = endTime;
+      lastSlot.durationMinutes = Math.max(0, Math.floor((new Date(endTime) - new Date(lastSlot.startTime)) / 60000));
+    }
+    const workSlotMinutes = slots.filter((s) => s.type === 'work').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    const breakSlotMinutes = slots.filter((s) => s.type === 'break').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
 
-    // If hour-meter readings were explicitly entered and increased, use reading difference in minutes
+    let durationMinutes = workSlotMinutes;
+
+    // If hour-meter readings were explicitly entered and increased, use reading difference in minutes (0.1 hr = 6 min)
     if (data.endReadingHours != null && session.startReadingHours != null && data.endReadingHours > session.startReadingHours) {
       durationMinutes = Math.round((data.endReadingHours - session.startReadingHours) * 60);
     }
@@ -376,8 +473,12 @@ router.post(
     const durationHours = round2(durationMinutes / 60);
     const tripsCount = data.tripsCount ?? session.tripsCount ?? 1;
     const partyId = data.partyId ?? session.partyId;
-    const rate = data.rate ?? session.rate ?? 0;
+    const rate = data.agreedRate ?? data.rate ?? session.rate ?? 0;
     const nextHours = data.endReadingHours ?? round2((session.startReadingHours || 0) + durationHours);
+    session.workSlots = slots;
+    session.totalWorkMinutes = durationMinutes;
+    session.totalBreakMinutes = breakSlotMinutes;
+    if (data.agreedRate != null) session.agreedRate = data.agreedRate;
 
     const maxUpdate = { currentHours: nextHours };
     if (data.endReadingKm != null) maxUpdate.currentKm = data.endReadingKm;

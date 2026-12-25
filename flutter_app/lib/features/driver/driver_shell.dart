@@ -96,31 +96,36 @@ class _DriverShellState extends State<DriverShell> {
           ),
           child: SafeArea(
             top: false,
-            child: NavigationBar(
-              selectedIndex: _index,
-              height: 68,
+            child: BottomNavigationBar(
+              currentIndex: _index,
+              type: BottomNavigationBarType.fixed,
               backgroundColor: AppColors.card,
-              indicatorColor: AppColors.primaryLight,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: [
-                NavigationDestination(
-                  icon: const Icon(Icons.home_outlined, size: 26),
-                  selectedIcon: const Icon(Icons.home, color: AppColors.darkNavy, size: 26),
+              selectedItemColor: AppColors.darkNavy,
+              unselectedItemColor: AppColors.textSecondary,
+              selectedFontSize: 12,
+              unselectedFontSize: 11,
+              iconSize: 24,
+              elevation: 0,
+              onTap: (i) => setState(() => _index = i),
+              items: [
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.home_outlined),
+                  activeIcon: const Icon(Icons.home, color: AppColors.primaryDark),
                   label: s.driverHome,
                 ),
-                NavigationDestination(
-                  icon: const Icon(Icons.calendar_month_outlined, size: 26),
-                  selectedIcon: const Icon(Icons.calendar_month, color: AppColors.darkNavy, size: 26),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  activeIcon: const Icon(Icons.calendar_month, color: AppColors.primaryDark),
                   label: s.myWork,
                 ),
-                NavigationDestination(
-                  icon: const Icon(Icons.build_outlined, size: 26),
-                  selectedIcon: const Icon(Icons.build, color: AppColors.darkNavy, size: 26),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.build_outlined),
+                  activeIcon: const Icon(Icons.build, color: AppColors.primaryDark),
                   label: s.spareParts,
                 ),
-                NavigationDestination(
-                  icon: const Icon(Icons.person_outline, size: 26),
-                  selectedIcon: const Icon(Icons.person, color: AppColors.darkNavy, size: 26),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.person_outline),
+                  activeIcon: const Icon(Icons.person, color: AppColors.primaryDark),
                   label: s.profile,
                 ),
               ],

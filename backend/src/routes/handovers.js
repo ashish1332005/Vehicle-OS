@@ -29,6 +29,7 @@ router.post(
       name: z.string().min(1),
       relation: z.string().default('Family'),
       mobile: z.string().optional(),
+      secretPin: z.string().optional(),
       fingerprintEnabled: z.boolean().default(true),
     });
     const data = schema.parse(req.body);
@@ -94,16 +95,37 @@ router.post(
       amount: z.number().positive(),
       paymentMode: z.enum(['cash', 'upi', 'bank']).default('cash'),
       verifiedByBiometric: z.boolean().default(false),
+      pin: z.string().optional(),
       notes: z.string().optional(),
     });
     const data = schema.parse(req.body);
     const driver = await Driver.findById(data.driverId);
     if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
 
+    let verified = data.verifiedByBiometric;
+    let verificationMethod = data.verifiedByBiometric ? 'biometric' : 'manual';
+
+    if (data.receiverType === 'family' && data.pin) {
+      const fam = data.receiverId ? await FamilyMember.findById(data.receiverId) : null;
+      if (!fam || !fam.secretPin || fam.secretPin !== String(data.pin).trim()) {
+        return res.status(400).json({ success: false, error: 'गलत Family PIN! सही 4-अंकों का PIN डालें।' });
+      }
+      verified = true;
+      verificationMethod = 'pin';
+    }
+
     const created = await CashHandover.create({
-      ...data,
+      date: data.date,
+      driverId: data.driverId,
+      receiverType: data.receiverType,
+      receiverId: data.receiverId,
+      receiverName: data.receiverName,
       amount: round2(data.amount),
-      verifiedAt: data.verifiedByBiometric ? new Date().toISOString() : undefined,
+      paymentMode: data.paymentMode,
+      verifiedByBiometric: verified,
+      verificationMethod,
+      verifiedAt: verified ? new Date().toISOString() : undefined,
+      notes: data.notes,
       createdBy: req.user.id,
     });
     await pushNotification({

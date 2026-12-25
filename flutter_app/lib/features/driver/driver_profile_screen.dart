@@ -128,59 +128,126 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
               minimumSize: const Size(double.infinity, 56),
             ),
             icon: const Icon(Icons.fingerprint, size: 28),
-            label: const Text('कैश जमा करें (फिंगरप्रिंट से)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            label: const Text('कैश जमा करें (PIN / फिंगरप्रिंट से)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             onPressed: () async {
               final driverId = auth.user?.driverId;
               if (driverId == null || driverId.isEmpty) return;
+              List<dynamic> family = [];
+              try {
+                final fRes = await ApiClient.get('/handovers/family');
+                family = fRes['data'] as List<dynamic>? ?? [];
+              } catch (_) {}
+
               final amountCtrl = TextEditingController();
-              final receiverCtrl = TextEditingController(text: 'Admin / मालिक');
+              final pinCtrl = TextEditingController();
+              String selectedId = 'admin';
+              String selectedName = 'Admin / मालिक';
+              String receiverType = 'admin';
+              if (!context.mounted) return;
+
               final ok = await showDialog<bool>(
                 context: context,
-                builder: (ctx) => AlertDialog(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  title: const Text('कैश जमा करें'),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: receiverCtrl,
-                        decoration: const InputDecoration(labelText: 'किसको दिया (Admin / परिवार सदस्य)'),
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setD) => AlertDialog(
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    title: const Text('कैश जमा करें'),
+                    content: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DropdownButtonFormField<String>(
+                            value: selectedId,
+                            decoration: const InputDecoration(labelText: 'किसको दिया?'),
+                            items: [
+                              const DropdownMenuItem(value: 'admin', child: Text('Admin / मालिक (फिंगरप्रिंट)')),
+                              ...family.map((raw) {
+                                final f = Map<String, dynamic>.from(raw as Map);
+                                return DropdownMenuItem(
+                                  value: f['id'].toString(),
+                                  child: Text('${f['name']} (${f['relation']})'),
+                                );
+                              }),
+                            ],
+                            onChanged: (val) {
+                              setD(() {
+                                selectedId = val ?? 'admin';
+                                if (selectedId == 'admin') {
+                                  receiverType = 'admin';
+                                  selectedName = 'Admin / मालिक';
+                                } else {
+                                  receiverType = 'family';
+                                  final match = family.firstWhere((e) => (e as Map)['id'].toString() == selectedId);
+                                  selectedName = '${(match as Map)['name']} (${match['relation']})';
+                                }
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: amountCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'राशि (₹) *'),
+                          ),
+                          if (receiverType == 'family') ...[
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: pinCtrl,
+                              keyboardType: TextInputType.number,
+                              obscureText: true,
+                              maxLength: 6,
+                              decoration: const InputDecoration(
+                                labelText: 'परिवार सदस्य का 4-अंक PIN (या खाली छोड़ें फिंगरप्रिंट हेतु)',
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: amountCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'राशि (₹)'),
+                    ),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(minimumSize: const Size(110, 44)),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('वेरिफाई'),
                       ),
                     ],
                   ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(minimumSize: const Size(110, 44)),
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('वेरिफाई'),
-                    ),
-                  ],
                 ),
               );
               final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
               if (ok == true && amt > 0) {
-                final verified = await BiometricService.authenticate(reason: 'कैश जमा की पुष्टि के लिए फिंगरप्रिंट लगाएं');
-                if (!verified) return;
+                final usePin = receiverType == 'family' && pinCtrl.text.trim().isNotEmpty;
+                if (!usePin) {
+                  final verified = await BiometricService.authenticate(
+                    reason: '$selectedName — कैश ₹${amt.toStringAsFixed(0)} वेरिफाई करें',
+                  );
+                  if (!verified) return;
+                }
                 try {
                   await ApiClient.post('/handovers', body: {
                     'driverId': driverId,
-                    'receiverName': receiverCtrl.text.trim(),
+                    'receiverType': receiverType,
+                    if (receiverType == 'family') 'receiverId': selectedId,
+                    'receiverName': selectedName,
                     'amount': amt,
-                    'verifiedByBiometric': true,
+                    'verifiedByBiometric': !usePin,
+                    if (usePin) 'pin': pinCtrl.text.trim(),
                   });
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('कैश जमा फिंगरप्रिंट से वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
+                      SnackBar(
+                        content: Text('₹${amt.toStringAsFixed(0)} कैश जमा वेरिफाई हो गया ✓'),
+                        backgroundColor: AppColors.success,
+                      ),
                     );
                   }
-                } catch (_) {}
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                    );
+                  }
+                }
               }
             },
           ),
