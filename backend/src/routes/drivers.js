@@ -25,9 +25,12 @@ const driverSchema = z.object({
 export async function calculateDriverSalaryForMonth(driver, monthStr) {
   const { start, end, daysInMonth, month } = getMonthRange(monthStr);
   const dId = driver._id || driver.id;
-  const [attendanceRows, advRows] = await Promise.all([
+  const [attendanceRows, advRows, rentRows, expenseRows, handoverRows] = await Promise.all([
     Attendance.find({ driverId: dId, date: { $gte: start, $lte: end } }),
     DriverAdvance.find({ driverId: dId, date: { $gte: start, $lte: end } }),
+    RentEntry.find({ driverId: dId, date: { $gte: start, $lte: end } }).select('totalAmount discountAmount'),
+    Expense.find({ driverId: dId, date: { $gte: start, $lte: end } }).select('amount'),
+    CashHandover.find({ driverId: dId, date: { $gte: start, $lte: end } }).select('amount'),
   ]);
 
   let fullDays = 0;
@@ -42,19 +45,25 @@ export async function calculateDriverSalaryForMonth(driver, monthStr) {
   const effectiveDays = round2(fullDays + halfDays * 0.5);
   let grossEarned = 0;
   if (driver.salaryType === 'daily_rate') {
-    grossEarned = round2(effectiveDays * driver.salaryAmount);
+    grossEarned = Math.round(effectiveDays * driver.salaryAmount);
   } else {
     if (attendanceRows.length > 0) {
       const perDay = driver.salaryAmount / daysInMonth;
       const deductedDays = absentDays + halfDays * 0.5;
-      grossEarned = round2(Math.max(0, driver.salaryAmount - deductedDays * perDay));
+      grossEarned = Math.round(Math.max(0, driver.salaryAmount - deductedDays * perDay));
     } else {
-      grossEarned = round2(driver.salaryAmount);
+      grossEarned = Math.round(driver.salaryAmount);
     }
   }
 
-  const totalAdvance = round2(advRows.reduce((s, a) => s + Number(a.amount || 0), 0));
-  const netPayable = round2(grossEarned - totalAdvance);
+  const totalAdvance = Math.round(advRows.reduce((s, a) => s + Number(a.amount || 0), 0));
+  const netPayable = Math.round(grossEarned - totalAdvance);
+
+  const monthIncome = Math.round(rentRows.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+  const monthDiscount = Math.round(rentRows.reduce((s, r) => s + Number(r.discountAmount || 0), 0));
+  const monthExpenses = Math.round(expenseRows.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const monthCashDeposited = Math.round(handoverRows.reduce((s, h) => s + Number(h.amount || 0), 0));
+  const cashBalance = Math.round(monthIncome - monthExpenses - monthCashDeposited);
 
   return {
     driverId: String(dId),
@@ -72,6 +81,11 @@ export async function calculateDriverSalaryForMonth(driver, monthStr) {
     grossEarned,
     totalAdvance,
     netPayable,
+    monthIncome,
+    monthDiscount,
+    monthExpenses,
+    monthCashDeposited,
+    cashBalance,
   };
 }
 

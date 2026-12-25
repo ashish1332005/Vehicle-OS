@@ -157,6 +157,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       return;
     }
 
+    final agreedCheck = double.tryParse(_agreedRateCtrl.text.trim());
+    final maxRate = _selectedMode == 'per_trip'
+        ? (vehicle.defaultTripRate as num).toDouble()
+        : (vehicle.defaultHourlyRate as num).toDouble();
+    if (agreedCheck != null && maxRate > 0 && agreedCheck > maxRate) {
+      await VoiceService.speak('तय रेट मालिक के अधिकतम रेट से ज्यादा नहीं हो सकता।', language: auth.language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('तय रेट ₹${maxRate.toStringAsFixed(0)} से ज़्यादा नहीं हो सकता!'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+      return;
+    }
+
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();
     String? photoUrl;
@@ -297,6 +314,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
     final s = auth.strings;
+
+    // Guard accidental < 1 minute click on hourly mode
+    if (active.billingMode != 'per_trip' && _elapsed.inMinutes < 1) {
+      final confirmShort = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('1 मिनट से कम समय!'),
+          content: const Text('काम को अभी 1 मिनट भी नहीं हुआ है। ₹0 बिल बनेगा। क्या वाकई बंद करना है?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('नहीं, चालू रखें')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('हाँ, बंद करें'),
+            ),
+          ],
+        ),
+      );
+      if (confirmShort != true) return;
+    }
 
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();

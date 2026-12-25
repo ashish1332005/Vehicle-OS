@@ -95,6 +95,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
   late final TextEditingController _dateCtrl;
   late final TextEditingController _locCtrl;
   late final TextEditingController _notesCtrl;
+  late final TextEditingController _discountCtrl;
   final List<_RentLineItem> _items = [];
   bool _saving = false;
 
@@ -107,6 +108,8 @@ class _RentFormScreenState extends State<RentFormScreen> {
   ];
 
   double get _grandTotal => _items.fold(0, (s, it) => s + it.amount);
+  double get _discount => (double.tryParse(_discountCtrl.text.trim()) ?? 0).clamp(0, _grandTotal);
+  double get _finalTotal => (_grandTotal - _discount).clamp(0, double.infinity);
 
   @override
   void initState() {
@@ -118,6 +121,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
     _dateCtrl = TextEditingController(text: r?.date ?? DateFormat('yyyy-MM-dd').format(DateTime.now()));
     _locCtrl = TextEditingController(text: r?.location ?? '');
     _notesCtrl = TextEditingController(text: r?.notes ?? '');
+    _discountCtrl = TextEditingController(text: '0');
 
     if (r != null && r.items.isNotEmpty) {
       for (final it in r.items) {
@@ -167,6 +171,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
     _dateCtrl.dispose();
     _locCtrl.dispose();
     _notesCtrl.dispose();
+    _discountCtrl.dispose();
     for (final it in _items) {
       it.dispose();
     }
@@ -179,6 +184,14 @@ class _RentFormScreenState extends State<RentFormScreen> {
         const SnackBar(content: Text('कृपया वाहन और पार्टी चुनें')),
       );
       return;
+    }
+    for (final it in _items) {
+      if (it.isTimeHourMode && it.totalMinutes <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('कृपया कम से कम 1 मिनट या 1 घंटा दर्ज करें'), backgroundColor: AppColors.danger),
+        );
+        return;
+      }
     }
     setState(() => _saving = true);
     try {
@@ -194,6 +207,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
             ? _items.first.totalMinutes
             : (double.tryParse(_items.first.qtyCtrl.text) ?? 1),
         'rate': double.tryParse(_items.first.rateCtrl.text) ?? 0,
+        'discountAmount': _discount.round(),
         'location': _locCtrl.text.trim().isEmpty ? null : _locCtrl.text.trim(),
         'notes': _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
       };
@@ -393,6 +407,16 @@ class _RentFormScreenState extends State<RentFormScreen> {
               );
             }),
 
+            TextFormField(
+              controller: _discountCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'छूट / Discount (₹, optional)',
+                prefixIcon: Icon(Icons.discount_outlined),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -400,13 +424,34 @@ class _RentFormScreenState extends State<RentFormScreen> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppColors.success),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
                 children: [
-                  const Text('कुल बिल राशि:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                  Text(
-                    '₹${_grandTotal.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: AppColors.success),
+                  if (_discount > 0) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('मूल बिल राशि:', style: TextStyle(fontSize: 13)),
+                        Text('₹${_grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('छूट (Discount):', style: TextStyle(fontSize: 13, color: AppColors.danger)),
+                        Text('- ₹${_discount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.danger)),
+                      ],
+                    ),
+                    const Divider(height: 14),
+                  ],
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('अंतिम बिल राशि:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                      Text(
+                        '₹${_finalTotal.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: AppColors.success),
+                      ),
+                    ],
                   ),
                 ],
               ),

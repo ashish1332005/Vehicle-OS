@@ -28,6 +28,8 @@ const rentSchema = z.object({
   items: z.array(rentItemZod).optional(),
   quantity: z.number().positive().default(1),
   rate: z.number().min(0).default(0),
+  discountAmount: z.number().min(0).default(0),
+  discountReason: z.string().nullable().optional(),
   startReading: z.number().min(0).nullable().optional(),
   endReading: z.number().min(0).nullable().optional(),
   location: z.string().nullable().optional(),
@@ -98,7 +100,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = rentSchema.parse(req.body);
     let normalizedItems = [];
-    let totalAmount = 0;
+    let originalAmount = 0;
     let billingMode = data.billingMode;
     let quantity = data.quantity;
     let rate = data.rate;
@@ -109,15 +111,18 @@ router.post(
         label: it.label || it.itemType.replace('_', ' '),
         quantity: it.quantity,
         rate: it.rate,
-        amount: round2(it.quantity * it.rate),
+        amount: Math.round(it.quantity * it.rate),
       }));
-      totalAmount = round2(normalizedItems.reduce((s, it) => s + it.amount, 0));
+      originalAmount = Math.round(normalizedItems.reduce((s, it) => s + it.amount, 0));
       billingMode = normalizedItems.length > 1 ? 'multi_item' : normalizedItems[0].itemType;
       quantity = round2(normalizedItems.reduce((s, it) => s + it.quantity, 0));
-      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : totalAmount;
+      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : originalAmount;
     } else {
-      totalAmount = round2(data.quantity * data.rate);
+      originalAmount = Math.round(data.quantity * data.rate);
     }
+
+    const discountAmount = Math.min(originalAmount, Math.max(0, Math.round(data.discountAmount || 0)));
+    const totalAmount = Math.max(0, originalAmount - discountAmount);
 
     const created = await RentEntry.create({
       ...data,
@@ -125,6 +130,9 @@ router.post(
       items: normalizedItems,
       quantity,
       rate,
+      originalAmount,
+      discountAmount,
+      discountReason: data.discountReason || undefined,
       driverId: data.driverId || null,
       totalAmount,
       createdBy: req.user.id,
@@ -159,7 +167,7 @@ router.put(
     const data = rentSchema.partial().parse(req.body);
 
     let normalizedItems = existing.items || [];
-    let totalAmount = existing.totalAmount;
+    let originalAmount = existing.originalAmount ?? existing.totalAmount;
     let billingMode = data.billingMode ?? existing.billingMode;
     let quantity = data.quantity ?? existing.quantity;
     let rate = data.rate ?? existing.rate;
@@ -170,19 +178,25 @@ router.put(
         label: it.label || it.itemType.replace('_', ' '),
         quantity: it.quantity,
         rate: it.rate,
-        amount: round2(it.quantity * it.rate),
+        amount: Math.round(it.quantity * it.rate),
       }));
-      totalAmount = round2(normalizedItems.reduce((s, it) => s + it.amount, 0));
+      originalAmount = Math.round(normalizedItems.reduce((s, it) => s + it.amount, 0));
       billingMode = normalizedItems.length > 1 ? 'multi_item' : normalizedItems[0].itemType;
       quantity = round2(normalizedItems.reduce((s, it) => s + it.quantity, 0));
-      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : totalAmount;
+      rate = normalizedItems.length === 1 ? normalizedItems[0].rate : originalAmount;
     } else {
-      totalAmount = round2(quantity * rate);
+      originalAmount = Math.round(quantity * rate);
     }
+
+    const discountAmount = Math.min(
+      originalAmount,
+      Math.max(0, Math.round(data.discountAmount ?? existing.discountAmount ?? 0))
+    );
+    const totalAmount = Math.max(0, originalAmount - discountAmount);
 
     const updated = await RentEntry.findByIdAndUpdate(
       req.params.id,
-      { ...data, billingMode, items: normalizedItems, quantity, rate, totalAmount },
+      { ...data, billingMode, items: normalizedItems, quantity, rate, originalAmount, discountAmount, totalAmount },
       { new: true }
     );
     await logAudit({

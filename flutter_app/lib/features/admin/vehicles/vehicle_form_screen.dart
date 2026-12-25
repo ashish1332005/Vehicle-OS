@@ -179,6 +179,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                     controller: _hourRateCtrl,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(labelText: 'रेट / घंटा (₹)'),
+                    onChanged: (_) => setState(() {}),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -192,6 +193,43 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
               ],
             ),
             const SizedBox(height: 12),
+            Builder(
+              builder: (_) {
+                final hr = double.tryParse(_hourRateCtrl.text.trim()) ?? 0;
+                if (hr <= 0) return const SizedBox.shrink();
+                int calc(int m) => ((m * hr) / 60).round();
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryLight,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.primaryDark),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'लाइव रेट कैलकुलेटर (60 मिनट अनुसार — ₹${hr.toStringAsFixed(0)}/घंटा)',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.darkNavy),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        children: [
+                          Text('1 मि = ₹${(hr / 60).toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          Text('15 मि = ₹${calc(15)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('30 मि = ₹${calc(30)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('1 घं = ₹${calc(60)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          Text('8 घं 35 मि = ₹${calc(515)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success)),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
             TextFormField(
               controller: _oilIntervalCtrl,
               keyboardType: TextInputType.number,
