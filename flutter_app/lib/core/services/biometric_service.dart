@@ -9,6 +9,8 @@ class BiometricService {
   static const _bioIdKey = 'biometric_identifier';
   static const _bioPassKey = 'biometric_secret';
 
+  static Future<bool> isAvailable() => isSupported();
+
   static Future<bool> isSupported() async {
     try {
       final canCheck = await _auth.canCheckBiometrics;

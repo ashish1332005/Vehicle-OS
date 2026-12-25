@@ -167,7 +167,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   icon: const Icon(Icons.fingerprint),
                   label: const Text('फिंगरप्रिंट टेस्ट करें'),
                   onPressed: () async {
-                    final available = await BiometricService.isAvailable();
+                    final available = await BiometricService.isSupported();
                     if (!available) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
