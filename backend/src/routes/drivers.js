@@ -11,6 +11,8 @@ const router = Router();
 
 const driverSchema = z.object({
   name: z.string().min(1),
+  fatherName: z.string().nullable().optional(),
+  photoUrl: z.string().nullable().optional(),
   mobile: z.string().nullable().optional(),
   salaryType: z.enum(['fixed_monthly', 'daily_rate']).default('fixed_monthly'),
   salaryAmount: z.number().min(0).default(0),

@@ -456,6 +456,11 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                           avatar: const Icon(Icons.verified_user, size: 16, color: AppColors.success),
                           label: Text('${f['name']} (${f['relation']})'),
                           backgroundColor: AppColors.successLight,
+                          deleteIcon: const Icon(Icons.close, size: 16, color: AppColors.danger),
+                          onDeleted: () async {
+                            await ApiClient.delete('/handovers/family/${f['id']}');
+                            await _load();
+                          },
                         );
                       }).toList(),
                     ),

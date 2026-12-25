@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../core/constants/api_config.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
@@ -125,10 +126,19 @@ class _DriversScreenState extends State<DriversScreen> {
                             children: [
                               CircleAvatar(
                                 backgroundColor: isActive ? AppColors.darkNavy : AppColors.textMuted,
-                                child: Text(
-                                  name.isNotEmpty ? name[0].toUpperCase() : 'D',
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                                ),
+                                backgroundImage: (d['photoUrl']?.toString().isNotEmpty == true)
+                                    ? NetworkImage(
+                                        d['photoUrl'].toString().startsWith('http')
+                                            ? d['photoUrl'].toString()
+                                            : '${ApiConfig.baseUrl}${d['photoUrl']}',
+                                      )
+                                    : null,
+                                child: (d['photoUrl']?.toString().isNotEmpty == true)
+                                    ? null
+                                    : Text(
+                                        name.isNotEmpty ? name[0].toUpperCase() : 'D',
+                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                                      ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -159,6 +169,19 @@ class _DriversScreenState extends State<DriversScreen> {
                                         onChanged: (val) => _toggleActive(d, val),
                                       ),
                                     ],
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Edit Driver',
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.only(right: 2),
+                                    icon: const Icon(Icons.edit_outlined, color: AppColors.darkNavy, size: 20),
+                                    onPressed: () async {
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute(builder: (_) => DriverFormScreen(driver: d)),
+                                      );
+                                      await _loadAllDrivers();
+                                    },
                                   ),
                                   IconButton(
                                     tooltip: 'Delete (Backup)',

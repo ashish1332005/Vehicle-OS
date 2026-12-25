@@ -628,6 +628,30 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _custVillageCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'गाँव (optional)',
+                            prefixIcon: Icon(Icons.location_city_outlined, size: 18),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _workNameCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'कार्य का नाम (optional)',
+                            prefixIcon: Icon(Icons.work_outline, size: 18),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
                     icon: Icon(

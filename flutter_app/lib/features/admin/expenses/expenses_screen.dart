@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../../core/constants/api_config.dart';
 import '../../../core/providers/app_data_provider.dart';
+import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
@@ -20,6 +22,56 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   String _categoryFilter = 'all';
   String? _vehicleFilter;
   String? _driverFilter;
+
+  Future<void> _viewBillPhoto(String expenseId, String title) async {
+    try {
+      final res = await ApiClient.get('/uploads', query: {'entityType': 'expense', 'entityId': expenseId});
+      final rows = res['data'] as List<dynamic>? ?? [];
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('इस खर्च के साथ कोई बिल फोटो अपलोड नहीं है।'), backgroundColor: AppColors.warning),
+        );
+        return;
+      }
+      final rawUrl = (rows.first as Map)['url']?.toString() ?? '';
+      final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
+      showDialog(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: Colors.black,
+          insetPadding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppBar(
+                backgroundColor: Colors.black,
+                foregroundColor: Colors.white,
+                title: Text('बिल फोटो — $title', style: const TextStyle(fontSize: 14)),
+                leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+              ),
+              InteractiveViewer(
+                child: Image.network(
+                  url,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Icon(Icons.broken_image, color: Colors.white54, size: 60),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -214,6 +266,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                           fontWeight: FontWeight.w700,
                                           color: AppColors.danger,
                                         ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'बिल फोटो देखें',
+                                        constraints: const BoxConstraints(),
+                                        padding: const EdgeInsets.only(left: 6),
+                                        icon: const Icon(Icons.image_outlined, size: 18, color: AppColors.success),
+                                        onPressed: () => _viewBillPhoto(e.id, e.categoryNameHi ?? e.categoryKey),
                                       ),
                                       IconButton(
                                         tooltip: 'Edit',

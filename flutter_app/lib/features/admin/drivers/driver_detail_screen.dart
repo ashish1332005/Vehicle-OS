@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../map/fleet_map_screen.dart';
 
 /// Complete date-wise Admin view for a single Driver:
 /// Calendar picker highlighting worked days -> exact Start/Stop times (IST),
@@ -294,11 +295,30 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                   ),
                   const SizedBox(width: 8),
                 ],
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.map_outlined, color: AppColors.success),
+                    label: const Text('पूरा रूट'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => Scaffold(
+                            appBar: AppBar(title: const Text('लाइव मैप व रूट')),
+                            body: const FleetMapScreen(),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
                 if (meterPhoto.isNotEmpty) ...[
+                  const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.speed, color: AppColors.darkNavy),
-                      label: const Text('मीटर फोटो'),
+                      label: const Text('मीटर'),
                       onPressed: () => _showPhotoDialog(meterPhoto, 'मीटर फोटो'),
                     ),
                   ),

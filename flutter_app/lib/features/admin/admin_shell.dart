@@ -162,65 +162,82 @@ class _AdminShellState extends State<AdminShell> {
             ),
             const Divider(color: Colors.white12, height: 1),
             Expanded(
-              child: ListView.builder(
+              child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-                itemCount: navItems.length,
-                itemBuilder: (ctx, i) {
-                  final active = i == _selectedIndex;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Material(
-                      color: active ? AppColors.primary : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () {
-                          _navigate(i);
-                          if (!isDesktop && Navigator.canPop(ctx)) Navigator.pop(ctx);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                          child: Row(
-                            children: [
-                              Icon(
-                                navItems[i].icon,
-                                color: active ? AppColors.darkNavy : Colors.white70,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  navItems[i].label,
-                                  style: TextStyle(
-                                    color: active ? AppColors.darkNavy : Colors.white70,
-                                    fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                              if (i == 11 && data.pendingCreditParts.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.danger,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    '${data.pendingCreditParts.length}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                children: [
+                  for (final section in const [
+                    ('रोज़ का काम', [0, 1, 3, 9]),
+                    ('हिसाब व रिपोर्ट', [15, 7, 12, 13]),
+                    ('गाड़ी, ड्राइवर व मैप', [2, 8, 5, 11, 14]),
+                  ]) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                      child: Text(
+                        section.$1,
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
                         ),
                       ),
                     ),
-                  );
-                },
+                    for (final i in section.$2)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Material(
+                          color: i == _selectedIndex ? AppColors.primary : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              _navigate(i);
+                              if (!isDesktop && Navigator.canPop(context)) Navigator.pop(context);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    navItems[i].icon,
+                                    color: i == _selectedIndex ? AppColors.darkNavy : Colors.white70,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      navItems[i].label,
+                                      style: TextStyle(
+                                        color: i == _selectedIndex ? AppColors.darkNavy : Colors.white70,
+                                        fontWeight: i == _selectedIndex ? FontWeight.w800 : FontWeight.w500,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  if (i == 11 && data.pendingCreditParts.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.danger,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${data.pendingCreditParts.length}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
               ),
             ),
             const Divider(color: Colors.white12, height: 1),

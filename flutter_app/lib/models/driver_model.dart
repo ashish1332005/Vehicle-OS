@@ -1,6 +1,8 @@
 class DriverModel {
   final String id;
   final String name;
+  final String? fatherName;
+  final String? photoUrl;
   final String? mobile;
   final String salaryType; // fixed_monthly | daily_rate
   final double salaryAmount;
@@ -15,6 +17,8 @@ class DriverModel {
   DriverModel({
     required this.id,
     required this.name,
+    this.fatherName,
+    this.photoUrl,
     this.mobile,
     required this.salaryType,
     required this.salaryAmount,
@@ -31,6 +35,8 @@ class DriverModel {
     return DriverModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
       name: json['name']?.toString() ?? '',
+      fatherName: json['fatherName']?.toString(),
+      photoUrl: json['photoUrl']?.toString(),
       mobile: json['mobile']?.toString(),
       salaryType: json['salaryType']?.toString() ?? 'fixed_monthly',
       salaryAmount: (json['salaryAmount'] as num?)?.toDouble() ?? 0,

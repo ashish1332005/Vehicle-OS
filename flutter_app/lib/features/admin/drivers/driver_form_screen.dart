@@ -1,11 +1,15 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../../core/constants/api_config.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 
 class DriverFormScreen extends StatefulWidget {
-  const DriverFormScreen({super.key});
+  final Map<String, dynamic>? driver;
+  const DriverFormScreen({super.key, this.driver});
 
   @override
   State<DriverFormScreen> createState() => _DriverFormScreenState();
@@ -14,28 +18,65 @@ class DriverFormScreen extends StatefulWidget {
 class _DriverFormScreenState extends State<DriverFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
+  final _fatherCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _salaryCtrl = TextEditingController();
   final _licCtrl = TextEditingController();
   final _licExpCtrl = TextEditingController();
   final _loginPassCtrl = TextEditingController(text: '1234');
+  final _picker = ImagePicker();
+  File? _photoFile;
+  String? _existingPhotoUrl;
   String _salaryType = 'fixed_monthly';
   String? _vehicleId;
   bool _createLogin = true;
   bool _fingerprintEnabled = true;
   bool _saving = false;
 
+  bool get _isEdit => widget.driver != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.driver;
+    if (d != null) {
+      _nameCtrl.text = d['name']?.toString() ?? '';
+      _fatherCtrl.text = d['fatherName']?.toString() ?? '';
+      _mobileCtrl.text = d['mobile']?.toString() ?? '';
+      _salaryCtrl.text = d['salaryAmount']?.toString() ?? '';
+      _licCtrl.text = d['licenseNo']?.toString() ?? '';
+      _licExpCtrl.text = d['licenseExpiry']?.toString() ?? '';
+      _salaryType = d['salaryType']?.toString() ?? 'fixed_monthly';
+      _vehicleId = d['assignedVehicleId']?.toString();
+      _existingPhotoUrl = d['photoUrl']?.toString();
+      _createLogin = false;
+    }
+  }
+
   @override
   void dispose() {
-    for (final c in [_nameCtrl, _mobileCtrl, _salaryCtrl, _licCtrl, _licExpCtrl, _loginPassCtrl]) {
+    for (final c in [_nameCtrl, _fatherCtrl, _mobileCtrl, _salaryCtrl, _licCtrl, _licExpCtrl, _loginPassCtrl]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  Future<void> _pickPhoto(ImageSource src) async {
+    try {
+      final p = await _picker.pickImage(source: src, imageQuality: 70, maxWidth: 800);
+      if (p != null && mounted) setState(() => _photoFile = File(p.path));
+    } catch (_) {}
+  }
+
+  String _fullPhotoUrl(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    if (raw.startsWith('http')) return raw;
+    return '${ApiConfig.baseUrl}$raw';
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_createLogin && _mobileCtrl.text.trim().length < 10) {
+    if (!_isEdit && _createLogin && _mobileCtrl.text.trim().length < 10) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('ऐप लॉगिन बनाने के लिए 10 अंकों का मोबाइल नंबर जरूरी है'),
@@ -47,33 +88,55 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
 
     setState(() => _saving = true);
     try {
-      final res = await ApiClient.post('/drivers', body: {
+      String? photoUrl = _existingPhotoUrl;
+      if (_photoFile != null) {
+        try {
+          final up = await ApiClient.uploadFile(
+            file: _photoFile!,
+            entityType: 'driver',
+            entityId: widget.driver?['id']?.toString() ?? 'new',
+            category: 'driver_photo',
+          );
+          photoUrl = (up['data'] as Map?)?['url']?.toString() ?? photoUrl;
+        } catch (_) {}
+      }
+
+      final body = {
         'name': _nameCtrl.text.trim(),
+        'fatherName': _fatherCtrl.text.trim().isEmpty ? null : _fatherCtrl.text.trim(),
+        if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
         'mobile': _mobileCtrl.text.trim().isEmpty ? null : _mobileCtrl.text.trim(),
         'salaryType': _salaryType,
         'salaryAmount': double.tryParse(_salaryCtrl.text) ?? 0,
         'licenseNo': _licCtrl.text.trim().isEmpty ? null : _licCtrl.text.trim(),
         'licenseExpiry': _licExpCtrl.text.trim().isEmpty ? null : _licExpCtrl.text.trim(),
         'assignedVehicleId': _vehicleId,
-      });
+      };
 
-      final createdDriverId = (res['data'] as Map?)?['id']?.toString();
-      String msg = 'ड्राइवर जुड़ गया!';
+      String msg;
+      if (_isEdit) {
+        await ApiClient.put('/drivers/${widget.driver!['id']}', body: body);
+        msg = 'ड्राइवर अपडेट हो गया!';
+      } else {
+        final res = await ApiClient.post('/drivers', body: body);
+        final createdDriverId = (res['data'] as Map?)?['id']?.toString();
+        msg = 'ड्राइवर जुड़ गया!';
 
-      if (_createLogin && createdDriverId != null && _mobileCtrl.text.trim().isNotEmpty) {
-        try {
-          await ApiClient.post('/auth/users', body: {
-            'name': _nameCtrl.text.trim(),
-            'mobile': _mobileCtrl.text.trim(),
-            'password': _loginPassCtrl.text.trim().isEmpty ? '1234' : _loginPassCtrl.text.trim(),
-            'role': 'driver',
-            'language': 'hi',
-            'driverId': createdDriverId,
-            'fingerprintEnabled': _fingerprintEnabled,
-          });
-          msg = 'ड्राइवर व लॉगिन अकाउंट दोनों बन गए!';
-        } catch (e) {
-          msg = 'ड्राइवर बन गया (लॉगिन त्रुटि: $e)';
+        if (_createLogin && createdDriverId != null && _mobileCtrl.text.trim().isNotEmpty) {
+          try {
+            await ApiClient.post('/auth/users', body: {
+              'name': _nameCtrl.text.trim(),
+              'mobile': _mobileCtrl.text.trim(),
+              'password': _loginPassCtrl.text.trim().isEmpty ? '1234' : _loginPassCtrl.text.trim(),
+              'role': 'driver',
+              'language': 'hi',
+              'driverId': createdDriverId,
+              'fingerprintEnabled': _fingerprintEnabled,
+            });
+            msg = 'ड्राइवर व लॉगिन अकाउंट दोनों बन गए!';
+          } catch (e) {
+            msg = 'ड्राइवर बन गया (लॉगिन त्रुटि: $e)';
+          }
         }
       }
 
@@ -82,7 +145,7 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(msg), backgroundColor: AppColors.success),
         );
-        Navigator.pop(context);
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
@@ -98,13 +161,52 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   @override
   Widget build(BuildContext context) {
     final vehicles = context.watch<AppDataProvider>().vehicles;
+    final hasExisting = _existingPhotoUrl != null && _existingPhotoUrl!.isNotEmpty;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('नया ड्राइवर जोड़ें')),
+      appBar: AppBar(title: Text(_isEdit ? 'ड्राइवर संपादित करें' : 'नया ड्राइवर जोड़ें')),
       body: Form(
         key: _formKey,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // Driver Photo Picker
+            Center(
+              child: Column(
+                children: [
+                  CircleAvatar(
+                    radius: 44,
+                    backgroundColor: AppColors.primaryLight,
+                    backgroundImage: _photoFile != null
+                        ? FileImage(_photoFile!)
+                        : (hasExisting ? NetworkImage(_fullPhotoUrl(_existingPhotoUrl)) as ImageProvider : null),
+                    child: (_photoFile == null && !hasExisting)
+                        ? const Icon(Icons.person, size: 46, color: AppColors.darkNavy)
+                        : null,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                        icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                        label: const Text('कैमरा'),
+                        onPressed: () => _pickPhoto(ImageSource.camera),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('गैलरी'),
+                        onPressed: () => _pickPhoto(ImageSource.gallery),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             TextFormField(
               controller: _nameCtrl,
               decoration: const InputDecoration(labelText: 'ड्राइवर का नाम *'),
@@ -112,17 +214,22 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
             ),
             const SizedBox(height: 12),
             TextFormField(
+              controller: _fatherCtrl,
+              decoration: const InputDecoration(labelText: 'पिता का नाम (optional)'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
               controller: _mobileCtrl,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'मोबाइल नंबर * (लॉगिन ID यही होगी)'),
+              decoration: const InputDecoration(labelText: 'मोबाइल नंबर (लॉगिन ID) *'),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: _salaryType,
-              decoration: const InputDecoration(labelText: 'सैलरी प्रकार'),
+              decoration: const InputDecoration(labelText: 'वेतन प्रकार (Salary Type)'),
               items: const [
-                DropdownMenuItem(value: 'fixed_monthly', child: Text('Fixed Monthly (मासिक)')),
-                DropdownMenuItem(value: 'daily_rate', child: Text('Daily Rate (दिहाड़ी)')),
+                DropdownMenuItem(value: 'fixed_monthly', child: Text('मासिक सैलरी (Monthly)')),
+                DropdownMenuItem(value: 'daily_rate', child: Text('दैनिक दिहाड़ी (Daily Wage)')),
               ],
               onChanged: (v) => setState(() => _salaryType = v ?? 'fixed_monthly'),
             ),
@@ -130,73 +237,67 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
             TextFormField(
               controller: _salaryCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'सैलरी राशि (₹) *'),
-              validator: (v) => v == null || double.tryParse(v) == null ? 'सही राशि डालें' : null,
+              decoration: const InputDecoration(labelText: 'सैलरी / दिहाड़ी राशि (₹) *'),
+              validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? 'राशि दर्ज करें' : null,
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
-              value: _vehicleId,
-              decoration: const InputDecoration(labelText: 'निर्धारित वाहन (Assigned Vehicle)'),
+              value: vehicles.any((v) => v.id == _vehicleId) ? _vehicleId : null,
+              decoration: const InputDecoration(labelText: 'असाइन वाहन (Assigned Vehicle)'),
               items: [
-                const DropdownMenuItem(value: null, child: Text('-- बाद में चुनें --')),
+                const DropdownMenuItem(value: null, child: Text('-- कोई नहीं --')),
                 ...vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
               ],
               onChanged: (v) => setState(() => _vehicleId = v),
             ),
             const SizedBox(height: 12),
-            TextFormField(controller: _licCtrl, decoration: const InputDecoration(labelText: 'ड्राइविंग लाइसेंस नंबर')),
+            TextFormField(controller: _licCtrl, decoration: const InputDecoration(labelText: 'लाइसेंस नंबर')),
             const SizedBox(height: 12),
-            TextFormField(controller: _licExpCtrl, decoration: const InputDecoration(labelText: 'लाइसेंस एक्सपायरी (YYYY-MM-DD)')),
-            const SizedBox(height: 16),
-
-            // Driver Authentication / Login Section
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppColors.primaryLight,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('ऐप लॉगिन एक्सेस दें (Create Login)',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                    subtitle: const Text('ड्राइवर मोबाइल नंबर व पासवर्ड/फिंगरप्रिंट से लॉगिन कर सकेगा',
-                        style: TextStyle(fontSize: 12)),
-                    value: _createLogin,
-                    onChanged: (v) => setState(() => _createLogin = v),
-                  ),
-                  if (_createLogin) ...[
-                    const SizedBox(height: 8),
-                    TextFormField(
-                      controller: _loginPassCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'ड्राइवर पासवर्ड / PIN *',
-                        prefixIcon: Icon(Icons.lock_outline),
-                      ),
-                      validator: (v) => _createLogin && (v == null || v.trim().length < 4)
-                          ? 'कम से कम 4 अंक/अक्षर का पासवर्ड डालें'
-                          : null,
-                    ),
-                    const SizedBox(height: 4),
+            TextFormField(
+              controller: _licExpCtrl,
+              decoration: const InputDecoration(labelText: 'लाइसेंस एक्सपायरी (YYYY-MM-DD)'),
+            ),
+            if (!_isEdit) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  children: [
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('फिंगरप्रिंट लॉगिन अनुमति', style: TextStyle(fontSize: 14)),
-                      value: _fingerprintEnabled,
-                      onChanged: (v) => setState(() => _fingerprintEnabled = v),
+                      title: const Text('ड्राइवर का ऐप लॉगिन भी बनाएं',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                      value: _createLogin,
+                      onChanged: (v) => setState(() => _createLogin = v),
                     ),
+                    if (_createLogin) ...[
+                      TextFormField(
+                        controller: _loginPassCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'ड्राइवर पासवर्ड / PIN (उदा. 1234)',
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('फिंगरप्रिंट लॉगिन अनुमति दें', style: TextStyle(fontSize: 13)),
+                        value: _fingerprintEnabled,
+                        onChanged: (v) => setState(() => _fingerprintEnabled = v),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-
+            ],
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: _saving ? null : _save,
-              child: Text(_saving ? 'सेव हो रहा है...' : 'ड्राइवर सेव करें'),
+              child: Text(_saving ? 'सेव हो रहा है...' : (_isEdit ? 'ड्राइवर अपडेट करें' : 'ड्राइवर सेव करें')),
             ),
           ],
         ),
