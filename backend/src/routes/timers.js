@@ -356,6 +356,16 @@ router.post(
   })
 );
 
+function sumSlotsMinutes(slots, type) {
+  let totalMs = 0;
+  for (const s of slots || []) {
+    if (s.type !== type || !s.startTime || !s.endTime) continue;
+    const diff = new Date(s.endTime).getTime() - new Date(s.startTime).getTime();
+    if (diff > 0) totalMs += diff;
+  }
+  return Math.round(totalMs / 60000);
+}
+
 // POST /api/timers/:id/pause - Start Lunch/Tea/Breakdown Break (NOT billed!)
 router.post(
   '/:id/pause',
@@ -379,7 +389,7 @@ router.post(
     slots.push({ type: 'break', startTime: nowIso });
 
     session.workSlots = slots;
-    session.totalWorkMinutes = slots.filter((s) => s.type === 'work').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    session.totalWorkMinutes = sumSlotsMinutes(slots, 'work');
     session.status = 'paused';
     await session.save();
 
@@ -407,7 +417,7 @@ router.post(
     slots.push({ type: 'work', startTime: nowIso });
 
     session.workSlots = slots;
-    session.totalBreakMinutes = slots.filter((s) => s.type === 'break').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    session.totalBreakMinutes = sumSlotsMinutes(slots, 'break');
     session.status = 'running';
     await session.save();
 
@@ -465,10 +475,11 @@ router.post(
     const lastSlot = slots[slots.length - 1];
     if (lastSlot && !lastSlot.endTime) {
       lastSlot.endTime = endTime;
-      lastSlot.durationMinutes = Math.max(0, Math.floor((new Date(endTime) - new Date(lastSlot.startTime)) / 60000));
+      lastSlot.durationMinutes = Math.max(0, Math.round((new Date(endTime) - new Date(lastSlot.startTime)) / 60000));
     }
-    const workSlotMinutes = slots.filter((s) => s.type === 'work').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
-    const breakSlotMinutes = slots.filter((s) => s.type === 'break').reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
+    // Sum exact milliseconds across all work/break slots FIRST so seconds are never lost across breaks!
+    const workSlotMinutes = sumSlotsMinutes(slots, 'work');
+    const breakSlotMinutes = sumSlotsMinutes(slots, 'break');
 
     let durationMinutes = workSlotMinutes;
 
