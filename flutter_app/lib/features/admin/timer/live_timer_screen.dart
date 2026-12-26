@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/providers/app_data_provider.dart';
@@ -20,6 +21,22 @@ class _LiveTimerScreenState extends State<LiveTimerScreen> {
   String? _driverId;
   String? _partyId;
   bool _busy = false;
+
+  String _formatIstDateTime(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return iso;
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('dd MMM, hh:mm a').format(ist);
+  }
+
+  String _formatIstTime(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '-';
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('hh:mm a').format(ist);
+  }
 
   Future<void> _startTimer() async {
     if (_vehicleId == null || _driverId == null) {
@@ -149,13 +166,15 @@ class _LiveTimerScreenState extends State<LiveTimerScreen> {
                             child: Text(t.vehicleName,
                                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                           ),
-                          StatusBadge.success('RUNNING'),
+                          t.isPaused
+                              ? StatusBadge.warning('ब्रेक (PAUSED)')
+                              : StatusBadge.success('चालू (RUNNING)'),
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text('ड्राइवर: ${t.driverName} • पार्टी: ${t.partyName ?? "-"}'),
-                      Text('शुरू समय: ${t.startTime.substring(0, 16).replaceAll('T', ' ')}',
-                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      Text('ड्राइवर: ${t.driverName} • ग्राहक: ${t.customerName ?? t.partyName ?? "-"}'),
+                      Text('शुरू समय: ${_formatIstDateTime(t.startTime)}',
+                          style: const TextStyle(color: AppColors.darkNavy, fontWeight: FontWeight.w700, fontSize: 13)),
                       if (t.startLat != null && t.startLng != null) ...[
                         const SizedBox(height: 6),
                         TextButton.icon(
@@ -184,7 +203,7 @@ class _LiveTimerScreenState extends State<LiveTimerScreen> {
           const SizedBox(height: 20),
           const Text('टाइमर इतिहास (History)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 10),
-          ...data.timers.where((t) => !t.isRunning).take(15).map(
+          ...data.timers.where((t) => !t.isActive).take(15).map(
             (t) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: AppCard(
@@ -192,13 +211,17 @@ class _LiveTimerScreenState extends State<LiveTimerScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(t.vehicleName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${t.driverName} • ${t.durationHours ?? 0} hrs • ${t.tripsCount} trips',
-                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                      ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${t.vehicleName} • ${t.driverName}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text(
+                            '${_formatIstTime(t.startTime)} → ${_formatIstTime(t.endTime)} • ${t.formattedDuration}',
+                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                          ),
+                        ],
+                      ),
                     ),
                     StatusBadge.info(t.status.toUpperCase()),
                   ],

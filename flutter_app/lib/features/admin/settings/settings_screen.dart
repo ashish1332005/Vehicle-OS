@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/api_client.dart';
@@ -389,8 +390,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text('${log['userName']} (${log['action']})',
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                   Text(log['summary']?.toString() ?? '', style: const TextStyle(fontSize: 13)),
-                  Text(log['createdAt']?.toString() ?? '',
-                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                  Text(
+                    () {
+                      final raw = log['createdAt']?.toString() ?? '';
+                      final dt = DateTime.tryParse(raw);
+                      if (dt == null) return raw;
+                      final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+                      return DateFormat('dd-MM-yyyy hh:mm a').format(ist);
+                    }(),
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
                 ],
               ),
             ),

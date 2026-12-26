@@ -15,7 +15,7 @@ const router = Router();
 
 async function getBusinessName() {
   const s = await Setting.findOne({ key: 'business_name' });
-  return s?.value || 'Shree Ganesh Earthmovers';
+  return s?.value || 'Vehicle OS';
 }
 
 function defaultDateRange(req) {

@@ -187,7 +187,9 @@ class AdminDashboardScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          StatusBadge.success('RUNNING'),
+                          t.isPaused
+                              ? StatusBadge.warning('ब्रेक')
+                              : StatusBadge.success('चालू'),
                         ],
                       ),
                     ),
