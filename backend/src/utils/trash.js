@@ -10,6 +10,8 @@ import {
   TimerSession,
   ServiceLog,
   CashHandover,
+  Supplier,
+  SupplierPayment,
 } from '../models/index.js';
 
 export const TRASH_MODELS = {
@@ -23,6 +25,8 @@ export const TRASH_MODELS = {
   timer: TimerSession,
   service: ServiceLog,
   cash_handover: CashHandover,
+  supplier: Supplier,
+  supplier_payment: SupplierPayment,
 };
 
 export async function moveToTrash({ entityType, doc, title, subtitle, amount, date, user }) {

@@ -6,6 +6,7 @@ import '../../core/providers/auth_provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/status_badge.dart';
+import 'driver_bill_settlement_screen.dart';
 
 /// Driver Calendar Work History — STRICT FINANCIAL PRIVACY:
 /// Driver sees ONLY date, customer name, vehicle, time (H ঘं M मि), trips.
@@ -129,53 +130,109 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
           if (dayTimers.isEmpty)
             const AppCard(child: Text('इस तारीख को कोई काम दर्ज नहीं है।'))
           else
-            ...dayTimers.map((t) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: AppCard(
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: t.isRunning ? AppColors.successLight : AppColors.primaryLight,
-                            borderRadius: BorderRadius.circular(12),
+            ...dayTimers.map((t) {
+              final custLabel = (t.customerName?.isNotEmpty == true)
+                  ? t.customerName!
+                  : (t.partyName ?? '-');
+              final isPaid = t.paymentStatus == 'paid_cash' || t.paymentStatus == 'paid_online';
+              final isPendingDue = t.paymentStatus == 'due' || t.paymentStatus == 'partial';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: t.isActive ? AppColors.successLight : AppColors.primaryLight,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              t.isActive ? Icons.play_arrow_rounded : Icons.check_circle,
+                              color: t.isActive ? AppColors.success : AppColors.primaryDark,
+                              size: 28,
+                            ),
                           ),
-                          child: Icon(
-                            t.isRunning ? Icons.play_arrow_rounded : Icons.check_circle,
-                            color: t.isRunning ? AppColors.success : AppColors.primaryDark,
-                            size: 28,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(t.vehicleName,
+                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                Text('ग्राहक: $custLabel',
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                                Text(
+                                  '${_formatIstTime(t.startTime)} → ${t.isActive ? "चल रहा है" : _formatIstTime(t.endTime)}',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.darkNavy,
+                                  ),
+                                ),
+                                Text(
+                                  'कुल: ${t.isActive ? "चल रहा है" : t.formattedDuration} • फेरे: ${t.tripsCount}',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(t.vehicleName,
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                              Text('ग्राहक: ${t.partyName ?? "-"}',
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                              Text(
-                                '${_formatIstTime(t.startTime)} → ${t.isRunning ? "चल रहा है" : _formatIstTime(t.endTime)}',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.darkNavy,
+                          if (t.isActive)
+                            StatusBadge.success(t.isPaused ? 'ब्रेक' : 'चालू')
+                          else if (isPaid)
+                            StatusBadge.success('जमा ✓')
+                          else if (isPendingDue)
+                            StatusBadge.warning('बाकी')
+                          else
+                            StatusBadge.danger('बिल बाकी'),
+                        ],
+                      ),
+                      if (!t.isActive) ...[
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 42),
+                            side: BorderSide(
+                              color: t.paymentStatus == 'unpaid' ? AppColors.danger : AppColors.darkNavy,
+                            ),
+                          ),
+                          icon: Icon(
+                            t.paymentStatus == 'unpaid' ? Icons.receipt_long : Icons.share,
+                            size: 18,
+                            color: t.paymentStatus == 'unpaid' ? AppColors.danger : AppColors.darkNavy,
+                          ),
+                          label: Text(
+                            t.paymentStatus == 'unpaid'
+                                ? 'बिल व पेमेंट दर्ज करें'
+                                : 'बिल देखें / WhatsApp शेयर',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: t.paymentStatus == 'unpaid' ? AppColors.danger : AppColors.darkNavy,
+                            ),
+                          ),
+                          onPressed: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => DriverBillSettlementScreen(
+                                  timerId: t.id,
+                                  initialTimer: t,
                                 ),
                               ),
-                              Text(
-                                'कुल: ${t.isRunning ? "चल रहा है" : t.formattedDuration} • फेरे: ${t.tripsCount}',
-                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                              ),
-                            ],
-                          ),
+                            );
+                            if (mounted) await data.loadTimers();
+                          },
                         ),
-                        t.isRunning ? StatusBadge.success('चालू') : StatusBadge.info('पूरा'),
                       ],
-                    ),
+                    ],
                   ),
-                )),
+                ),
+              );
+            }),
         ],
       ),
     );

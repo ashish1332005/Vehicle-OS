@@ -9,6 +9,37 @@ import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
+const PIN_MAX_ATTEMPTS = 5;
+const PIN_WINDOW_MS = 15 * 60 * 1000;
+const pinAttempts = new Map();
+
+export function checkPinRateLimit(key, now = Date.now()) {
+  const entry = pinAttempts.get(key);
+  if (!entry) return { blocked: false, retryAfterSec: 0 };
+  if (now - entry.firstAt > PIN_WINDOW_MS) {
+    pinAttempts.delete(key);
+    return { blocked: false, retryAfterSec: 0 };
+  }
+  if (entry.count >= PIN_MAX_ATTEMPTS) {
+    const retryAfterSec = Math.max(1, Math.ceil((PIN_WINDOW_MS - (now - entry.firstAt)) / 1000));
+    return { blocked: true, retryAfterSec };
+  }
+  return { blocked: false, retryAfterSec: 0 };
+}
+
+export function recordPinFailure(key, now = Date.now()) {
+  const entry = pinAttempts.get(key);
+  if (!entry || now - entry.firstAt > PIN_WINDOW_MS) {
+    pinAttempts.set(key, { count: 1, firstAt: now });
+  } else {
+    entry.count += 1;
+  }
+}
+
+export function clearPinAttempts(key) {
+  pinAttempts.delete(key);
+}
+
 // GET /api/handovers/family - List registered family members (NEVER expose secretPin!)
 router.get(
   '/family',
@@ -64,7 +95,11 @@ router.get(
   asyncHandler(async (req, res) => {
     const filter = {};
     if (req.query.date) filter.date = String(req.query.date);
-    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.user.role === 'driver') {
+      filter.driverId = req.user.driverId;
+    } else if (req.query.driverId) {
+      filter.driverId = req.query.driverId;
+    }
     const docs = await CashHandover.find(filter)
       .populate('driverId', 'name mobile')
       .sort({ date: -1, createdAt: -1 });
@@ -99,24 +134,39 @@ router.post(
       notes: z.string().optional(),
     });
     const data = schema.parse(req.body);
-    const driver = await Driver.findById(data.driverId);
+    const effectiveDriverId = req.user.role === 'driver' ? String(req.user.driverId || '') : data.driverId;
+    if (!effectiveDriverId) {
+      return res.status(400).json({ success: false, error: 'driverId is required' });
+    }
+    const driver = await Driver.findById(effectiveDriverId);
     if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
 
     let verified = data.verifiedByBiometric;
     let verificationMethod = data.verifiedByBiometric ? 'biometric' : 'manual';
 
     if (data.receiverType === 'family' && data.pin) {
+      const rateKey = `${req.user.id}:${req.ip || 'unknown'}`;
+      const limit = checkPinRateLimit(rateKey);
+      if (limit.blocked) {
+        res.setHeader?.('Retry-After', String(limit.retryAfterSec));
+        return res.status(429).json({
+          success: false,
+          error: 'बहुत बार गलत PIN डाला गया। कृपया 15 मिनट बाद प्रयास करें।',
+        });
+      }
       const fam = data.receiverId ? await FamilyMember.findById(data.receiverId) : null;
       if (!fam || !fam.secretPin || fam.secretPin !== String(data.pin).trim()) {
+        recordPinFailure(rateKey);
         return res.status(400).json({ success: false, error: 'गलत Family PIN! सही 4-अंकों का PIN डालें।' });
       }
+      clearPinAttempts(rateKey);
       verified = true;
       verificationMethod = 'pin';
     }
 
     const created = await CashHandover.create({
       date: data.date,
-      driverId: data.driverId,
+      driverId: effectiveDriverId,
       receiverType: data.receiverType,
       receiverId: data.receiverId,
       receiverName: data.receiverName,
@@ -128,10 +178,16 @@ router.post(
       notes: data.notes,
       createdBy: req.user.id,
     });
+    const verifyLabel =
+      verificationMethod === 'pin'
+        ? 'Family PIN Verified ✓'
+        : verificationMethod === 'biometric'
+          ? 'Fingerprint Verified ✓'
+          : 'Pending';
     await pushNotification({
       type: 'general',
       title: `💵 कैश जमा — ${driver.name}`,
-      message: `₹${created.amount} ${data.receiverName} को दिया (${data.verifiedByBiometric ? 'Fingerprint Verified ✓' : 'Pending'})`,
+      message: `₹${created.amount} ${data.receiverName} को दिया (${verifyLabel})`,
       entityType: 'cash_handover',
       entityId: created._id,
     });
@@ -140,7 +196,7 @@ router.post(
       action: 'CASH_HANDOVER',
       entityType: 'cash_handover',
       entityId: created._id,
-      summary: `${driver.name} handed over Rs.${created.amount} to ${data.receiverName} (biometric=${data.verifiedByBiometric})`,
+      summary: `${driver.name} handed over Rs.${created.amount} to ${data.receiverName} (method=${verificationMethod})`,
       newData: created.toJSON(),
     });
     res.status(201).json({ success: true, data: created.toJSON() });

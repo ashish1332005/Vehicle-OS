@@ -128,6 +128,57 @@ class AdminDashboardScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+
+          // Compact Supplier / Petrol Pump Payable Banner (1-tap to Bahi-Khata!)
+          AppCard(
+            color: AppColors.card,
+            borderColor: ((c['totalPayableToSuppliers'] as num?)?.toDouble() ?? 0) > 0
+                ? AppColors.danger
+                : AppColors.border,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            onTap: () => onNavigate(11),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryLight,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.storefront_outlined, color: AppColors.darkNavy, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'दुकानों / पंप को देना (Payable)',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        '₹${_fmt(c['totalPayableToSuppliers'])}',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: ((c['totalPayableToSuppliers'] as num?)?.toDouble() ?? 0) > 0
+                              ? AppColors.danger
+                              : AppColors.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (((c['pendingCreditParts'] as num?)?.toInt() ?? 0) > 0) ...[
+                  StatusBadge.warning('${c['pendingCreditParts']} बाकी बिल'),
+                  const SizedBox(width: 6),
+                ],
+                const Icon(Icons.chevron_right, color: AppColors.darkNavy),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
 
           // Single-row Horizontal Quick Actions Strip (zero extra height!)
@@ -148,6 +199,7 @@ class AdminDashboardScreen extends StatelessWidget {
                     () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DriverFormScreen()))),
                 _QuickChip('+ Category', Icons.category_outlined, AppColors.primaryDark,
                     () => _showAddCategoryDialog(context)),
+                _QuickChip('पंप / दुकान खाता', Icons.menu_book_outlined, AppColors.primaryDark, () => onNavigate(11)),
                 _QuickChip('कैश / ऑनलाइन', Icons.account_balance_outlined, AppColors.success, () => onNavigate(15)),
                 _QuickChip('लाइव मैप', Icons.map_outlined, AppColors.success, () => onNavigate(5)),
                 _QuickChip('कैलेंडर', Icons.calendar_month, AppColors.darkNavy, () => onNavigate(6)),
@@ -175,7 +227,7 @@ class AdminDashboardScreen extends StatelessWidget {
                       onTap: () => onNavigate(4),
                       child: Row(
                         children: [
-                          const Icon(Icons.play_circle_fill, color: AppColors.success, size: 28),
+                          const Icon(Icons.play_circle_filled, color: AppColors.success, size: 28),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(

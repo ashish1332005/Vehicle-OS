@@ -1,14 +1,140 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
-import { TimerSession, Vehicle, RentEntry, Setting } from '../models/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment } from '../models/index.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { pushNotification } from './notifications.js';
-import { calculatePerMinuteAmount, formatMinutesToHHMM, round2, todayStr } from '../utils/helpers.js';
+import {
+  buildUpiLink,
+  calculatePerMinuteAmount,
+  formatMinutesToHHMM,
+  normalizePhoneForWhatsApp,
+  round2,
+  todayStr,
+} from '../utils/helpers.js';
 import { streamJcbBillPdf } from '../utils/pdfGenerator.js';
 
 const router = Router();
+
+function isDriverOwner(req, session) {
+  if (req.user.role !== 'driver') return true;
+  const ownerId =
+    session.driverId && typeof session.driverId === 'object'
+      ? String(session.driverId._id || session.driverId.id || '')
+      : String(session.driverId || '');
+  return ownerId !== '' && ownerId === String(req.user.driverId || '');
+}
+
+const FORBIDDEN_MSG = 'आपको इस काम को एक्सेस करने की अनुमति नहीं है';
+
+function escapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function computeBillSettlement({
+  billingMode,
+  durationMinutes = 0,
+  tripsCount = 1,
+  baseRate = 0,
+  maxRate = 0,
+  agreedRate = null,
+  flatDiscount = 0,
+  paymentStatus = 'due',
+  paidAmount = 0,
+  paymentMode = null,
+}) {
+  const isTrip = billingMode === 'per_trip';
+  const effectiveMaxRate = Number(maxRate || baseRate || 0);
+  const effectiveRate = agreedRate != null ? Number(agreedRate) : Number(baseRate || maxRate || 0);
+
+  const grossAmount = isTrip
+    ? round2(tripsCount * effectiveMaxRate)
+    : calculatePerMinuteAmount(durationMinutes, effectiveMaxRate);
+  const rateBasedAmount = isTrip
+    ? round2(tripsCount * effectiveRate)
+    : calculatePerMinuteAmount(durationMinutes, effectiveRate);
+
+  const extraDiscount = Math.max(0, round2(Number(flatDiscount || 0)));
+  const finalAmount = Math.max(0, round2(rateBasedAmount - extraDiscount));
+  const totalDiscount = Math.max(0, round2(grossAmount - finalAmount));
+
+  let effectivePaid = 0;
+  if (paymentStatus === 'paid_cash' || paymentStatus === 'paid_online') {
+    effectivePaid = finalAmount;
+  } else if (paymentStatus === 'partial') {
+    effectivePaid = round2(Math.min(finalAmount, Math.max(0, Number(paidAmount || 0))));
+  }
+  const dueAmount = Math.max(0, round2(finalAmount - effectivePaid));
+
+  let paidMode = null;
+  if (effectivePaid > 0) {
+    if (paymentStatus === 'paid_online') paidMode = 'upi';
+    else if (paymentStatus === 'paid_cash') paidMode = 'cash';
+    else paidMode = paymentMode || 'cash';
+  }
+
+  return {
+    grossAmount,
+    rateBasedAmount,
+    finalAmount,
+    totalDiscount,
+    effectiveRate,
+    effectiveMaxRate,
+    effectivePaid,
+    dueAmount,
+    paidMode,
+  };
+}
+
+async function getBusinessUpiSettings() {
+  const docs = await Setting.find({ key: { $in: ['business_name', 'upi_id', 'upi_name'] } });
+  const map = {};
+  for (const d of docs) map[d.key] = d.value;
+  const businessName = map.business_name || 'Shree Ganesh Earthmovers';
+  const upiId = map.upi_id || '';
+  const upiName = map.upi_name || businessName;
+  return { businessName, upiId, upiName };
+}
+
+function buildCustomerBillMessage({ businessName, timer, summary, upiLink }) {
+  const isTrip = timer.billingMode === 'per_trip';
+  const durationLabel = isTrip
+    ? `${timer.tripsCount || 1} फेरे / ट्रिप`
+    : formatMinutesToHHMM(timer.totalWorkMinutes || timer.durationMinutes || 0);
+  const custName = timer.customerName || timer.partyName || 'ग्राहक';
+  const mobile = timer.customerMobile || timer.partyMobile || '';
+  const statusLabel =
+    timer.paymentStatus === 'paid_cash'
+      ? 'नकद जमा ✅'
+      : timer.paymentStatus === 'paid_online'
+        ? 'ऑनलाइन जमा (UPI) ✅'
+        : timer.paymentStatus === 'partial'
+          ? `आंशिक जमा (₹${summary.effectivePaid} मिला, ₹${summary.dueAmount} बाकी)`
+          : 'उधार / बाकी';
+
+  const lines = [
+    `*${businessName}*`,
+    `बिल क्रमांक: #${timer.serialNo || '-'}`,
+    `गाड़ी: ${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`,
+    `ग्राहक: ${custName}${timer.customerVillage ? ` (${timer.customerVillage})` : ''}`,
+    `काम: ${timer.workName || (isTrip ? 'फेरा / ट्रिप' : 'JCB कार्य')} — ${durationLabel}`,
+    `रेट: ₹${summary.effectiveRate}${isTrip ? '/फेरा' : '/घंटा'}`,
+    summary.totalDiscount > 0 ? `कुल राशि: ₹${summary.grossAmount}\nछूट (Discount): -₹${summary.totalDiscount}` : '',
+    `*अंतिम बिल: ₹${summary.finalAmount}*`,
+    `स्थिति: ${statusLabel}`,
+    summary.dueAmount > 0 && upiLink ? `\nUPI से भुगतान करें:\n${upiLink}` : '',
+  ].filter(Boolean);
+
+  const message = lines.join('\n');
+  const waPhone = normalizePhoneForWhatsApp(mobile);
+  const whatsappUrl = waPhone
+    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+  return { message, whatsappUrl };
+}
 
 function formatTimer(doc) {
   const t = doc.toJSON();
@@ -74,14 +200,25 @@ router.patch(
   '/:id/location',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const schema = z.object({
       lat: z.number(),
       lng: z.number(),
     });
     const { lat, lng } = schema.parse(req.body);
     const ts = new Date().toISOString();
-    const updated = await TimerSession.findByIdAndUpdate(
-      req.params.id,
+    const existing = await TimerSession.findById(req.params.id).select('driverId');
+    if (!existing) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, existing)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
+    const query = req.user.role === 'driver'
+      ? { _id: req.params.id, driverId: req.user.driverId }
+      : { _id: req.params.id };
+    const updated = await TimerSession.findOneAndUpdate(
+      query,
       {
         endLat: lat,
         endLng: lng,
@@ -100,11 +237,17 @@ router.get(
   '/:id/route',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const doc = await TimerSession.findById(req.params.id)
       .populate('vehicleId', 'name registrationNo')
       .populate('driverId', 'name mobile')
       .populate('partyId', 'name village');
     if (!doc) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, doc)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
 
     const points = [...(doc.locationHistory || [])].map((p) => ({
       lat: p.lat,
@@ -152,6 +295,7 @@ router.get(
 router.get(
   '/map-locations',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const docs = await TimerSession.find({
       $or: [
@@ -196,6 +340,7 @@ router.get(
 router.get(
   '/discounts',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const filter = { $or: [{ isLowerRate: true }, { discountAmount: { $gt: 0 } }] };
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
@@ -207,6 +352,7 @@ router.get(
     }
 
     const docs = await TimerSession.find(filter)
+      .select('-locationHistory')
       .populate('vehicleId', 'name registrationNo')
       .populate('driverId', 'name mobile')
       .populate('partyId', 'name village mobile')
@@ -227,9 +373,14 @@ router.get(
     const filter = {};
     if (req.query.status) filter.status = req.query.status;
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
-    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.user.role === 'driver') {
+      filter.driverId = req.user.driverId;
+    } else if (req.query.driverId) {
+      filter.driverId = req.query.driverId;
+    }
 
     const docs = await TimerSession.find(filter)
+      .select('-locationHistory')
       .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
       .populate('driverId', 'name')
       .populate('partyId', 'name village')
@@ -276,7 +427,7 @@ router.post(
     const vehicle = await Vehicle.findById(data.vehicleId);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
 
-    const driverId = data.driverId || req.user.driverId;
+    const driverId = req.user.role === 'driver' ? req.user.driverId : (data.driverId || req.user.driverId);
     if (!driverId) return res.status(400).json({ success: false, error: 'driverId is required' });
 
     const active = await TimerSession.findOne({ vehicleId: vehicle._id, status: { $in: ['running', 'paused'] } });
@@ -371,8 +522,14 @@ router.post(
   '/:id/pause',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const session = await TimerSession.findById(req.params.id);
     if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, session)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
     if (session.status !== 'running') {
       return res.status(400).json({ success: false, error: 'Only a running timer can be paused' });
     }
@@ -402,8 +559,14 @@ router.post(
   '/:id/resume',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const session = await TimerSession.findById(req.params.id);
     if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, session)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
     if (session.status !== 'paused') {
       return res.status(400).json({ success: false, error: 'Only a paused timer can be resumed' });
     }
@@ -430,14 +593,92 @@ router.get(
   '/:id/jcb-bill-pdf',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const doc = await TimerSession.findById(req.params.id)
       .populate('vehicleId', 'name registrationNo')
       .populate('driverId', 'name mobile')
       .populate('partyId', 'name village mobile');
     if (!doc) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, doc)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
     const setting = await Setting.findOne({ key: 'business_name' });
     const businessName = setting?.value || 'Vehicle OS';
     return streamJcbBillPdf(res, { businessName, timer: formatTimer(doc) });
+  })
+);
+
+// GET /api/timers/:id/bill-preview - Live bill calculation + dynamic UPI QR preview
+router.get(
+  '/:id/bill-preview',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
+    const doc = await TimerSession.findById(req.params.id)
+      .select('-locationHistory')
+      .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village mobile');
+    if (!doc) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, doc)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
+
+    const timer = formatTimer(doc);
+    const agreedRateParam = req.query.agreedRate !== undefined && req.query.agreedRate !== ''
+      ? Number(req.query.agreedRate)
+      : null;
+    const flatDiscountParam = req.query.discountAmount !== undefined && req.query.discountAmount !== ''
+      ? Number(req.query.discountAmount)
+      : 0;
+
+    const summary = computeBillSettlement({
+      billingMode: timer.billingMode,
+      durationMinutes: timer.totalWorkMinutes || timer.durationMinutes || 0,
+      tripsCount: timer.tripsCount || 1,
+      baseRate: timer.rate || 0,
+      maxRate: timer.maxRate || timer.rate || 0,
+      agreedRate: Number.isFinite(agreedRateParam) && agreedRateParam >= 0 ? agreedRateParam : null,
+      flatDiscount: Number.isFinite(flatDiscountParam) && flatDiscountParam >= 0 ? flatDiscountParam : 0,
+      paymentStatus: timer.paymentStatus === 'unpaid' ? 'due' : timer.paymentStatus,
+      paidAmount: timer.paidAmount || 0,
+      paymentMode: timer.paidMode || null,
+    });
+
+    const { businessName, upiId, upiName } = await getBusinessUpiSettings();
+    const qrAmount = summary.dueAmount > 0 ? summary.dueAmount : summary.finalAmount;
+    const upiLink =
+      upiId && qrAmount > 0
+        ? buildUpiLink({
+            upiId,
+            name: upiName,
+            amount: qrAmount,
+            note: `Bill #${timer.serialNo || ''} ${timer.customerName || timer.partyName || ''}`.trim(),
+          })
+        : null;
+
+    const { message: whatsappMessage, whatsappUrl } = buildCustomerBillMessage({
+      businessName,
+      timer,
+      summary,
+      upiLink,
+    });
+
+    res.json({
+      success: true,
+      timer,
+      businessName,
+      upiId,
+      upiName,
+      upiLink,
+      summary,
+      whatsappMessage,
+      whatsappUrl,
+    });
   })
 );
 
@@ -446,8 +687,14 @@ router.post(
   '/:id/stop',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
     const session = await TimerSession.findById(req.params.id);
     if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, session)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
     if (session.status !== 'running' && session.status !== 'paused') {
       return res.status(400).json({ success: false, error: `Timer is already ${session.status}` });
     }
@@ -574,8 +821,40 @@ router.post(
         { lat: data.endLat, lng: data.endLng, ts: endTime },
       ];
     }
+    if (rentEntry) {
+      session.rentEntryId = rentEntry._id;
+    }
     if (data.notes) session.notes = data.notes;
     await session.save();
+
+    const { businessName, upiId, upiName } = await getBusinessUpiSettings();
+    const previewSummary = computeBillSettlement({
+      billingMode: session.billingMode,
+      durationMinutes,
+      tripsCount,
+      baseRate: rate,
+      maxRate: maxRate || rate,
+      flatDiscount: 0,
+      paymentStatus: 'due',
+    });
+    const upiLink =
+      upiId && previewSummary.finalAmount > 0
+        ? buildUpiLink({
+            upiId,
+            name: upiName,
+            amount: previewSummary.finalAmount,
+            note: `Bill #${session.serialNo || ''} ${session.customerName || ''}`.trim(),
+          })
+        : null;
+    const billPreview = {
+      businessName,
+      upiId,
+      upiName,
+      upiLink,
+      grossAmount: previewSummary.grossAmount,
+      finalAmount: previewSummary.finalAmount,
+      totalDiscount: previewSummary.totalDiscount,
+    };
 
     await logAudit({
       user: req.user,
@@ -599,6 +878,225 @@ router.post(
       success: true,
       data: session.toJSON(),
       rentEntry: rentEntry ? rentEntry.toJSON() : null,
+      billPreview,
+    });
+  })
+);
+
+// POST /api/timers/:id/settle - Post-STOP Discount + Cash / PhonePe QR / Partial / Udhaar Settlement
+router.post(
+  '/:id/settle',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
+    const session = await TimerSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, session)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
+    if (session.status !== 'completed' && session.status !== 'billed') {
+      return res.status(400).json({ success: false, error: 'पहले काम बंद (STOP) करें, फिर बिल सेटल करें।' });
+    }
+    if (session.paymentStatus === 'paid_cash' || session.paymentStatus === 'paid_online') {
+      return res.status(409).json({ success: false, error: 'इस बिल का भुगतान पहले से दर्ज है।' });
+    }
+
+    const schema = z.object({
+      agreedRate: z.number().min(0).nullable().optional(),
+      discountAmount: z.number().min(0).default(0),
+      discountReason: z.string().nullable().optional(),
+      paymentStatus: z.enum(['paid_cash', 'paid_online', 'partial', 'due']),
+      paidAmount: z.number().min(0).default(0),
+      paymentMode: z.enum(['cash', 'upi', 'bank']).nullable().optional(),
+      customerName: z.string().nullable().optional(),
+      customerMobile: z.string().nullable().optional(),
+      customerVillage: z.string().nullable().optional(),
+      referenceNo: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+
+    const isTrip = session.billingMode === 'per_trip';
+    const durationMinutes = session.totalWorkMinutes || session.durationMinutes || 0;
+    const tripsCount = session.tripsCount || 1;
+
+    const summary = computeBillSettlement({
+      billingMode: session.billingMode,
+      durationMinutes,
+      tripsCount,
+      baseRate: session.rate || 0,
+      maxRate: session.maxRate || session.rate || 0,
+      agreedRate: data.agreedRate ?? null,
+      flatDiscount: data.discountAmount || 0,
+      paymentStatus: data.paymentStatus,
+      paidAmount: data.paidAmount || 0,
+      paymentMode: data.paymentMode ?? null,
+    });
+
+    const custName = (data.customerName || session.customerName || '').trim();
+    const custMobile = (data.customerMobile || session.customerMobile || '').trim();
+    const custVillage = (data.customerVillage || session.customerVillage || '').trim();
+
+    // Auto-resolve or create Party
+    let party = session.partyId ? await Party.findById(session.partyId) : null;
+    if (!party && custMobile.replace(/\D/g, '').length >= 10) {
+      const last10 = custMobile.replace(/\D/g, '').slice(-10);
+      party = await Party.findOne({ mobile: { $regex: new RegExp(`${last10}$`) } });
+    }
+    if (!party && custName) {
+      party = await Party.findOne({ name: { $regex: new RegExp(`^${escapeRegex(custName)}$`, 'i') } });
+    }
+    if (!party) {
+      party = await Party.create({
+        name: custName || `ग्राहक #${session.serialNo || 'Bill'}`,
+        mobile: custMobile || undefined,
+        village: custVillage || undefined,
+        openingBalance: 0,
+      });
+    }
+
+    // Upsert RentEntry (zero duplicates!)
+    const discountReason = summary.totalDiscount > 0
+      ? (data.discountReason || (data.agreedRate != null && data.agreedRate < summary.effectiveMaxRate
+          ? `छूट (₹${summary.effectiveMaxRate} → ₹${summary.effectiveRate})`
+          : `बिल छूट ₹${summary.totalDiscount}`))
+      : undefined;
+
+    const items = [
+      {
+        itemType: isTrip ? 'per_trip' : 'jcb_minute',
+        label: isTrip ? 'Trip' : formatMinutesToHHMM(durationMinutes),
+        quantity: isTrip ? tripsCount : durationMinutes,
+        rate: isTrip ? summary.effectiveRate : round2(summary.effectiveRate / 60),
+        amount: summary.finalAmount,
+      },
+    ];
+
+    let rentEntry = session.rentEntryId ? await RentEntry.findById(session.rentEntryId) : null;
+    if (rentEntry) {
+      rentEntry.partyId = party._id;
+      rentEntry.rate = summary.effectiveRate;
+      rentEntry.originalAmount = summary.totalDiscount > 0 ? summary.grossAmount : undefined;
+      rentEntry.discountAmount = summary.totalDiscount;
+      rentEntry.discountReason = discountReason;
+      rentEntry.totalAmount = summary.finalAmount;
+      rentEntry.items = items;
+      if (data.notes) rentEntry.notes = data.notes;
+      await rentEntry.save();
+    } else if (isTrip || durationMinutes >= 1 || summary.finalAmount > 0) {
+      rentEntry = await RentEntry.create({
+        date: todayStr(),
+        vehicleId: session.vehicleId,
+        partyId: party._id,
+        driverId: session.driverId,
+        billingMode: session.billingMode,
+        items,
+        quantity: isTrip ? tripsCount : durationMinutes,
+        rate: summary.effectiveRate,
+        originalAmount: summary.totalDiscount > 0 ? summary.grossAmount : undefined,
+        discountAmount: summary.totalDiscount,
+        discountReason,
+        totalAmount: summary.finalAmount,
+        startReading: session.startReadingHours,
+        endReading: session.endReadingHours,
+        location: session.location,
+        notes: data.notes || session.notes || `Bill #${session.serialNo || ''}: ${formatMinutesToHHMM(durationMinutes)}`,
+        createdBy: req.user.id,
+      });
+      session.rentEntryId = rentEntry._id;
+    }
+
+    let payment = null;
+    if (summary.effectivePaid > 0) {
+      payment = await Payment.create({
+        date: todayStr(),
+        partyId: party._id,
+        amount: summary.effectivePaid,
+        paymentMode: summary.paidMode || 'cash',
+        referenceNo: data.referenceNo || undefined,
+        notes: `बिल सेटलमेंट #${session.serialNo || ''}`,
+        createdBy: req.user.id,
+      });
+    }
+
+    session.partyId = party._id;
+    if (custName) session.customerName = custName;
+    if (custMobile) session.customerMobile = custMobile;
+    if (custVillage) session.customerVillage = custVillage;
+    session.rate = summary.effectiveRate;
+    if (data.agreedRate != null) session.agreedRate = data.agreedRate;
+    session.isLowerRate = summary.totalDiscount > 0;
+    session.discountAmount = summary.totalDiscount;
+    session.status = 'billed';
+    session.paymentStatus = data.paymentStatus;
+    session.paidAmount = summary.effectivePaid;
+    session.paidMode = summary.paidMode;
+    session.settledAt = new Date().toISOString();
+    if (data.notes) session.notes = data.notes;
+    await session.save();
+
+    const populated = await TimerSession.findById(session._id)
+      .select('-locationHistory')
+      .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village mobile');
+    const formatted = formatTimer(populated);
+
+    const { businessName, upiId, upiName } = await getBusinessUpiSettings();
+    const upiLink =
+      upiId && summary.dueAmount > 0
+        ? buildUpiLink({
+            upiId,
+            name: upiName,
+            amount: summary.dueAmount,
+            note: `Due Bill #${formatted.serialNo || ''} ${party.name}`.trim(),
+          })
+        : null;
+    const { message: whatsappMessage, whatsappUrl } = buildCustomerBillMessage({
+      businessName,
+      timer: formatted,
+      summary,
+      upiLink,
+    });
+
+    await logAudit({
+      user: req.user,
+      action: 'TIMER_SETTLE',
+      entityType: 'timer_session',
+      entityId: session._id,
+      summary: `Settled bill #${formatted.serialNo || formatted.id}: final Rs.${summary.finalAmount}, paid Rs.${summary.effectivePaid} (${data.paymentStatus}), due Rs.${summary.dueAmount}${summary.totalDiscount > 0 ? `, discount Rs.${summary.totalDiscount}` : ''}`,
+      newData: { timer: formatted, rentEntry: rentEntry?.toJSON() || null, payment: payment?.toJSON() || null },
+    });
+
+    const payText =
+      data.paymentStatus === 'paid_cash'
+        ? `नकद ₹${summary.effectivePaid}`
+        : data.paymentStatus === 'paid_online'
+          ? `UPI ऑनलाइन ₹${summary.effectivePaid}`
+          : data.paymentStatus === 'partial'
+            ? `जमा ₹${summary.effectivePaid} (${summary.paidMode}), बाकी ₹${summary.dueAmount}`
+            : `उधार ₹${summary.dueAmount}`;
+    await pushNotification({
+      type: 'timer_stop',
+      title: `🧾 बिल सेटल #${formatted.serialNo || ''} — ${party.name}`,
+      message: `${payText}${summary.totalDiscount > 0 ? ` • ⚠️ छूट: ₹${summary.totalDiscount}` : ''}`,
+      entityType: 'timer_session',
+      entityId: session._id,
+    });
+
+    res.json({
+      success: true,
+      data: formatted,
+      rentEntry: rentEntry ? rentEntry.toJSON() : null,
+      payment: payment ? payment.toJSON() : null,
+      summary,
+      upiId,
+      upiName,
+      upiLink,
+      whatsappMessage,
+      whatsappUrl,
     });
   })
 );

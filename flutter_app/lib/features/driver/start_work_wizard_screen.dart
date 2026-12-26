@@ -12,6 +12,7 @@ import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/voice_search_field.dart';
+import '../../models/timer_model.dart';
 import '../../models/vehicle_model.dart';
 
 /// Ultra-Simple 3-Step Guided Wizard for Drivers (1 Screen = 1 Easy Question!)
@@ -129,7 +130,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     }
 
     try {
-      await ApiClient.post('/timers/start', body: {
+      final res = await ApiClient.post('/timers/start', body: {
         'vehicleId': widget.vehicle.id,
         'driverId': widget.driverId,
         'partyId': _selectedPartyId,
@@ -144,7 +145,15 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
         if (coords != null) 'startLat': coords['lat'],
         if (coords != null) 'startLng': coords['lng'],
       });
-      await data.loadTimers();
+      final startedMap = res['data'] as Map?;
+      if (startedMap != null) {
+        await data.setActiveTimerLocal(
+          TimerModel.fromJson(Map<String, dynamic>.from(startedMap)),
+        );
+      }
+      try {
+        await data.loadTimers();
+      } catch (_) {}
       await VoiceService.speak(s.workStartedAudio, language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -155,14 +164,48 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
         );
         Navigator.pop(context, true);
       }
-    } catch (_) {
+    } catch (e) {
+      final errText = e.toString().toLowerCase();
+      if (errText.contains('already running') || errText.contains('409')) {
+        try {
+          await data.loadTimers();
+        } catch (_) {}
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('इस गाड़ी का काम पहले से चालू है!'),
+              backgroundColor: AppColors.warning,
+            ),
+          );
+          Navigator.pop(context, true);
+        }
+        return;
+      }
+
+      final clientId = OfflineSyncService.generateClientId();
+      final nowIso = DateTime.now().toIso8601String();
       final offlineTimer = {
-        'clientId': OfflineSyncService.generateClientId(),
+        'id': 'offline_$clientId',
+        'clientId': clientId,
         'vehicleId': widget.vehicle.id,
+        'vehicleName': widget.vehicle.name,
+        'registrationNo': widget.vehicle.registrationNo,
         'driverId': widget.driverId,
-        'startTime': DateTime.now().toIso8601String(),
+        'driverName': auth.user?.name ?? '',
+        'billingMode': _selectedMode,
+        'workName': _workName,
+        'customerName': _custNameCtrl.text.trim().isNotEmpty ? _custNameCtrl.text.trim() : null,
+        'customerVillage': _custVillageCtrl.text.trim().isNotEmpty ? _custVillageCtrl.text.trim() : null,
+        'customerMobile': _custMobileCtrl.text.trim().isNotEmpty ? _custMobileCtrl.text.trim() : null,
+        'rate': agreed ?? maxRate,
+        'maxRate': maxRate,
+        'startTime': nowIso,
+        'status': 'running',
+        'workSlots': [
+          {'type': 'work', 'startTime': nowIso},
+        ],
       };
-      await StorageService.saveActiveDriverTimer(offlineTimer);
+      await data.setActiveTimerLocal(TimerModel.fromJson(offlineTimer));
       await VoiceService.speak('${s.workStartedAudio} ऑफलाइन सेव किया गया।', language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -87,7 +87,10 @@ class _DriverShellState extends State<DriverShell> {
         body: SafeArea(
           top: false,
           bottom: false,
-          child: screens[_index],
+          child: IndexedStack(
+            index: _index,
+            children: screens,
+          ),
         ),
         bottomNavigationBar: Container(
           decoration: const BoxDecoration(

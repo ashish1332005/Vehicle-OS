@@ -16,7 +16,7 @@ const expenseSchema = z.object({
   vehicleId: z.string().nullable().optional(),
   driverId: z.string().nullable().optional(),
   amount: z.number().positive(),
-  paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+  paymentMode: z.enum(['cash', 'bank', 'upi', 'credit']).default('cash'),
   fuelLitres: z.number().positive().nullable().optional(),
   meterReadingHours: z.number().min(0).nullable().optional(),
   meterReadingKm: z.number().min(0).nullable().optional(),

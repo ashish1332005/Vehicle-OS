@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../../core/widgets/language_switcher.dart';
@@ -39,9 +41,10 @@ class AdminShell extends StatefulWidget {
   State<AdminShell> createState() => _AdminShellState();
 }
 
-class _AdminShellState extends State<AdminShell> {
+class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  Timer? _notifPoller;
 
   // Mobile bottom navigation maps to the 4 most important daily modules + "More" drawer
   static const List<int> _bottomScreenIndices = [0, 1, 3, 9];
@@ -49,9 +52,30 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       context.read<AppDataProvider>().loadAll();
+      await NotificationService.init();
+      await NotificationService.pollAdminNotifications();
     });
+    _notifPoller = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) NotificationService.pollAdminNotifications();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifPoller?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      NotificationService.pollAdminNotifications();
+    }
   }
 
   void _navigate(int index) {

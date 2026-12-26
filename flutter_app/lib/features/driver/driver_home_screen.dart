@@ -7,6 +7,7 @@ import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
 import '../../core/services/location_service.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
@@ -14,6 +15,7 @@ import '../../core/widgets/app_card.dart';
 import '../../core/widgets/status_badge.dart';
 import '../../models/timer_model.dart';
 import '../../models/vehicle_model.dart';
+import 'driver_bill_settlement_screen.dart';
 import 'start_work_wizard_screen.dart';
 
 /// Clean, Calm, Real-Time Driver Home Screen:
@@ -28,45 +30,141 @@ class DriverHomeScreen extends StatefulWidget {
   State<DriverHomeScreen> createState() => _DriverHomeScreenState();
 }
 
-class _DriverHomeScreenState extends State<DriverHomeScreen> {
+class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBindingObserver {
   Timer? _ticker;
   Timer? _gpsPingTicker;
   DateTime _now = DateTime.now();
   bool _busy = false;
   bool _isOnline = true;
   int _offlinePending = 0;
+  GpsStatus _gpsStatus = GpsStatus.ok;
+  DateTime? _lastGpsPingAt;
+  bool _gpsPinging = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkOffline();
+    NotificationService.onDriverAction = _handleNotificationAction;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await NotificationService.init();
+      await context.read<AppDataProvider>().restoreCachedActiveTimer();
+      await _checkGpsStatus();
+      await _syncBackgroundGpsAndBanner();
+      await _sendLiveGpsPing();
+    });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
-    _gpsPingTicker = Timer.periodic(const Duration(seconds: 30), (_) => _sendLiveGpsPing());
+    _gpsPingTicker = Timer.periodic(const Duration(seconds: 15), (_) => _sendLiveGpsPing());
   }
 
   @override
   void dispose() {
+    if (NotificationService.onDriverAction == _handleNotificationAction) {
+      NotificationService.onDriverAction = null;
+    }
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _gpsPingTicker?.cancel();
     super.dispose();
   }
 
-  Future<void> _sendLiveGpsPing() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _checkGpsStatus();
+      context.read<AppDataProvider>().loadTimers().then((_) => _syncBackgroundGpsAndBanner()).catchError((_) {});
+      _sendLiveGpsPing();
+    }
+  }
+
+  void _handleNotificationAction(String actionId, String? timerId) {
+    if (!mounted || _busy) return;
+    final data = context.read<AppDataProvider>();
+    final driverId = context.read<AuthProvider>().user?.driverId;
+    final active = _myActiveTimer(data, driverId);
+    if (active == null) return;
+    if (actionId == 'toggle_break') {
+      if (active.isPaused) {
+        _handleResume(active);
+      } else {
+        _handlePause(active);
+      }
+    } else if (actionId == 'stop_work') {
+      _handleStop(active);
+    }
+  }
+
+  Future<void> _sendCoordsThrottled(String timerId, double lat, double lng) async {
+    final now = DateTime.now();
+    if (_lastGpsPingAt != null && now.difference(_lastGpsPingAt!).inSeconds < 10) return;
+    try {
+      await ApiClient.patch('/timers/$timerId/location', body: {'lat': lat, 'lng': lng});
+      if (mounted) {
+        setState(() {
+          _lastGpsPingAt = DateTime.now();
+          _isOnline = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _syncBackgroundGpsAndBanner() async {
     if (!mounted) return;
     final data = context.read<AppDataProvider>();
     final driverId = context.read<AuthProvider>().user?.driverId;
     final active = _myActiveTimer(data, driverId);
-    if (active == null || !active.isRunning) return;
-    final coords = await LocationService.getCurrentCoords();
-    if (coords == null) return;
+    if (active != null && active.isActive && !active.id.startsWith('offline_')) {
+      await NotificationService.showDriverWorkBanner(active);
+      await LocationService.startBackgroundTracking(
+        timerId: active.id,
+        vehicleName: active.vehicleName,
+        onPosition: (lat, lng) => _sendCoordsThrottled(active.id, lat, lng),
+      );
+    } else {
+      await LocationService.stopBackgroundTracking();
+      await NotificationService.clearDriverWorkBanner();
+    }
+  }
+
+  Future<void> _checkGpsStatus() async {
+    final st = await LocationService.checkStatus(requestIfDenied: false);
+    if (mounted) setState(() => _gpsStatus = st);
+  }
+
+  Future<void> _sendLiveGpsPing() async {
+    if (!mounted || _gpsPinging) return;
+    final data = context.read<AppDataProvider>();
+    final driverId = context.read<AuthProvider>().user?.driverId;
+    final active = _myActiveTimer(data, driverId);
+    if (active == null || !active.isActive || active.id.startsWith('offline_')) return;
+
+    _gpsPinging = true;
     try {
+      final status = await LocationService.checkStatus(requestIfDenied: false);
+      if (mounted) setState(() => _gpsStatus = status);
+      if (status != GpsStatus.ok) return;
+
+      final coords = await LocationService.getCurrentCoords(requestPermission: false);
+      if (coords == null) return;
       await ApiClient.patch('/timers/${active.id}/location', body: {
         'lat': coords['lat'],
         'lng': coords['lng'],
       });
-    } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _lastGpsPingAt = DateTime.now();
+          _isOnline = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isOnline = false);
+    } finally {
+      _gpsPinging = false;
+    }
   }
 
   Future<void> _checkOffline() async {
@@ -76,12 +174,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   TimerModel? _myActiveTimer(AppDataProvider data, String? driverId) {
     final running = data.runningTimers;
-    if (running.isEmpty) return null;
-    if (driverId != null && driverId.isNotEmpty) {
-      final matches = running.where((t) => t.driverId == driverId);
-      return matches.isEmpty ? null : matches.first;
+    if (running.isNotEmpty) {
+      if (driverId != null && driverId.isNotEmpty) {
+        final matches = running.where((t) => t.driverId == driverId);
+        if (matches.isNotEmpty) return matches.first;
+      } else {
+        return running.first;
+      }
     }
-    return running.first;
+    final cached = data.cachedActiveTimer;
+    if (cached != null && cached.isActive) {
+      if (driverId == null || driverId.isEmpty || cached.driverId == driverId) {
+        return cached;
+      }
+    }
+    return null;
   }
 
   String _formatDuration(Duration d) {
@@ -147,6 +254,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     if (started == true && mounted) {
       await data.loadForDriver();
       await _checkOffline();
+      await _checkGpsStatus();
+      await _syncBackgroundGpsAndBanner();
+      _sendLiveGpsPing();
     }
   }
 
@@ -155,8 +265,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final data = context.read<AppDataProvider>();
     setState(() => _busy = true);
     try {
-      await ApiClient.post('/timers/${active.id}/pause');
-      await data.loadTimers();
+      final res = await ApiClient.post('/timers/${active.id}/pause');
+      final updated = res['data'] as Map?;
+      if (updated != null) {
+        await data.setActiveTimerLocal(TimerModel.fromJson(Map<String, dynamic>.from(updated)));
+      }
+      try {
+        await data.loadTimers();
+      } catch (_) {}
+      await _syncBackgroundGpsAndBanner();
       await VoiceService.speak('ब्रेक शुरू हो गया है। काम का समय रुक गया है।', language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -179,8 +296,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final data = context.read<AppDataProvider>();
     setState(() => _busy = true);
     try {
-      await ApiClient.post('/timers/${active.id}/resume');
-      await data.loadTimers();
+      final res = await ApiClient.post('/timers/${active.id}/resume');
+      final updated = res['data'] as Map?;
+      if (updated != null) {
+        await data.setActiveTimerLocal(TimerModel.fromJson(Map<String, dynamic>.from(updated)));
+      }
+      try {
+        await data.loadTimers();
+      } catch (_) {}
+      await _syncBackgroundGpsAndBanner();
       await VoiceService.speak('ब्रेक खत्म — काम फिर से शुरू हो गया है।', language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -227,60 +351,37 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();
-    final stopTimeIso = DateTime.now().toIso8601String();
     try {
-      await ApiClient.post('/timers/${active.id}/stop', body: {
+      final res = await ApiClient.post('/timers/${active.id}/stop', body: {
         'autoCreateRent': true,
         if (coords != null) 'endLat': coords['lat'],
         if (coords != null) 'endLng': coords['lng'],
       });
+      final stoppedMap = res['data'] as Map?;
+      final stoppedTimer = stoppedMap != null
+          ? TimerModel.fromJson(Map<String, dynamic>.from(stoppedMap))
+          : active;
+      final billPreview = res['billPreview'] is Map
+          ? Map<String, dynamic>.from(res['billPreview'] as Map)
+          : null;
+
+      await LocationService.stopBackgroundTracking();
+      await NotificationService.clearDriverWorkBanner();
+      await data.setActiveTimerLocal(null);
       await data.loadForDriver();
-      await VoiceService.speak(s.workCompletedAudio, language: auth.language);
+      await VoiceService.speak('काम पूरा हो गया। अब ग्राहक का बिल और पेमेंट दर्ज करें।', language: auth.language);
       if (mounted) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.check_circle, color: AppColors.success, size: 78),
-                const SizedBox(height: 10),
-                Text(
-                  s.workCompletedTitle,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'शुरू: ${_formatIstTime(active.startTime)}  →  बंद: ${_formatIstTime(stopTimeIso)}',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'कुल काम: ${_formatDuration(workedBeforeStop)}',
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
-                ),
-                if (breakBeforeStop.inMinutes > 0)
-                  Text(
-                    'ब्रेक समय: ${breakBeforeStop.inMinutes} मिनट (बिल में नहीं)',
-                    style: const TextStyle(fontSize: 13, color: AppColors.warning, fontWeight: FontWeight.w700),
-                  ),
-              ],
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DriverBillSettlementScreen(
+              timerId: active.id,
+              initialTimer: stoppedTimer,
+              initialBillPreview: billPreview,
             ),
-            actions: [
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(double.infinity, 52),
-                ),
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('ठीक है', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              ),
-            ],
           ),
         );
+        if (mounted) await data.loadForDriver();
       }
     } catch (e) {
       if (mounted) {
@@ -332,6 +433,43 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         children: [
+          // Red GPS Warning Banner whenever GPS/Location is OFF or denied
+          if (_gpsStatus != GpsStatus.ok) ...[
+            AppCard(
+              color: AppColors.dangerLight,
+              borderColor: AppColors.danger,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.location_off, color: AppColors.danger, size: 28),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'GPS / लोकेशन बंद है — मालिक को लाइव लोकेशन नहीं दिख रही',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.danger),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.danger,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () async {
+                      await LocationService.ensureEnabledOrOpenSettings();
+                      await _checkGpsStatus();
+                      await _sendLiveGpsPing();
+                    },
+                    child: const Text('चालू करें', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+
           // Top Identity Card + Live Current Time + Audio Help
           AppCard(
             color: isActive ? (isPaused ? AppColors.warningLight : AppColors.successLight) : AppColors.card,
@@ -459,6 +597,32 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                       Text(
                         'ग्राहक: $custLabel',
                         style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _lastGpsPingAt != null
+                              ? AppColors.success.withValues(alpha: 0.2)
+                              : AppColors.primary.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _lastGpsPingAt != null ? AppColors.success : AppColors.primary,
+                            width: 1,
+                          ),
+                        ),
+                        child: Text(
+                          _lastGpsPingAt != null
+                              ? '🟢 GPS लाइव • ${_now.difference(_lastGpsPingAt!).inSeconds}s पहले'
+                              : (_gpsStatus == GpsStatus.ok
+                                  ? '🟡 GPS लोकेशन भेज रहा है...'
+                                  : '🔴 GPS बंद है'),
+                          style: TextStyle(
+                            color: _lastGpsPingAt != null ? AppColors.successLight : AppColors.primary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 6),
                       const Text('असली काम का समय', style: TextStyle(color: Colors.white54, fontSize: 12)),

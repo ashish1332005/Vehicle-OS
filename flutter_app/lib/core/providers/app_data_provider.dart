@@ -8,6 +8,7 @@ import '../../models/rent_model.dart';
 import '../../models/timer_model.dart';
 import '../../models/vehicle_model.dart';
 import '../services/api_client.dart';
+import '../services/storage_service.dart';
 
 class AppDataProvider extends ChangeNotifier {
   bool loading = false;
@@ -22,10 +23,29 @@ class AppDataProvider extends ChangeNotifier {
   List<ExpenseModel> expenses = [];
   List<Map<String, dynamic>> expenseCategories = [];
   List<TimerModel> timers = [];
+  TimerModel? cachedActiveTimer;
   List<CreditPartModel> creditParts = [];
+  List<Map<String, dynamic>> suppliers = [];
 
   List<TimerModel> get runningTimers => timers.where((t) => t.isActive).toList();
   List<CreditPartModel> get pendingCreditParts => creditParts.where((c) => c.isPending).toList();
+
+  Future<void> restoreCachedActiveTimer() async {
+    try {
+      final raw = await StorageService.getActiveDriverTimer();
+      if (raw != null) {
+        final parsed = TimerModel.fromJson(raw);
+        cachedActiveTimer = parsed.isActive ? parsed : null;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setActiveTimerLocal(TimerModel? timer) async {
+    cachedActiveTimer = (timer != null && timer.isActive) ? timer : null;
+    await StorageService.saveActiveDriverTimer(cachedActiveTimer?.toJson());
+    notifyListeners();
+  }
 
   Future<void> loadAll() async {
     loading = true;
@@ -48,6 +68,7 @@ class AppDataProvider extends ChangeNotifier {
         loadRent(notify: false),
         loadExpenses(notify: false),
         loadCreditParts(notify: false),
+        loadSuppliers(notify: false).catchError((_) {}),
       ]);
     } catch (e) {
       error = e.toString();
@@ -57,23 +78,52 @@ class AppDataProvider extends ChangeNotifier {
     }
   }
 
-  /// Lightweight loader for Driver App — loads ONLY what Driver needs (3x faster startup!)
+  /// Lightweight, fault-isolated loader for Driver App:
+  /// Restores cached active timer FIRST so running work never disappears!
   Future<void> loadForDriver() async {
     loading = true;
     error = null;
+    await restoreCachedActiveTimer();
     notifyListeners();
-    try {
-      await Future.wait([
-        loadVehicles(notify: false),
-        loadTimers(notify: false),
-        loadParties(notify: false),
-      ]);
-    } catch (e) {
-      error = e.toString();
-    } finally {
-      loading = false;
-      notifyListeners();
+
+    bool vehiclesOk = false;
+    bool timersOk = false;
+    String? lastErr;
+
+    await Future.wait([
+      () async {
+        try {
+          await loadVehicles(notify: false);
+          vehiclesOk = true;
+        } catch (e) {
+          lastErr = e.toString();
+        }
+      }(),
+      () async {
+        try {
+          await loadTimers(notify: false);
+          timersOk = true;
+        } catch (e) {
+          lastErr = e.toString();
+        }
+      }(),
+      () async {
+        try {
+          await loadParties(notify: false);
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          await loadSuppliers(notify: false);
+        } catch (_) {}
+      }(),
+    ]);
+
+    if (!vehiclesOk && !timersOk) {
+      error = lastErr;
     }
+    loading = false;
+    notifyListeners();
   }
 
   Future<void> loadDashboard({bool notify = true}) async {
@@ -140,6 +190,22 @@ class AppDataProvider extends ChangeNotifier {
     final res = await ApiClient.get('/timers');
     timers = (res['data'] as List<dynamic>? ?? [])
         .map((e) => TimerModel.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    final activeMatches = timers.where((t) => t.isActive);
+    if (activeMatches.isNotEmpty) {
+      cachedActiveTimer = activeMatches.first;
+      await StorageService.saveActiveDriverTimer(cachedActiveTimer!.toJson());
+    } else if (cachedActiveTimer == null || !cachedActiveTimer!.id.startsWith('offline_')) {
+      cachedActiveTimer = null;
+      await StorageService.saveActiveDriverTimer(null);
+    }
+    if (notify) notifyListeners();
+  }
+
+  Future<void> loadSuppliers({bool notify = true}) async {
+    final res = await ApiClient.get('/suppliers');
+    suppliers = (res['data'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     if (notify) notifyListeners();
   }

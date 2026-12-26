@@ -143,6 +143,9 @@ const rentEntrySchema = new Schema(
   },
   { timestamps: true }
 );
+rentEntrySchema.index({ partyId: 1, date: -1 });
+rentEntrySchema.index({ driverId: 1, date: -1 });
+rentEntrySchema.index({ vehicleId: 1, date: -1 });
 
 const expenseSchema = new Schema(
   {
@@ -152,7 +155,7 @@ const expenseSchema = new Schema(
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     amount: { type: Number, required: true },
-    paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
+    paymentMode: { type: String, enum: ['cash', 'bank', 'upi', 'credit'], default: 'cash' },
     fuelLitres: Number,
     meterReadingHours: Number,
     meterReadingKm: Number,
@@ -163,6 +166,8 @@ const expenseSchema = new Schema(
   },
   { timestamps: true }
 );
+expenseSchema.index({ vehicleId: 1, date: -1 });
+expenseSchema.index({ driverId: 1, date: -1 });
 
 const paymentSchema = new Schema(
   {
@@ -177,6 +182,7 @@ const paymentSchema = new Schema(
   },
   { timestamps: true }
 );
+paymentSchema.index({ partyId: 1, date: -1 });
 
 const attendanceSchema = new Schema(
   {
@@ -270,6 +276,15 @@ const timerSessionSchema = new Schema(
     isLowerRate: { type: Boolean, default: false },
     discountAmount: { type: Number, default: 0 },
     meterPhotoUrl: String,
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'paid_cash', 'paid_online', 'partial', 'due'],
+      default: 'unpaid',
+    },
+    paidAmount: { type: Number, default: 0 },
+    paidMode: { type: String, enum: ['cash', 'upi', 'bank', null], default: null },
+    settledAt: String,
+    rentEntryId: { type: Schema.Types.ObjectId, ref: 'RentEntry', default: null },
     startLat: Number,
     startLng: Number,
     endLat: Number,
@@ -292,16 +307,27 @@ const timerSessionSchema = new Schema(
   },
   { timestamps: true }
 );
+timerSessionSchema.index({ driverId: 1, startTime: -1 });
+timerSessionSchema.index({ status: 1, createdAt: -1 });
 
 const creditPartSchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
-    date: { type: String, required: true },
+    date: { type: String, required: true, index: true },
+    supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', default: null, index: true },
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     shopName: { type: String, required: true },
+    categoryKey: { type: String, default: 'spare_parts' },
     itemDescription: { type: String, required: true },
     quantity: String,
+    qtyNumber: { type: Number, default: 1 },
+    fuelLitres: Number,
+    unitRate: Number,
+    billPhotoUrl: String,
+    isCashPurchase: { type: Boolean, default: false },
+    paidNowAmount: { type: Number, default: 0 },
+    expenseId: { type: Schema.Types.ObjectId, ref: 'Expense', default: null },
     status: { type: String, enum: ['pending_bill', 'billed', 'cancelled'], default: 'pending_bill' },
     billedAmount: Number,
     billNo: String,
@@ -311,6 +337,7 @@ const creditPartSchema = new Schema(
   },
   { timestamps: true }
 );
+creditPartSchema.index({ supplierId: 1, date: -1 });
 
 const auditLogSchema = new Schema(
   {
@@ -428,7 +455,7 @@ const trashItemSchema = new Schema(
   {
     entityType: {
       type: String,
-      enum: ['rent', 'expense', 'vehicle', 'party', 'driver', 'payment', 'credit_part', 'timer', 'service', 'cash_handover'],
+      enum: ['rent', 'expense', 'vehicle', 'party', 'driver', 'payment', 'credit_part', 'timer', 'service', 'cash_handover', 'supplier', 'supplier_payment'],
       required: true,
       index: true,
     },
@@ -462,3 +489,41 @@ const vehicleBookingSchema = new Schema(
 );
 
 export const VehicleBooking = mongoose.model('VehicleBooking', vehicleBookingSchema);
+
+const supplierSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    type: {
+      type: String,
+      enum: ['diesel_pump', 'spare_parts', 'tyre', 'mechanic', 'oil_grease', 'other'],
+      default: 'spare_parts',
+      index: true,
+    },
+    ownerName: String,
+    mobile: String,
+    village: String,
+    address: String,
+    openingBalance: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true, index: true },
+    notes: String,
+  },
+  { timestamps: true }
+);
+
+const supplierPaymentSchema = new Schema(
+  {
+    supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', required: true, index: true },
+    date: { type: String, required: true, index: true },
+    amount: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'upi', 'bank'], default: 'cash' },
+    paidByName: String, // e.g. 'सुशीलजी बोरदिया'
+    referenceNo: String,
+    notes: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+supplierPaymentSchema.index({ supplierId: 1, date: -1 });
+
+export const Supplier = mongoose.model('Supplier', supplierSchema);
+export const SupplierPayment = mongoose.model('SupplierPayment', supplierPaymentSchema);

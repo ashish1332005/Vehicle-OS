@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { CreditPart, Expense } from '../models/index.js';
+import { CreditPart, Expense, Supplier, SupplierPayment } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
+import { checkDuplicatePurchase, findOrCreateSupplierByName } from './suppliers.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -15,11 +16,20 @@ router.get(
   '/',
   authenticate,
   asyncHandler(async (req, res) => {
-    const filter = {};
-    if (req.query.status) filter.status = req.query.status;
+    const filter = { status: { $ne: 'cancelled' } };
+    if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
+    if (req.query.supplierId) filter.supplierId = req.query.supplierId;
+    if (req.query.categoryKey) filter.categoryKey = String(req.query.categoryKey);
+    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.query.from || req.query.to) {
+      filter.date = {};
+      if (req.query.from) filter.date.$gte = String(req.query.from);
+      if (req.query.to) filter.date.$lte = String(req.query.to);
+    }
 
     const docs = await CreditPart.find(filter)
+      .populate('supplierId', 'name type')
       .populate('vehicleId', 'name registrationNo')
       .populate('driverId', 'name')
       .sort({ date: -1, createdAt: -1 });
@@ -29,6 +39,9 @@ router.get(
         const cp = doc.toJSON();
         return {
           ...cp,
+          supplierName: cp.supplierId?.name || cp.shopName || null,
+          supplierType: cp.supplierId?.type || null,
+          supplierId: cp.supplierId?.id || cp.supplierId || null,
           vehicleName: cp.vehicleId?.name || null,
           registrationNo: cp.vehicleId?.registrationNo || null,
           vehicleId: cp.vehicleId?.id || cp.vehicleId || null,
@@ -55,44 +68,145 @@ router.post(
     const schema = z.object({
       clientId: z.string().optional(),
       date: z.string().default(todayStr()),
+      supplierId: z.string().nullable().optional(),
       vehicleId: z.string().nullable().optional(),
       driverId: z.string().nullable().optional(),
-      shopName: z.string().min(1),
+      shopName: z.string().optional(),
+      categoryKey: z.string().default('spare_parts'),
       itemDescription: z.string().min(1),
       quantity: z.string().nullable().optional(),
+      qtyNumber: z.number().positive().default(1),
+      fuelLitres: z.number().positive().nullable().optional(),
+      unitRate: z.number().positive().nullable().optional(),
+      billedAmount: z.number().min(0).nullable().optional(),
+      billNo: z.string().nullable().optional(),
+      billPhotoUrl: z.string().nullable().optional(),
+      isCashPurchase: z.boolean().default(false),
+      paidNowAmount: z.number().min(0).default(0),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
       notes: z.string().nullable().optional(),
+      allowDuplicate: z.boolean().default(false),
     });
     const data = schema.parse(req.body);
+
+    let supplier = null;
+    if (data.supplierId) {
+      supplier = await Supplier.findById(data.supplierId);
+      if (!supplier) return res.status(404).json({ success: false, error: 'Supplier not found' });
+    } else if (data.shopName && data.shopName.trim()) {
+      supplier = await findOrCreateSupplierByName(data.shopName.trim(), data.categoryKey);
+    } else {
+      return res.status(400).json({ success: false, error: 'supplierId or shopName is required' });
+    }
+
+    const billedAmount = data.billedAmount != null ? round2(data.billedAmount) : 0;
+    const dup = await checkDuplicatePurchase({
+      supplierId: supplier._id,
+      vehicleId: data.vehicleId || null,
+      billNo: data.billNo,
+      billedAmount,
+      allowDuplicate: data.allowDuplicate,
+    });
+    if (dup) {
+      return res.status(409).json({
+        success: false,
+        code: dup.code,
+        error: dup.message,
+        existing: dup.existing,
+      });
+    }
+
+    const driverId = data.driverId || req.user.driverId || null;
+    const isBilled = billedAmount > 0;
+    const effectivePaidNow = isBilled
+      ? round2(data.isCashPurchase ? billedAmount : Math.min(billedAmount, data.paidNowAmount || 0))
+      : 0;
+
+    let expense = null;
+    let supplierPayment = null;
+
+    if (isBilled) {
+      // ALWAYS create linked Expense with paymentMode: 'credit' so Cashbook never double-counts!
+      expense = await Expense.create({
+        date: data.date,
+        categoryKey: data.categoryKey,
+        vehicleId: data.vehicleId || null,
+        driverId,
+        amount: billedAmount,
+        paymentMode: 'credit',
+        fuelLitres: data.fuelLitres ?? undefined,
+        vendorName: supplier.name,
+        description: `${data.itemDescription.trim()}${data.fuelLitres ? ` (${data.fuelLitres}L)` : ''}${data.notes ? ` - ${data.notes}` : ''}`,
+        billNo: data.billNo || undefined,
+        createdBy: req.user.id,
+      });
+    }
+
     const created = await CreditPart.create({
       clientId: data.clientId || undefined,
       date: data.date,
+      supplierId: supplier._id,
       vehicleId: data.vehicleId || null,
-      driverId: data.driverId || req.user.driverId || null,
-      shopName: data.shopName.trim(),
+      driverId,
+      shopName: supplier.name,
+      categoryKey: data.categoryKey,
       itemDescription: data.itemDescription.trim(),
-      quantity: data.quantity || undefined,
-      status: 'pending_bill',
+      quantity: data.quantity || (data.fuelLitres ? `${data.fuelLitres} L` : undefined),
+      qtyNumber: data.qtyNumber,
+      fuelLitres: data.fuelLitres ?? undefined,
+      unitRate: data.unitRate ?? undefined,
+      billPhotoUrl: data.billPhotoUrl || undefined,
+      isCashPurchase: isBilled && (data.isCashPurchase || effectivePaidNow >= billedAmount),
+      paidNowAmount: effectivePaidNow,
+      expenseId: expense?._id || null,
+      status: isBilled ? 'billed' : 'pending_bill',
+      billedAmount: isBilled ? billedAmount : undefined,
+      billNo: data.billNo || undefined,
+      billedDate: isBilled ? data.date : undefined,
+      paymentMode: effectivePaidNow > 0 ? data.paymentMode : undefined,
       notes: data.notes || undefined,
     });
+
+    if (isBilled && effectivePaidNow > 0) {
+      supplierPayment = await SupplierPayment.create({
+        supplierId: supplier._id,
+        date: data.date,
+        amount: effectivePaidNow,
+        paymentMode: data.paymentMode,
+        paidByName: req.user.name || undefined,
+        referenceNo: data.billNo || undefined,
+        notes: 'खरीदी के समय भुगतान',
+        createdBy: req.user.id,
+      });
+    }
+
     await logAudit({
       user: req.user,
       action: 'CREATE',
       entityType: 'credit_part',
       entityId: created._id,
-      summary: `Credit part taken from ${created.shopName}: ${created.itemDescription} (Amount pending)`,
+      summary: isBilled
+        ? `Bill saved at ${supplier.name}: ${created.itemDescription} — Rs.${billedAmount}`
+        : `Credit part taken from ${supplier.name}: ${created.itemDescription} (Amount pending)`,
       newData: created.toJSON(),
     });
     await pushNotification({
       type: 'credit_part',
-      title: `🔧 उधार सामान — ${created.shopName}`,
-      message: `${created.itemDescription} (बिल राशि बाकी है)`,
+      title: data.categoryKey === 'fuel' ? `⛽ डीज़ल पर्ची — ${supplier.name}` : `🔧 उधार सामान — ${supplier.name}`,
+      message: isBilled
+        ? `${created.itemDescription} — ₹${billedAmount}${data.fuelLitres ? ` (${data.fuelLitres}L)` : ''}`
+        : `${created.itemDescription} (बिल राशि बाकी है)`,
       entityType: 'credit_part',
       entityId: created._id,
     });
     res.status(201).json({
       success: true,
-      message: 'Credit part saved. Owner alert generated for pending bill.',
+      message: isBilled
+        ? 'Bill saved and added to supplier ledger & vehicle expense.'
+        : 'Credit part saved. Owner alert generated for pending bill.',
       data: created.toJSON(),
+      expense: expense ? expense.toJSON() : null,
+      supplierPayment: supplierPayment ? supplierPayment.toJSON() : null,
     });
   })
 );
@@ -113,30 +227,61 @@ router.post(
       billNo: z.string().nullable().optional(),
       billedDate: z.string().default(todayStr()),
       paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
-      categoryKey: z.string().default('spare_parts'),
+      categoryKey: z.string().default(cp.categoryKey || 'spare_parts'),
+      isCashPurchase: z.boolean().default(false),
+      paidNowAmount: z.number().min(0).default(0),
       notes: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
+    const amount = round2(data.amount);
 
+    if (!cp.supplierId) {
+      const supplier = await findOrCreateSupplierByName(cp.shopName, data.categoryKey);
+      cp.supplierId = supplier._id;
+    }
+
+    // ALWAYS create Expense with paymentMode: 'credit' so Cashbook stays consistent with SupplierPayment!
     const expense = await Expense.create({
       date: data.billedDate,
       categoryKey: data.categoryKey,
       vehicleId: cp.vehicleId,
       driverId: cp.driverId,
-      amount: round2(data.amount),
-      paymentMode: data.paymentMode,
+      amount,
+      paymentMode: 'credit',
+      fuelLitres: cp.fuelLitres ?? undefined,
       vendorName: cp.shopName,
       description: `${cp.itemDescription}${cp.quantity ? ` (Qty: ${cp.quantity})` : ''}${data.notes ? ' - ' + data.notes : ''}`,
-      billNo: data.billNo || undefined,
+      billNo: data.billNo || cp.billNo || undefined,
       createdBy: req.user.id,
     });
 
+    const effectivePaidNow = round2(
+      data.isCashPurchase ? amount : Math.min(amount, data.paidNowAmount || 0)
+    );
+    let supplierPayment = null;
+    if (effectivePaidNow > 0) {
+      supplierPayment = await SupplierPayment.create({
+        supplierId: cp.supplierId,
+        date: data.billedDate,
+        amount: effectivePaidNow,
+        paymentMode: data.paymentMode,
+        paidByName: req.user.name || undefined,
+        referenceNo: data.billNo || cp.billNo || undefined,
+        notes: 'बिल मिलाते समय भुगतान',
+        createdBy: req.user.id,
+      });
+    }
+
     const oldData = cp.toJSON();
     cp.status = 'billed';
-    cp.billedAmount = round2(data.amount);
-    cp.billNo = data.billNo || undefined;
+    cp.categoryKey = data.categoryKey;
+    cp.billedAmount = amount;
+    cp.billNo = data.billNo || cp.billNo || undefined;
     cp.billedDate = data.billedDate;
-    cp.paymentMode = data.paymentMode;
+    cp.paymentMode = effectivePaidNow > 0 ? data.paymentMode : undefined;
+    cp.isCashPurchase = data.isCashPurchase || effectivePaidNow >= amount;
+    cp.paidNowAmount = effectivePaidNow;
+    cp.expenseId = expense._id;
     await cp.save();
 
     await logAudit({
@@ -144,12 +289,17 @@ router.post(
       action: 'RECONCILE_BILL',
       entityType: 'credit_part',
       entityId: cp._id,
-      summary: `Reconciled credit part from ${cp.shopName} for Rs.${data.amount} -> added to Expenses`,
+      summary: `Reconciled credit part from ${cp.shopName} for Rs.${amount} -> added to Expenses & Supplier Ledger`,
       oldData,
-      newData: { creditPart: cp.toJSON(), expense: expense.toJSON() },
+      newData: { creditPart: cp.toJSON(), expense: expense.toJSON(), supplierPayment: supplierPayment?.toJSON() || null },
     });
 
-    res.json({ success: true, data: cp.toJSON(), expense: expense.toJSON() });
+    res.json({
+      success: true,
+      data: cp.toJSON(),
+      expense: expense.toJSON(),
+      supplierPayment: supplierPayment ? supplierPayment.toJSON() : null,
+    });
   })
 );
 
@@ -170,6 +320,9 @@ router.delete(
       date: existing.date,
       user: req.user,
     });
+    if (existing.expenseId) {
+      await Expense.findByIdAndDelete(existing.expenseId);
+    }
     await CreditPart.findByIdAndDelete(req.params.id);
     await logAudit({
       user: req.user,

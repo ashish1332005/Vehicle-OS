@@ -362,10 +362,10 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     return `${h}:${String(r).padStart(2, '0')}`;
   };
 
-  // Authentic JCB Yellow Page Background + Black Outer Border
+  // Clean White Print-Ready JCB Bill Page + Crisp Black Outer Border
   const pw = doc.page.width;
   const ph = doc.page.height;
-  doc.rect(0, 0, pw, ph).fill('#FACC15');
+  doc.rect(0, 0, pw, ph).fill('#FFFFFF');
   doc.lineWidth(1.5).rect(22, 22, pw - 44, ph - 44).stroke('#111827');
 
   const x0 = 32;
@@ -410,7 +410,7 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
 
   const cols = [w * 0.27, w * 0.27, w * 0.20, w * 0.26];
   const headers = ['चालू', 'बन्द', 'कुल', 'विवरण'];
-  doc.rect(x0, y, w, 20).fillAndStroke('#EAB308', '#111827');
+  doc.rect(x0, y, w, 20).fillAndStroke('#F3F4F6', '#111827');
   let cx = x0;
   headers.forEach((h, i) => {
     doc.fillColor('#111827').font(fonts.bold).fontSize(9.5).text(h, cx + 4, y + 5, { width: cols[i] - 8, align: 'center' });
@@ -447,7 +447,7 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   }
 
   const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
-  doc.rect(x0, y, w, 22).fillAndStroke('#EAB308', '#111827');
+  doc.rect(x0, y, w, 22).fillAndStroke('#F3F4F6', '#111827');
   doc.fillColor('#111827').font(fonts.bold).fontSize(10).text('टोटल घन्टा (काम)', x0 + 6, y + 6, { width: cols[0] + cols[1] - 10, align: 'right' });
   doc.text(fmtHHMM(workMins), x0 + cols[0] + cols[1] + 4, y + 6, { width: cols[2] - 8, align: 'center' });
   const rate = Number(timer.rate || 0);
@@ -480,3 +480,52 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
 
   doc.end();
 }
+
+export function streamSupplierStatementPdf(res, data) {
+  const { businessName, supplier, summary, timeline, from, to } = data;
+  const periodLabel = from || to ? ` • अवधि: ${from || 'शुरू'} से ${to || 'आज'}` : '';
+  const subtitleParts = [
+    `${supplier.name} (${supplier.type || 'supplier'})`,
+    supplier.village || null,
+    supplier.mobile || null,
+  ].filter(Boolean);
+
+  const { doc, fonts } = setupDoc(
+    res,
+    `supplier-ledger-${String(supplier.name || 'supplier').replace(/[^a-zA-Z0-9\u0900-\u097F_-]/g, '_')}.pdf`,
+    `${businessName} - खाताबही (Supplier Ledger)`,
+    `${subtitleParts.join(' • ')}${periodLabel}`
+  );
+
+  const closing = round2(summary.closingBalance || 0);
+  drawSummaryBox(doc, fonts, [
+    { label: 'प्रारंभिक शेष (Opening)', value: `Rs. ${round2(summary.broughtForward ?? summary.openingBalance ?? 0)}` },
+    { label: 'कुल खरीदी (नामे)', value: `Rs. ${round2(summary.totalDebit || 0)}`, color: '#B45309' },
+    { label: 'कुल भुगतान (जमा)', value: `Rs. ${round2(summary.totalCredit || 0)}`, color: '#16A34A' },
+    {
+      label: 'बाकी देना (Balance)',
+      value: `Rs. ${closing}`,
+      color: closing > 0 ? '#DC2626' : '#16A34A',
+    },
+  ]);
+
+  const rows = (timeline || []).map((item) => [
+    item.date || '-',
+    item.particulars || '-',
+    item.debit > 0 ? `Rs. ${round2(item.debit)}` : '-',
+    item.credit > 0 ? `Rs. ${round2(item.credit)}` : '-',
+    `Rs. ${round2(item.runningBalance || 0)}`,
+  ]);
+
+  drawTable(
+    doc,
+    fonts,
+    ['तिथि', 'विवरण (ड्राइवर • गाड़ी / सामान)', 'नामे (Debit)', 'जमा (Credit)', 'शेष (Balance)'],
+    rows.length ? rows : [['-', 'कोई एंट्री नहीं मिली', '-', '-', `Rs. ${closing}`]],
+    [72, 225, 72, 72, 82]
+  );
+
+  addFooter(doc, fonts);
+  doc.end();
+}
+

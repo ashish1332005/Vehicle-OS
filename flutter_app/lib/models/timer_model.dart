@@ -9,6 +9,8 @@ class TimerModel {
   final String? partyId;
   final String? partyName;
   final String? customerName;
+  final String? customerMobile;
+  final String? partyMobile;
   final String? workName;
   final String? customerVillage;
   final String startTime;
@@ -23,12 +25,19 @@ class TimerModel {
   final double? endReadingHours;
   final String billingMode;
   final double rate;
+  final double? maxRate;
+  final double? agreedRate;
+  final double discountAmount;
+  final String paymentStatus;
+  final double paidAmount;
+  final String? paidMode;
   final String status; // running, paused, completed, billed, cancelled
   final String? location;
   final double? startLat;
   final double? startLng;
   final double? endLat;
   final double? endLng;
+  final String? lastPingAt;
   final String? notes;
 
   TimerModel({
@@ -42,6 +51,8 @@ class TimerModel {
     this.partyId,
     this.partyName,
     this.customerName,
+    this.customerMobile,
+    this.partyMobile,
     this.workName,
     this.customerVillage,
     required this.startTime,
@@ -56,12 +67,19 @@ class TimerModel {
     this.endReadingHours,
     required this.billingMode,
     required this.rate,
+    this.maxRate,
+    this.agreedRate,
+    this.discountAmount = 0,
+    this.paymentStatus = 'unpaid',
+    this.paidAmount = 0,
+    this.paidMode,
     required this.status,
     this.location,
     this.startLat,
     this.startLng,
     this.endLat,
     this.endLng,
+    this.lastPingAt,
     this.notes,
   });
 
@@ -159,6 +177,8 @@ class TimerModel {
       partyId: json['partyId']?.toString(),
       partyName: json['partyName']?.toString(),
       customerName: json['customerName']?.toString(),
+      customerMobile: json['customerMobile']?.toString(),
+      partyMobile: json['partyMobile']?.toString(),
       workName: json['workName']?.toString(),
       customerVillage: json['customerVillage']?.toString(),
       startTime: json['startTime']?.toString() ?? '',
@@ -173,13 +193,65 @@ class TimerModel {
       endReadingHours: (json['endReadingHours'] as num?)?.toDouble(),
       billingMode: json['billingMode']?.toString() ?? 'per_hour',
       rate: (json['rate'] as num?)?.toDouble() ?? 0,
+      maxRate: (json['maxRate'] as num?)?.toDouble(),
+      agreedRate: (json['agreedRate'] as num?)?.toDouble(),
+      discountAmount: (json['discountAmount'] as num?)?.toDouble() ?? 0,
+      paymentStatus: json['paymentStatus']?.toString() ?? 'unpaid',
+      paidAmount: (json['paidAmount'] as num?)?.toDouble() ?? 0,
+      paidMode: json['paidMode']?.toString(),
       status: json['status']?.toString() ?? 'running',
       location: json['location']?.toString(),
       startLat: (json['startLat'] as num?)?.toDouble(),
       startLng: (json['startLng'] as num?)?.toDouble(),
       endLat: (json['endLat'] as num?)?.toDouble(),
       endLng: (json['endLng'] as num?)?.toDouble(),
+      lastPingAt: json['lastPingAt']?.toString(),
       notes: json['notes']?.toString(),
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'serialNo': serialNo,
+      'vehicleId': vehicleId,
+      'vehicleName': vehicleName,
+      'registrationNo': registrationNo,
+      'driverId': driverId,
+      'driverName': driverName,
+      'partyId': partyId,
+      'partyName': partyName,
+      'customerName': customerName,
+      'customerMobile': customerMobile,
+      'partyMobile': partyMobile,
+      'workName': workName,
+      'customerVillage': customerVillage,
+      'startTime': startTime,
+      'endTime': endTime,
+      'workSlots': workSlots,
+      'durationMinutes': durationMinutes,
+      'totalWorkMinutes': totalWorkMinutes,
+      'totalBreakMinutes': totalBreakMinutes,
+      'durationHours': durationHours,
+      'tripsCount': tripsCount,
+      'startReadingHours': startReadingHours,
+      'endReadingHours': endReadingHours,
+      'billingMode': billingMode,
+      'rate': rate,
+      'maxRate': maxRate,
+      'agreedRate': agreedRate,
+      'discountAmount': discountAmount,
+      'paymentStatus': paymentStatus,
+      'paidAmount': paidAmount,
+      'paidMode': paidMode,
+      'status': status,
+      'location': location,
+      'startLat': startLat,
+      'startLng': startLng,
+      'endLat': endLat,
+      'endLng': endLng,
+      'lastPingAt': lastPingAt,
+      'notes': notes,
+    };
   }
 }

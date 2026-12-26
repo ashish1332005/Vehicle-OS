@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/services/api_client.dart';
@@ -10,11 +11,12 @@ import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 
-/// Live Fleet Map (OpenStreetMap) with:
-/// - 20s live auto-refresh of every driver's GPS pin
-/// - Full route Polyline trail showing everywhere the driver went
-/// - Automatic Stop markers (where driver stayed >= 3 minutes)
-/// - Distance (km), Call Driver, and Google Maps link
+/// Clean, Zero-Confusion Live Fleet Map (OpenStreetMap):
+/// - Top 1-tap Filter Strip: सभी | 🟢 चालू | 🟡 ब्रेक | 🔄 रिफ्रेश
+/// - Vehicle Number Labels (1410, 2011) directly on every map marker!
+/// - Tap any vehicle -> Map stays FULL & visible with route line + stops; compact bar at bottom
+///   shows distance, driver, Call, Google Maps, and on-demand Stop List!
+/// - 15s live auto-refresh for both pins AND active running/paused route polyline + IST timestamps.
 class FleetMapScreen extends StatefulWidget {
   const FleetMapScreen({super.key});
 
@@ -27,6 +29,7 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
   Timer? _autoRefresh;
   List<Map<String, dynamic>> _pins = [];
   Map<String, dynamic>? _activeRoute;
+  String _filter = 'all'; // all | running | paused
   bool _loading = true;
   bool _loadingRoute = false;
 
@@ -34,8 +37,13 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
   void initState() {
     super.initState();
     _load();
-    _autoRefresh = Timer.periodic(const Duration(seconds: 20), (_) {
-      if (mounted && _activeRoute == null) _load(silent: true);
+    _autoRefresh = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted) return;
+      _load(silent: true);
+      final st = _activeRoute?['status']?.toString();
+      if (_activeRoute != null && (st == 'running' || st == 'paused')) {
+        _refreshActiveRoute();
+      }
     });
   }
 
@@ -43,6 +51,33 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
   void dispose() {
     _autoRefresh?.cancel();
     super.dispose();
+  }
+
+  String _shortVehLabel(Map<String, dynamic> p) {
+    final reg = p['registrationNo']?.toString().trim() ?? '';
+    final m = RegExp(r'(\d{4})\s*$').firstMatch(reg);
+    if (m != null) return m.group(1)!;
+    final name = p['vehicleName']?.toString().trim() ?? 'JCB';
+    return name.length > 8 ? name.substring(0, 8) : name;
+  }
+
+  String _formatIstTime(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '-';
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('hh:mm a').format(ist);
+  }
+
+  String _formatLastSeen(String? iso) {
+    if (iso == null || iso.isEmpty) return '-';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '-';
+    final diff = DateTime.now().difference(dt.toLocal());
+    if (diff.inSeconds < 10) return 'अभी';
+    if (diff.inSeconds < 60) return '${diff.inSeconds}s पहले';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} मि पहले';
+    return _formatIstTime(iso);
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -57,6 +92,18 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
+  Future<void> _refreshActiveRoute() async {
+    final timerId = _activeRoute?['timerId']?.toString();
+    if (timerId == null || timerId.isEmpty) return;
+    try {
+      final res = await ApiClient.get('/timers/$timerId/route');
+      final route = Map<String, dynamic>.from(res['data'] as Map);
+      if (mounted && _activeRoute?['timerId']?.toString() == timerId) {
+        setState(() => _activeRoute = route);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _openRoute(Map<String, dynamic> p) async {
     final timerId = p['timerId']?.toString();
     if (timerId == null || timerId.isEmpty) return;
@@ -67,10 +114,9 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
       setState(() => _activeRoute = route);
       final pts = (route['points'] as List<dynamic>? ?? []);
       if (pts.isNotEmpty) {
-        final first = Map<String, dynamic>.from(pts.last as Map);
-        _mapCtrl.move(LatLng((first['lat'] as num).toDouble(), (first['lng'] as num).toDouble()), 14);
+        final last = Map<String, dynamic>.from(pts.last as Map);
+        _mapCtrl.move(LatLng((last['lat'] as num).toDouble(), (last['lng'] as num).toDouble()), 14);
       }
-      if (mounted) _showRouteSheet(route);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -82,62 +128,41 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
     }
   }
 
-  void _showRouteSheet(Map<String, dynamic> r) {
-    final mobile = r['driverMobile']?.toString();
-    final isRunning = r['status'] == 'running';
+  void _showStopsSheet(Map<String, dynamic> r) {
     final stops = (r['stops'] as List<dynamic>? ?? []);
-    final pts = (r['points'] as List<dynamic>? ?? []);
-    final lastPt = pts.isNotEmpty ? Map<String, dynamic>.from(pts.last as Map) : null;
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${r['vehicleName']} (${r['registrationNo'] ?? ''})',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  isRunning ? StatusBadge.success('LIVE') : StatusBadge.info('DONE'),
-                ],
+              Text(
+                '${r['vehicleName']} — कहाँ-कहाँ रुके (${stops.length})',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'ड्राइवर: ${r['driverName'] ?? '-'} • दूरी: ${r['distanceKm'] ?? 0} km • GPS Points: ${r['pointsCount'] ?? 0}',
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
               ),
               const Divider(height: 18),
-              Text('ड्राइवर: ${r['driverName'] ?? '-'}  •  पार्टी: ${r['partyName'] ?? '-'}',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('दूरी: ${r['distanceKm'] ?? 0} km',
-                      style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primaryDark)),
-                  Text('GPS Points: ${r['pointsCount'] ?? 0}'),
-                  Text('रुके: ${stops.length} बार',
-                      style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger)),
-                ],
-              ),
-              if (stops.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('कहाँ-कहाँ रुके (Stops >= 3 min):',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                const SizedBox(height: 6),
+              if (stops.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text('3 मिनट या उससे ज़्यादा का कोई स्टॉप नहीं मिला।'),
+                )
+              else
                 ...stops.map((raw) {
                   final s = Map<String, dynamic>.from(raw as Map);
-                  final from = s['from']?.toString() ?? '';
-                  final timeStr = from.length >= 16 ? from.substring(11, 16) : '';
+                  final fromIst = _formatIstTime(s['from']?.toString());
+                  final toIst = _formatIstTime(s['to']?.toString());
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
                       onTap: () => launchUrl(
                         Uri.parse('https://www.google.com/maps?q=${s['lat']},${s['lng']}'),
@@ -145,44 +170,21 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.pause_circle_filled, color: AppColors.warning, size: 20),
+                          const Icon(Icons.pause_circle_filled, color: AppColors.warning, size: 22),
                           const SizedBox(width: 8),
-                          Expanded(child: Text('$timeStr बजे — ${s['minutes']} मिनट रुके')),
-                          const Text('Map →', style: TextStyle(color: AppColors.primaryDark, fontWeight: FontWeight.w700)),
+                          Expanded(
+                            child: Text(
+                              '$fromIst – $toIst • ${s['minutes']} मिनट रुके',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const Text('Google Maps →',
+                              style: TextStyle(color: AppColors.primaryDark, fontWeight: FontWeight.w800, fontSize: 12)),
                         ],
                       ),
                     ),
                   );
                 }),
-              ],
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  if (mobile != null && mobile.isNotEmpty) ...[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-                        icon: const Icon(Icons.call, color: AppColors.success),
-                        label: const Text('कॉल'),
-                        onPressed: () => launchUrl(Uri.parse('tel:$mobile')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (lastPt != null)
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(minimumSize: const Size(0, 48)),
-                        icon: const Icon(Icons.navigation),
-                        label: const Text('Google Maps'),
-                        onPressed: () => launchUrl(
-                          Uri.parse('https://www.google.com/maps?q=${lastPt['lat']},${lastPt['lng']}'),
-                          mode: LaunchMode.externalApplication,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
             ],
           ),
         ),
@@ -197,14 +199,21 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
     if (_pins.isEmpty) {
       return EmptyState(
         icon: Icons.map_outlined,
-        message: 'अभी कोई GPS लोकेशन नहीं मिली।\nड्राइवर जब START / STOP दबाएगा तब वाहन व पूरा रूट यहाँ दिखेगा।',
+        message: 'अभी कोई GPS लोकेशन नहीं मिली।\nड्राइवर जब START दबाएगा तब वाहन व पूरा रूट यहाँ दिखेगा।',
         actionLabel: 'रिफ्रेश',
         onAction: _load,
       );
     }
 
-    final firstLat = (_pins.first['lat'] as num).toDouble();
-    final firstLng = (_pins.first['lng'] as num).toDouble();
+    final runningCount = _pins.where((p) => p['status'] == 'running').length;
+    final pausedCount = _pins.where((p) => p['status'] == 'paused').length;
+    final filteredPins = _filter == 'all'
+        ? _pins
+        : _pins.where((p) => p['status'] == _filter).toList();
+
+    final centerPin = filteredPins.isNotEmpty ? filteredPins.first : _pins.first;
+    final firstLat = (centerPin['lat'] as num).toDouble();
+    final firstLng = (centerPin['lng'] as num).toDouble();
 
     final routePoints = (_activeRoute?['points'] as List<dynamic>? ?? [])
         .map((e) {
@@ -219,30 +228,40 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
 
     return Column(
       children: [
-        if (_activeRoute != null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            color: AppColors.primaryLight,
-            child: Row(
-              children: [
-                const Icon(Icons.route, color: AppColors.darkNavy, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'रूट: ${_activeRoute!['vehicleName']} (${_activeRoute!['distanceKm']} km, ${routeStops.length} stops)',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+        // Top 1-Tap Filter Strip (Zero Confusion!)
+        Container(
+          color: AppColors.card,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _filterPill('सभी (${_pins.length})', 'all'),
+                      _filterPill('🟢 चालू ($runningCount)', 'running'),
+                      _filterPill('🟡 ब्रेक ($pausedCount)', 'paused'),
+                    ],
                   ),
                 ),
-                TextButton(
-                  onPressed: () => setState(() => _activeRoute = null),
-                  child: const Text('सभी वाहन'),
-                ),
-              ],
-            ),
+              ),
+              IconButton(
+                tooltip: 'रिफ्रेश',
+                icon: const Icon(Icons.refresh, color: AppColors.darkNavy),
+                onPressed: () {
+                  _load();
+                  if (_activeRoute != null) _refreshActiveRoute();
+                },
+              ),
+            ],
           ),
-        if (_loadingRoute) const LinearProgressIndicator(),
+        ),
+        if (_loadingRoute) const LinearProgressIndicator(minHeight: 3),
+
+        // Main Map (Expanded bigger when viewing a route!)
         Expanded(
-          flex: 3,
+          flex: _activeRoute != null ? 5 : 3,
           child: FlutterMap(
             mapController: _mapCtrl,
             options: MapOptions(
@@ -267,27 +286,46 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
               MarkerLayer(
                 markers: [
                   if (_activeRoute == null)
-                    ..._pins.map((p) {
+                    ...filteredPins.map((p) {
                       final lat = (p['lat'] as num).toDouble();
                       final lng = (p['lng'] as num).toDouble();
-                      final isRunning = p['status'] == 'running';
+                      final st = p['status']?.toString() ?? '';
+                      final isRunning = st == 'running';
+                      final isPaused = st == 'paused';
+                      final bgColor = isRunning
+                          ? AppColors.success
+                          : isPaused
+                              ? AppColors.warning
+                              : AppColors.darkNavy;
                       return Marker(
                         point: LatLng(lat, lng),
-                        width: 48,
-                        height: 48,
+                        width: 78,
+                        height: 54,
                         child: GestureDetector(
                           onTap: () => _openRoute(p),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: isRunning ? AppColors.success : AppColors.primary,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 3),
-                            ),
-                            child: Icon(
-                              Icons.agriculture,
-                              color: isRunning ? Colors.white : AppColors.darkNavy,
-                              size: 22,
-                            ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: bgColor,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.white, width: 1.5),
+                                ),
+                                child: Text(
+                                  _shortVehLabel(p),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.location_on, color: bgColor, size: 22),
+                            ],
                           ),
                         ),
                       );
@@ -297,19 +335,19 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
                       point: routePoints.first,
                       width: 36,
                       height: 36,
-                      child: const Icon(Icons.play_circle_fill, color: AppColors.success, size: 32),
+                      child: const Icon(Icons.play_circle_filled, color: AppColors.success, size: 32),
                     ),
                   if (routePoints.length >= 2)
                     Marker(
                       point: routePoints.last,
-                      width: 36,
-                      height: 36,
-                      child: const Icon(Icons.location_on, color: AppColors.danger, size: 34),
+                      width: 38,
+                      height: 38,
+                      child: const Icon(Icons.location_on, color: AppColors.danger, size: 36),
                     ),
                   ...routeStops.map((s) => Marker(
                         point: LatLng((s['lat'] as num).toDouble(), (s['lng'] as num).toDouble()),
-                        width: 32,
-                        height: 32,
+                        width: 34,
+                        height: 34,
                         child: const Icon(Icons.pause_circle_filled, color: AppColors.warning, size: 28),
                       )),
                 ],
@@ -317,46 +355,195 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
             ],
           ),
         ),
-        Expanded(
-          flex: 2,
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: _pins.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (ctx, i) {
-                final p = _pins[i];
-                final isRunning = p['status'] == 'running';
-                return AppCard(
-                  padding: const EdgeInsets.all(12),
-                  onTap: () => _openRoute(p),
-                  child: Row(
-                    children: [
-                      Icon(Icons.route, color: isRunning ? AppColors.success : AppColors.darkNavy, size: 26),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${p['vehicleName']} (${p['registrationNo'] ?? ''})',
-                                style: const TextStyle(fontWeight: FontWeight.w800)),
-                            Text(
-                              '${p['driverName'] ?? '-'} • ${p['pointsCount'] ?? 0} GPS points',
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                            ),
-                          ],
+
+        // Bottom Area: Non-blocking Compact Route Strip OR Vehicle List
+        if (_activeRoute != null)
+          _buildCompactRouteBar(_activeRoute!, routeStops, routePoints)
+        else
+          Expanded(
+            flex: 2,
+            child: RefreshIndicator(
+              onRefresh: _load,
+              child: ListView.separated(
+                padding: const EdgeInsets.all(10),
+                itemCount: filteredPins.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (ctx, i) {
+                  final p = filteredPins[i];
+                  final st = p['status']?.toString() ?? '';
+                  final isRunning = st == 'running';
+                  final isPaused = st == 'paused';
+                  final lastSeen = _formatLastSeen(p['lastPingAt']?.toString());
+                  return AppCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    onTap: () => _openRoute(p),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: isRunning
+                                ? AppColors.successLight
+                                : isPaused
+                                    ? AppColors.warningLight
+                                    : AppColors.primaryLight,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _shortVehLabel(p),
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy),
+                          ),
                         ),
-                      ),
-                      isRunning ? StatusBadge.success('LIVE') : StatusBadge.info('रूट देखें'),
-                    ],
-                  ),
-                );
-              },
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${p['vehicleName']} (${p['registrationNo'] ?? ''})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                              Text(
+                                '${p['driverName'] ?? '-'} • ${p['pointsCount'] ?? 0} pts • $lastSeen',
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        isRunning
+                            ? StatusBadge.success('LIVE')
+                            : isPaused
+                                ? StatusBadge.warning('ब्रेक')
+                                : StatusBadge.info('रूट देखें'),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ),
-        ),
       ],
+    );
+  }
+
+  Widget _buildCompactRouteBar(
+    Map<String, dynamic> r,
+    List<Map<String, dynamic>> stops,
+    List<LatLng> pts,
+  ) {
+    final mobile = r['driverMobile']?.toString();
+    final isRunning = r['status'] == 'running';
+    final isPaused = r['status'] == 'paused';
+    final lastPt = pts.isNotEmpty ? pts.last : null;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: const BoxDecoration(
+        color: AppColors.card,
+        border: Border(top: BorderSide(color: AppColors.darkNavy, width: 1.5)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${r['vehicleName']} (${r['registrationNo'] ?? ''})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                    ),
+                    Text(
+                      '${r['driverName'] ?? '-'} • दूरी: ${r['distanceKm'] ?? 0} km • स्टॉप: ${stops.length}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+              isRunning
+                  ? StatusBadge.success('LIVE')
+                  : isPaused
+                      ? StatusBadge.warning('ब्रेक')
+                      : StatusBadge.info('पूरा'),
+              IconButton(
+                tooltip: 'सभी वाहन',
+                icon: const Icon(Icons.close, color: AppColors.darkNavy),
+                onPressed: () => setState(() => _activeRoute = null),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (mobile != null && mobile.isNotEmpty) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 8)),
+                    icon: const Icon(Icons.call, color: AppColors.success, size: 17),
+                    label: const Text('कॉल', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    onPressed: () => launchUrl(Uri.parse('tel:$mobile')),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 8)),
+                  icon: const Icon(Icons.pause_circle_filled, color: AppColors.warning, size: 17),
+                  label: Text('स्टॉप (${stops.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  onPressed: () => _showStopsSheet(r),
+                ),
+              ),
+              if (lastPt != null) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.darkNavy,
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    icon: const Icon(Icons.navigation, size: 17),
+                    label: const Text('Maps', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900)),
+                    onPressed: () => launchUrl(
+                      Uri.parse('https://www.google.com/maps?q=${lastPt.latitude},${lastPt.longitude}'),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterPill(String label, String key) {
+    final sel = _filter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: sel ? Colors.white : AppColors.darkNavy,
+          ),
+        ),
+        selected: sel,
+        selectedColor: AppColors.darkNavy,
+        backgroundColor: AppColors.primaryLight,
+        onSelected: (_) => setState(() {
+          _filter = key;
+          _activeRoute = null;
+        }),
+      ),
     );
   }
 }

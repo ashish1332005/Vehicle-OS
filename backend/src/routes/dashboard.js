@@ -11,6 +11,8 @@ import {
   CashHandover,
   DriverAdvance,
   Setting,
+  Supplier,
+  SupplierPayment,
 } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -57,7 +59,7 @@ router.get(
         handovers.filter((h) => isOnlineMode(h.paymentMode)).reduce((s, h) => s + Number(h.amount || 0), 0)
     );
     const cashExpenses = Math.round(
-      expenses.filter((e) => !isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
+      expenses.filter((e) => e.paymentMode !== 'credit' && !isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
     );
     const onlineExpenses = Math.round(
       expenses.filter((e) => isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
@@ -157,14 +159,27 @@ router.get(
 
     const dateQuery = { $gte: from, $lte: to };
     const priorQuery = { $lt: from };
-    const [payments, handovers, expenses, advances, priorPayments, priorExpenses, priorAdvances, settingDocs] = await Promise.all([
+    const [
+      payments,
+      handovers,
+      expenses,
+      advances,
+      supplierPayments,
+      priorPayments,
+      priorExpenses,
+      priorAdvances,
+      priorSupplierPayments,
+      settingDocs,
+    ] = await Promise.all([
       Payment.find({ date: dateQuery }).populate('partyId', 'name village mobile').sort({ date: -1, createdAt: -1 }),
       CashHandover.find({ date: dateQuery }).populate('driverId', 'name mobile').sort({ date: -1, createdAt: -1 }),
-      Expense.find({ date: dateQuery }).populate('vehicleId', 'name').populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
+      Expense.find({ date: dateQuery, paymentMode: { $ne: 'credit' } }).populate('vehicleId', 'name').populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
       DriverAdvance.find({ date: dateQuery }).populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
+      SupplierPayment.find({ date: dateQuery }).populate('supplierId', 'name type').sort({ date: -1, createdAt: -1 }),
       Payment.find({ date: priorQuery }).select('amount paymentMode'),
-      Expense.find({ date: priorQuery }).select('amount paymentMode'),
+      Expense.find({ date: priorQuery, paymentMode: { $ne: 'credit' } }).select('amount paymentMode'),
       DriverAdvance.find({ date: priorQuery }).select('amount paymentMode'),
+      SupplierPayment.find({ date: priorQuery }).select('amount paymentMode'),
       Setting.find({ key: { $in: ['opening_cash_balance', 'opening_online_balance'] } }),
     ]);
 
@@ -179,11 +194,13 @@ router.get(
     const priorCashIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'cash').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
     const priorCashOut =
       priorExpenses.filter((e) => toChannel(e.paymentMode) === 'cash').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
-      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'cash').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0);
+      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'cash').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0) +
+      priorSupplierPayments.filter((sp) => toChannel(sp.paymentMode) === 'cash').reduce((s, sp) => s + Math.round(Number(sp.amount || 0)), 0);
     const priorOnlineIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'online').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
     const priorOnlineOut =
       priorExpenses.filter((e) => toChannel(e.paymentMode) === 'online').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
-      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'online').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0);
+      priorAdvances.filter((a) => toChannel(a.paymentMode) === 'online').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0) +
+      priorSupplierPayments.filter((sp) => toChannel(sp.paymentMode) === 'online').reduce((s, sp) => s + Math.round(Number(sp.amount || 0)), 0);
 
     const openingCash = baseOpeningCash + priorCashIn - priorCashOut;
     const openingOnline = baseOpeningOnline + priorOnlineIn - priorOnlineOut;
@@ -263,6 +280,24 @@ router.get(
       });
     }
 
+    for (const sp of supplierPayments) {
+      const ch = toChannel(sp.paymentMode);
+      allEntries.push({
+        id: `spay_${sp._id}`,
+        date: sp.date,
+        createdAt: sp.createdAt,
+        direction: 'out',
+        countsInBalance: true,
+        channel: ch,
+        paymentMode: sp.paymentMode || 'cash',
+        sourceType: 'supplier_payment',
+        sourceLabel: 'दुकान / पंप भुगतान',
+        title: sp.supplierId?.name || 'Supplier',
+        subtitle: [sp.paidByName, sp.referenceNo, sp.notes].filter(Boolean).join(' • '),
+        amount: Math.round(Number(sp.amount || 0)),
+      });
+    }
+
     allEntries.sort((a, b) => {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
@@ -314,6 +349,9 @@ router.get(
       allParties,
       allRents,
       allPayments,
+      allSuppliers,
+      allBilledParts,
+      allSupplierPayments,
       drivers,
       totalVehicles,
       activeTimers,
@@ -327,6 +365,9 @@ router.get(
       Party.find().select('openingBalance'),
       RentEntry.find().select('totalAmount'),
       Payment.find().select('amount'),
+      Supplier.find({ isActive: true }).select('openingBalance'),
+      CreditPart.find({ status: 'billed' }).select('billedAmount'),
+      SupplierPayment.find().select('amount'),
       Driver.find({ isActive: true }),
       Vehicle.countDocuments({ status: { $ne: 'inactive' } }),
       TimerSession.countDocuments({ status: 'running' }),
@@ -343,6 +384,11 @@ router.get(
     const totalRentAll = allRents.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
     const totalPaidAll = allPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
     const pendingFromParties = round2(Math.max(0, partyOpening + totalRentAll - totalPaidAll));
+
+    const supplierOpening = allSuppliers.reduce((s, sp) => s + Number(sp.openingBalance || 0), 0);
+    const totalSupplierPurchased = allBilledParts.reduce((s, cp) => s + Number(cp.billedAmount || 0), 0);
+    const totalSupplierPaid = allSupplierPayments.reduce((s, sp) => s + Number(sp.amount || 0), 0);
+    const totalPayableToSuppliers = round2(Math.max(0, supplierOpening + totalSupplierPurchased - totalSupplierPaid));
 
     const salarySummaries = await Promise.all(drivers.map((d) => calculateDriverSalaryForMonth(d, month)));
     const driverSalaryPending = round2(salarySummaries.reduce((s, x) => s + Math.max(0, x.netPayable), 0));
@@ -372,6 +418,7 @@ router.get(
           monthExpenses: round2(expenseMonthDocs.reduce((s, e) => s + Number(e.amount || 0), 0)),
           monthExpensesCount: expenseMonthDocs.length,
           pendingFromParties,
+          totalPayableToSuppliers,
           driverSalaryPending,
           totalVehicles,
           totalDrivers: drivers.length,

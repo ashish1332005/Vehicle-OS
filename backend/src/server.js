@@ -4,6 +4,7 @@ import fs from 'fs';
 import { env } from './config/env.js';
 import { connectMongo, getMongoStatus } from './config/mongo.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { gzipJsonMiddleware } from './middleware/compress.js';
 
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
@@ -14,6 +15,7 @@ import rentRoutes from './routes/rent.js';
 import expenseRoutes from './routes/expenses.js';
 import timerRoutes from './routes/timers.js';
 import creditPartRoutes from './routes/creditParts.js';
+import supplierRoutes from './routes/suppliers.js';
 import alertRoutes from './routes/alerts.js';
 import reportRoutes from './routes/reports.js';
 import uploadRoutes from './routes/uploads.js';
@@ -43,6 +45,7 @@ if (!fs.existsSync(env.UPLOAD_DIR)) {
 app.use(cors({ origin: env.CORS_ORIGIN }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(gzipJsonMiddleware);
 app.use('/uploads', express.static(env.UPLOAD_DIR));
 
 // Health check & API root info
@@ -67,6 +70,7 @@ app.use('/api/rent', rentRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/timers', timerRoutes);
 app.use('/api/credit-parts', creditPartRoutes);
+app.use('/api/suppliers', supplierRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/uploads', uploadRoutes);

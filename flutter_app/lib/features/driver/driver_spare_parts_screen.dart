@@ -6,15 +6,19 @@ import 'package:provider/provider.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/fuel_slip_ocr_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_card.dart';
 import '../../core/widgets/big_action_button.dart';
 import '../../core/widgets/voice_search_field.dart';
+import '../../models/vehicle_model.dart';
 
-/// Ultra-simple Driver Tab 3:
-/// Mode 1: ⛽ डीज़ल / सर्विस बिल (Direct Expense with ₹ + Litres + Bill Photo -> goes straight to Admin P&L & Cashbook!)
-/// Mode 2: 🔧 उधार सामान (Credit Spare Part without bill amount -> Admin confirms later)
+/// Ultra-Simple 3-Tap Driver Tab 3:
+/// Tap 1: Vehicle Number Chip (1410 | 2011 | 1857 | 7011)
+/// Tap 2: Petrol Pump / Shop Card (मोनुजी द्विवेदी) or custom
+/// Tap 3: Camera Auto-Scan (Offline ML Kit OCR fills Sale ₹, Litres L, Rate, Bill No!)
 class DriverSparePartsScreen extends StatefulWidget {
   const DriverSparePartsScreen({super.key});
 
@@ -23,26 +27,27 @@ class DriverSparePartsScreen extends StatefulWidget {
 }
 
 class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
-  String _mode = 'expense'; // 'expense' (Diesel/Service) or 'credit' (Udhar Part)
-  String _categoryKey = 'diesel';
-  String _paymentMode = 'cash';
+  String _mode = 'diesel'; // 'diesel' | 'parts'
+  String? _vehicleId;
+  String? _selectedSupplierId;
+  String? _selectedSupplierName;
+  bool _useCustomShop = false;
+  bool _isCashPurchase = false; // Default: Udhaar (Pump/Shop Khata)
+
   final _amountCtrl = TextEditingController();
   final _litresCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
+  final _rateCtrl = TextEditingController();
+  final _billNoCtrl = TextEditingController();
   final _shopCtrl = TextEditingController();
   final _itemCtrl = TextEditingController();
   final _picker = ImagePicker();
-  String? _vehicleId;
-  File? _photoFile;
-  bool _saving = false;
 
-  static const _expenseCats = [
-    ('diesel', 'डीज़ल / पेट्रोल', Icons.local_gas_station),
-    ('engine_oil', 'सर्विस / ऑयल', Icons.oil_barrel_outlined),
-    ('repair', 'मरम्मत', Icons.build_outlined),
-    ('tyre', 'टायर', Icons.tire_repair),
-    ('other', 'अन्य खर्च', Icons.receipt_long_outlined),
-  ];
+  File? _photoFile;
+  String? _uploadedPhotoUrl;
+  bool _scanningOcr = false;
+  String? _ocrMessage;
+  bool _ocrMatched = false;
+  bool _saving = false;
 
   static const _quickParts = [
     ('ऑयल / तेल', Icons.water_drop_outlined),
@@ -51,153 +56,301 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
     ('नट-बोल्ट', Icons.build_outlined),
     ('टायर', Icons.tire_repair),
     ('बैटरी', Icons.battery_charging_full),
+    ('सर्विस', Icons.handyman_outlined),
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _amountCtrl.addListener(_onChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final data = context.read<AppDataProvider>();
+      if (data.suppliers.isEmpty) {
+        data.loadSuppliers().catchError((_) {});
+      }
+    });
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _amountCtrl.removeListener(_onChanged);
     _amountCtrl.dispose();
     _litresCtrl.dispose();
-    _noteCtrl.dispose();
+    _rateCtrl.dispose();
+    _billNoCtrl.dispose();
     _shopCtrl.dispose();
     _itemCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickPhoto(ImageSource source) async {
-    try {
-      final picked = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1280);
-      if (picked != null && mounted) {
-        setState(() => _photoFile = File(picked.path));
-      }
-    } catch (_) {}
+  String _shortVehicleLabel(VehicleModel v) {
+    final reg = v.registrationNo.trim();
+    final match = RegExp(r'(\d{4})\s*$').firstMatch(reg);
+    if (match != null) return match.group(1)!;
+    return v.name;
   }
 
-  Future<void> _submitExpense() async {
-    final auth = context.read<AuthProvider>();
-    final amt = double.tryParse(_amountCtrl.text.trim()) ?? 0;
-    if (amt <= 0) {
-      await VoiceService.speak('कृपया खर्च की राशि लिखें।', language: auth.language);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('राशि (₹) लिखना जरूरी है'), backgroundColor: AppColors.danger),
-        );
-      }
-      return;
+  List<Map<String, dynamic>> _filteredSuppliers(List<Map<String, dynamic>> all) {
+    if (all.isEmpty) return [];
+    if (_mode == 'diesel') {
+      final pumps = all.where((s) => s['type'] == 'diesel_pump').toList();
+      return pumps.isNotEmpty ? pumps : all;
+    } else {
+      final shops = all.where((s) => s['type'] != 'diesel_pump').toList();
+      return shops.isNotEmpty ? shops : all;
     }
+  }
 
-    setState(() => _saving = true);
-    final litres = double.tryParse(_litresCtrl.text.trim());
-    final payload = {
-      'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
-      'categoryKey': _categoryKey,
-      'vehicleId': _vehicleId,
-      'driverId': auth.user?.driverId,
-      'amount': amt,
-      'paymentMode': _paymentMode,
-      if (_categoryKey == 'diesel' && litres != null && litres > 0) 'fuelLitres': litres,
-      if (_noteCtrl.text.trim().isNotEmpty) 'description': _noteCtrl.text.trim(),
-    };
-
+  Future<void> _pickAndScanSlip(ImageSource source) async {
+    final auth = context.read<AuthProvider>();
     try {
-      final res = await ApiClient.post('/expenses', body: payload);
-      final createdId = (res['data'] as Map?)?['id']?.toString();
-      if (_photoFile != null && createdId != null && createdId.isNotEmpty) {
-        try {
-          await ApiClient.uploadFile(
-            file: _photoFile!,
-            entityType: 'expense',
-            entityId: createdId,
-            category: 'bill',
-          );
-        } catch (_) {}
+      final picked = await _picker.pickImage(source: source, imageQuality: 78, maxWidth: 1440);
+      if (picked == null || !mounted) return;
+      final file = File(picked.path);
+      setState(() {
+        _photoFile = file;
+        _uploadedPhotoUrl = null;
+        _scanningOcr = true;
+        _ocrMessage = null;
+        _ocrMatched = false;
+      });
+
+      final result = await FuelSlipOcrService.scanFile(file);
+      if (!mounted) return;
+
+      if (result.amount != null && result.amount! > 0) {
+        _amountCtrl.text = result.amount!.toStringAsFixed(result.amount! % 1 == 0 ? 0 : 2);
       }
-      await VoiceService.speak('खर्च बिल सेव हो गया है। मालिक के हिसाब में जुड़ गया।', language: auth.language);
-      _amountCtrl.clear();
-      _litresCtrl.clear();
-      _noteCtrl.clear();
-      if (mounted) {
-        setState(() => _photoFile = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('बिल सेव हो गया! एडमिन के खर्च व हिसाब में जुड़ गया ✓'),
-            backgroundColor: AppColors.success,
-          ),
+      if (result.litres != null && result.litres! > 0) {
+        _litresCtrl.text = result.litres!.toStringAsFixed(2);
+      }
+      if (result.rate != null && result.rate! > 0) {
+        _rateCtrl.text = result.rate!.toStringAsFixed(2);
+      }
+      if (result.billNo != null && result.billNo!.isNotEmpty) {
+        _billNoCtrl.text = result.billNo!;
+      }
+
+      if (result.hasAnyData) {
+        final parts = <String>[];
+        if (result.amount != null) parts.add('रकम ₹${_amountCtrl.text}');
+        if (result.litres != null) parts.add('${_litresCtrl.text}L');
+        if (result.billNo != null) parts.add('बिल #${result.billNo}');
+        setState(() {
+          _ocrMatched = true;
+          _ocrMessage = '✅ पर्ची पढ़ ली गई — ${parts.join(' • ')} अपने आप भर गई';
+        });
+        await VoiceService.speak(
+          'पर्ची पढ़ ली गई।${result.amount != null ? ' रकम ${result.amount!.round()} रुपये।' : ''} जांच कर सेव दबाएं।',
+          language: auth.language,
         );
+      } else {
+        setState(() {
+          _ocrMatched = false;
+          _ocrMessage = 'फोटो सेव हो गई — नीचे रकम हाथ से लिखें';
+        });
       }
     } catch (_) {
-      await OfflineSyncService.enqueue('expenses', payload);
-      _amountCtrl.clear();
-      _litresCtrl.clear();
-      _noteCtrl.clear();
       if (mounted) {
-        setState(() => _photoFile = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('ऑफलाइन सेव हो गया — नेटवर्क आते ही सिंक होगा!'),
-            backgroundColor: AppColors.warning,
-          ),
-        );
+        setState(() {
+          _ocrMatched = false;
+          _ocrMessage = 'फोटो सेव हो गई — नीचे रकम हाथ से लिखें';
+        });
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _scanningOcr = false);
     }
   }
 
-  Future<void> _submitCreditPart() async {
+  Future<void> _submit({bool allowDuplicate = false}) async {
     final auth = context.read<AuthProvider>();
-    if (_shopCtrl.text.trim().isEmpty || _itemCtrl.text.trim().isEmpty) {
-      await VoiceService.speak('कृपया दुकान और सामान का नाम लिखें या बोलें।', language: auth.language);
+    final data = context.read<AppDataProvider>();
+
+    if (_vehicleId == null || _vehicleId!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('पहले गाड़ी नंबर चुनें'), backgroundColor: AppColors.danger),
+      );
+      return;
+    }
+
+    final useSupplierId = !_useCustomShop && _selectedSupplierId != null && _selectedSupplierId!.isNotEmpty;
+    final shopName = useSupplierId ? (_selectedSupplierName ?? '').trim() : _shopCtrl.text.trim();
+    if (shopName.isEmpty) {
+      await VoiceService.speak(
+        _mode == 'diesel' ? 'कृपया पेट्रोल पंप चुनें या नाम लिखें।' : 'कृपया दुकान का नाम लिखें।',
+        language: auth.language,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('दुकान और सामान का नाम जरूरी है'), backgroundColor: AppColors.danger),
+          SnackBar(
+            content: Text(_mode == 'diesel' ? 'पेट्रोल पंप चुनना जरूरी है' : 'दुकान का नाम जरूरी है'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+      return;
+    }
+
+    final amt = double.tryParse(_amountCtrl.text.trim());
+    final litres = double.tryParse(_litresCtrl.text.trim());
+    final rate = double.tryParse(_rateCtrl.text.trim());
+    final billNo = _billNoCtrl.text.trim();
+
+    if (_mode == 'diesel' && (amt == null || amt <= 0)) {
+      await VoiceService.speak('कृपया डीज़ल की राशि लिखें या पर्ची की फोटो लें।', language: auth.language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('डीज़ल की कुल राशि (₹) जरूरी है'), backgroundColor: AppColors.danger),
+        );
+      }
+      return;
+    }
+    if (_mode == 'parts' && _itemCtrl.text.trim().isEmpty) {
+      await VoiceService.speak('कृपया सामान या सर्विस का नाम लिखें या बोलें।', language: auth.language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('सामान / सर्विस का नाम जरूरी है'), backgroundColor: AppColors.danger),
         );
       }
       return;
     }
 
     setState(() => _saving = true);
-    final payload = {
-      'shopName': _shopCtrl.text.trim(),
-      'itemDescription': _itemCtrl.text.trim(),
+
+    // Upload bill photo ONCE and reuse URL if user confirms duplicate retry
+    if (_photoFile != null && (_uploadedPhotoUrl == null || _uploadedPhotoUrl!.isEmpty)) {
+      try {
+        final up = await ApiClient.uploadFile(
+          file: _photoFile!,
+          entityType: 'credit_part',
+          entityId: _vehicleId!,
+          category: 'bill',
+        );
+        _uploadedPhotoUrl = (up['data'] as Map?)?['url']?.toString();
+      } catch (_) {}
+    }
+
+    final hasBilledAmount = amt != null && amt > 0;
+    final payload = <String, dynamic>{
+      'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
       'vehicleId': _vehicleId,
       'driverId': auth.user?.driverId,
+      'categoryKey': _mode == 'diesel' ? 'fuel' : 'spare_parts',
+      'itemDescription': _mode == 'diesel' ? 'डीज़ल' : _itemCtrl.text.trim(),
+      if (litres != null && litres > 0) 'fuelLitres': litres,
+      if (rate != null && rate > 0) 'unitRate': rate,
+      if (hasBilledAmount) 'billedAmount': amt,
+      if (billNo.isNotEmpty) 'billNo': billNo,
+      if (_uploadedPhotoUrl != null && _uploadedPhotoUrl!.isNotEmpty) 'billPhotoUrl': _uploadedPhotoUrl,
+      'isCashPurchase': hasBilledAmount && _isCashPurchase,
+      'paymentMode': 'cash',
+      'allowDuplicate': allowDuplicate,
     };
 
     try {
-      final res = await ApiClient.post('/credit-parts', body: payload);
-      final createdId = (res['data'] as Map?)?['id']?.toString();
-      if (_photoFile != null && createdId != null && createdId.isNotEmpty) {
-        try {
-          await ApiClient.uploadFile(
-            file: _photoFile!,
-            entityType: 'credit_part',
-            entityId: createdId,
-            category: 'bill',
-          );
-        } catch (_) {}
+      if (useSupplierId) {
+        await ApiClient.post('/suppliers/$_selectedSupplierId/purchase', body: payload);
+      } else {
+        await ApiClient.post('/credit-parts', body: {
+          ...payload,
+          'shopName': shopName,
+        });
       }
-      await context.read<AppDataProvider>().loadCreditParts();
-      await VoiceService.speak('उधार सामान सेव हो गया है। मालिक को सूचना भेज दी गई।', language: auth.language);
-      _shopCtrl.clear();
+
+      _amountCtrl.clear();
+      _litresCtrl.clear();
+      _rateCtrl.clear();
+      _billNoCtrl.clear();
       _itemCtrl.clear();
+      if (_useCustomShop) _shopCtrl.clear();
+
       if (mounted) {
-        setState(() => _photoFile = null);
+        setState(() {
+          _photoFile = null;
+          _uploadedPhotoUrl = null;
+          _ocrMessage = null;
+          _ocrMatched = false;
+          _isCashPurchase = false;
+        });
+      }
+
+      await Future.wait([
+        data.loadCreditParts().catchError((_) {}),
+        data.loadSuppliers().catchError((_) {}),
+      ]);
+
+      await VoiceService.speak(
+        _mode == 'diesel'
+            ? 'डीज़ल पर्ची सेव हो गई। पंप खाते में जुड़ गई।'
+            : 'सामान बिल सेव हो गया। मालिक के खाते में जुड़ गया।',
+        language: auth.language,
+      );
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('सेव हो गया! मालिक बिल आने पर अमाउंट डालेंगे।'),
+          SnackBar(
+            content: Text(
+              _mode == 'diesel'
+                  ? 'डीज़ल पर्ची सेव हो गई ✅'
+                  : 'सामान / सर्विस बिल सेव हो गया ✅',
+            ),
             backgroundColor: AppColors.success,
           ),
         );
       }
+    } on ApiException catch (e) {
+      if (e.statusCode == 409 && mounted) {
+        setState(() => _saving = false);
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: const Text('⚠️ यह पर्ची पहले से दर्ज है!'),
+            content: Text(e.message),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppColors.warning, foregroundColor: Colors.white),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('फिर भी सेव करें'),
+              ),
+            ],
+          ),
+        );
+        if (proceed == true) {
+          await _submit(allowDuplicate: true);
+        }
+        return;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message), backgroundColor: AppColors.danger),
+        );
+      }
     } catch (_) {
-      await OfflineSyncService.enqueue('creditParts', payload);
-      _shopCtrl.clear();
+      await OfflineSyncService.enqueue('creditParts', {
+        ...payload,
+        'shopName': shopName,
+      });
+      _amountCtrl.clear();
+      _litresCtrl.clear();
+      _rateCtrl.clear();
+      _billNoCtrl.clear();
       _itemCtrl.clear();
       if (mounted) {
-        setState(() => _photoFile = null);
+        setState(() {
+          _photoFile = null;
+          _uploadedPhotoUrl = null;
+          _ocrMessage = null;
+          _ocrMatched = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('ऑफलाइन सेव हो गया — नेटवर्क आते ही सिंक होगा!'),
+            content: Text('इंटरनेट नहीं है — पर्ची फोन में सेव हो गई, नेटवर्क पर सिंक होगी!'),
             backgroundColor: AppColors.warning,
           ),
         );
@@ -211,150 +364,340 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
     final lang = context.watch<AuthProvider>().language;
-    final s = context.watch<AuthProvider>().strings;
+
     if (_vehicleId == null && data.vehicles.isNotEmpty) {
       _vehicleId = data.vehicles.first.id;
     }
 
+    final suppliers = _filteredSuppliers(data.suppliers);
+    final enteredAmt = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    final showPayToggle = _mode == 'diesel' || enteredAmt > 0;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
-        // 2 Simple Giant Mode Toggle Buttons
+        // Mode Tabs: ⛽ डीज़ल पर्ची | 🔧 पार्ट्स / सर्विस
         Row(
           children: [
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _mode == 'expense' ? AppColors.primary : AppColors.card,
+                  backgroundColor: _mode == 'diesel' ? AppColors.primary : AppColors.card,
                   foregroundColor: AppColors.darkNavy,
-                  side: BorderSide(color: _mode == 'expense' ? AppColors.darkNavy : AppColors.border),
-                  minimumSize: const Size(0, 50),
+                  side: BorderSide(color: _mode == 'diesel' ? AppColors.darkNavy : AppColors.border, width: 1.5),
+                  minimumSize: const Size(0, 52),
                 ),
-                icon: const Icon(Icons.local_gas_station, size: 20),
-                label: const Text('डीज़ल / सर्विस', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                onPressed: () => setState(() => _mode = 'expense'),
+                icon: const Icon(Icons.local_gas_station, size: 22),
+                label: const Text('डीज़ल पर्ची', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                onPressed: () => setState(() {
+                  _mode = 'diesel';
+                  _selectedSupplierId = null;
+                  _selectedSupplierName = null;
+                }),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _mode == 'credit' ? AppColors.primary : AppColors.card,
+                  backgroundColor: _mode == 'parts' ? AppColors.primary : AppColors.card,
                   foregroundColor: AppColors.darkNavy,
-                  side: BorderSide(color: _mode == 'credit' ? AppColors.darkNavy : AppColors.border),
-                  minimumSize: const Size(0, 50),
+                  side: BorderSide(color: _mode == 'parts' ? AppColors.darkNavy : AppColors.border, width: 1.5),
+                  minimumSize: const Size(0, 52),
                 ),
                 icon: const Icon(Icons.build_outlined, size: 20),
-                label: const Text('उधार सामान', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                onPressed: () => setState(() => _mode = 'credit'),
+                label: const Text('पार्ट्स / सर्विस', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                onPressed: () => setState(() {
+                  _mode = 'parts';
+                  _selectedSupplierId = null;
+                  _selectedSupplierName = null;
+                }),
               ),
             ),
           ],
         ),
         const SizedBox(height: 14),
 
-        // Vehicle Selector (shared by both modes)
-        DropdownButtonFormField<String?>(
-          value: _vehicleId,
-          decoration: const InputDecoration(
-            labelText: 'गाड़ी / मशीन चुनें',
-            prefixIcon: Icon(Icons.agriculture),
-          ),
-          items: data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))).toList(),
-          onChanged: (v) => setState(() => _vehicleId = v),
+        // TAP 1: 1-Tap Vehicle Number Chips (1410 | 2011 | 1857 | 7011)
+        const Text('1. गाड़ी नंबर चुनें', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: data.vehicles.map((v) {
+            final selected = _vehicleId == v.id;
+            final shortLabel = _shortVehicleLabel(v);
+            return InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(() => _vehicleId = v.id),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: selected ? AppColors.darkNavy : AppColors.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: selected ? AppColors.darkNavy : AppColors.border,
+                    width: selected ? 2 : 1,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      shortLabel,
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        color: selected ? AppColors.primary : AppColors.darkNavy,
+                      ),
+                    ),
+                    Text(
+                      v.name,
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: selected ? Colors.white70 : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
         ),
         const SizedBox(height: 14),
 
-        if (_mode == 'expense') ...[
-          const Text('किस चीज़ का खर्च है?', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
+        // TAP 2: 1-Tap Petrol Pump / Shop Cards
+        Text(
+          _mode == 'diesel' ? '2. पेट्रोल पंप चुनें' : '2. दुकान चुनें',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 8),
+        if (suppliers.isNotEmpty) ...[
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: _expenseCats.map((c) {
-              final sel = _categoryKey == c.$1;
-              return ChoiceChip(
-                selected: sel,
-                selectedColor: AppColors.darkNavy,
-                avatar: Icon(c.$3, size: 18, color: sel ? AppColors.primary : AppColors.darkNavy),
+            children: [
+              ...suppliers.map((sup) {
+                final id = sup['id']?.toString() ?? '';
+                final name = sup['name']?.toString() ?? '';
+                final selected = !_useCustomShop && _selectedSupplierId == id;
+                return ChoiceChip(
+                  avatar: Icon(
+                    _mode == 'diesel' ? Icons.local_gas_station : Icons.storefront,
+                    size: 18,
+                    color: selected ? AppColors.primary : AppColors.darkNavy,
+                  ),
+                  label: Text(
+                    name,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: selected ? Colors.white : AppColors.darkNavy,
+                    ),
+                  ),
+                  selected: selected,
+                  selectedColor: AppColors.darkNavy,
+                  backgroundColor: AppColors.primaryLight,
+                  onSelected: (_) => setState(() {
+                    _useCustomShop = false;
+                    _selectedSupplierId = id;
+                    _selectedSupplierName = name;
+                  }),
+                );
+              }),
+              ChoiceChip(
+                avatar: Icon(Icons.add, size: 18, color: _useCustomShop ? Colors.white : AppColors.darkNavy),
                 label: Text(
-                  c.$2,
+                  _mode == 'diesel' ? '+ अन्य पंप' : '+ अन्य दुकान',
                   style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: sel ? Colors.white : AppColors.text,
+                    fontWeight: FontWeight.w800,
+                    color: _useCustomShop ? Colors.white : AppColors.darkNavy,
                   ),
                 ),
-                onSelected: (_) => setState(() => _categoryKey = c.$1),
-              );
-            }).toList(),
+                selected: _useCustomShop,
+                selectedColor: AppColors.primaryDark,
+                backgroundColor: AppColors.card,
+                onSelected: (_) => setState(() {
+                  _useCustomShop = true;
+                  _selectedSupplierId = null;
+                  _selectedSupplierName = null;
+                }),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
+        ],
+        if (_useCustomShop || suppliers.isEmpty) ...[
+          const SizedBox(height: 10),
+          VoiceSearchField(
+            controller: _shopCtrl,
+            language: lang,
+            hintText: _mode == 'diesel' ? 'पंप का नाम बोलें या लिखें *' : 'दुकान का नाम बोलें या लिखें *',
+            onChanged: (_) {},
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // TAP 3: Giant Camera Auto-Scan Button (Offline ML Kit OCR!)
+        const Text('3. पर्ची की फोटो लें (रकम अपने आप भरेगी)',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: SizedBox(
+                height: 84,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: AppColors.darkNavy,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: AppColors.darkNavy, width: 1.5),
+                    ),
+                  ),
+                  icon: const Icon(Icons.document_scanner_rounded, size: 36),
+                  label: const Text(
+                    'पर्ची फोटो खींचें\n(Auto-Scan)',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, height: 1.2),
+                  ),
+                  onPressed: _scanningOcr ? null : () => _pickAndScanSlip(ImageSource.camera),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 1,
+              child: SizedBox(
+                height: 84,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: _scanningOcr ? null : () => _pickAndScanSlip(ImageSource.gallery),
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.photo_library_outlined, size: 26),
+                      SizedBox(height: 4),
+                      Text('गैलरी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        if (_scanningOcr) ...[
+          const SizedBox(height: 10),
+          const AppCard(
+            color: AppColors.primaryLight,
+            child: Row(
+              children: [
+                SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                SizedBox(width: 12),
+                Text('पर्ची से रकम और लीटर पढ़ रहा है...', style: TextStyle(fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+        ],
+
+        if (_ocrMessage != null) ...[
+          const SizedBox(height: 10),
+          AppCard(
+            color: _ocrMatched ? AppColors.successLight : AppColors.warningLight,
+            borderColor: _ocrMatched ? AppColors.success : AppColors.warning,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Text(
+              _ocrMessage!,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+                color: _ocrMatched ? AppColors.success : AppColors.darkNavy,
+              ),
+            ),
+          ),
+        ],
+
+        if (_photoFile != null) ...[
+          const SizedBox(height: 10),
+          Stack(
+            alignment: Alignment.topRight,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.file(_photoFile!, height: 140, width: double.infinity, fit: BoxFit.cover),
+              ),
+              IconButton(
+                style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => setState(() {
+                  _photoFile = null;
+                  _uploadedPhotoUrl = null;
+                  _ocrMessage = null;
+                  _ocrMatched = false;
+                }),
+              ),
+            ],
+          ),
+        ],
+
+        const SizedBox(height: 14),
+
+        if (_mode == 'diesel') ...[
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _amountCtrl,
-                  keyboardType: TextInputType.number,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
                   decoration: const InputDecoration(
                     labelText: 'कुल राशि (₹) *',
                     prefixIcon: Icon(Icons.currency_rupee),
                   ),
                 ),
               ),
-              if (_categoryKey == 'diesel') ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _litresCtrl,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                    decoration: const InputDecoration(
-                      labelText: 'लीटर (Optional)',
-                      prefixIcon: Icon(Icons.water_drop_outlined),
-                    ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _litresCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  decoration: const InputDecoration(
+                    labelText: 'लीटर (L)',
+                    prefixIcon: Icon(Icons.water_drop_outlined),
                   ),
                 ),
-              ],
+              ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
-                child: ChoiceChip(
-                  selected: _paymentMode == 'cash',
-                  selectedColor: AppColors.primary,
-                  label: const Center(child: Text('💵 कैश दिया', style: TextStyle(fontWeight: FontWeight.w800))),
-                  onSelected: (_) => setState(() => _paymentMode = 'cash'),
+                child: TextField(
+                  controller: _rateCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'रेट (₹/L)',
+                    prefixIcon: Icon(Icons.speed),
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
-                child: ChoiceChip(
-                  selected: _paymentMode == 'upi',
-                  selectedColor: AppColors.darkNavy,
-                  label: Center(
-                    child: Text(
-                      '📱 ऑनलाइन / UPI',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: _paymentMode == 'upi' ? AppColors.primary : AppColors.text,
-                      ),
-                    ),
+                child: TextField(
+                  controller: _billNoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'बिल नं.',
+                    prefixIcon: Icon(Icons.receipt_long),
                   ),
-                  onSelected: (_) => setState(() => _paymentMode = 'upi'),
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _noteCtrl,
-            decoration: const InputDecoration(
-              labelText: 'पंप / दुकान या विवरण (optional)',
-              prefixIcon: Icon(Icons.notes),
-            ),
           ),
         ] else ...[
           const Text('जल्दी चुनें (टच करें):', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
@@ -375,58 +718,70 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
               );
             }).toList(),
           ),
-          const SizedBox(height: 12),
-          VoiceSearchField(
-            controller: _shopCtrl,
-            language: lang,
-            hintText: 'दुकान का नाम बोलें या लिखें *',
-            onChanged: (_) {},
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           VoiceSearchField(
             controller: _itemCtrl,
             language: lang,
-            hintText: 'कौन-सा सामान लिया? बोलें या लिखें *',
+            hintText: 'कौन-सा सामान / सर्विस? बोलें या लिखें *',
             onChanged: (_) {},
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _amountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'बिल राशि (₹ — optional)',
+                    prefixIcon: Icon(Icons.currency_rupee),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _billNoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'बिल नं.',
+                    prefixIcon: Icon(Icons.receipt_long),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
 
-        const SizedBox(height: 14),
-        // Bill Photo Upload (shared)
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                icon: const Icon(Icons.camera_alt_outlined, size: 22),
-                label: const Text('बिल फोटो खींचें', style: TextStyle(fontWeight: FontWeight.w700)),
-                onPressed: () => _pickPhoto(ImageSource.camera),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                icon: const Icon(Icons.photo_library_outlined, size: 22),
-                label: const Text('गैलरी से चुनें', style: TextStyle(fontWeight: FontWeight.w700)),
-                onPressed: () => _pickPhoto(ImageSource.gallery),
-              ),
-            ),
-          ],
-        ),
-        if (_photoFile != null) ...[
-          const SizedBox(height: 10),
-          Stack(
-            alignment: Alignment.topRight,
+        if (showPayToggle) ...[
+          const SizedBox(height: 12),
+          Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.file(_photoFile!, height: 150, width: double.infinity, fit: BoxFit.cover),
+              Expanded(
+                child: ChoiceChip(
+                  selected: !_isCashPurchase,
+                  selectedColor: AppColors.primary,
+                  label: const Center(
+                    child: Text('📒 उधार (खाता)', style: TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                  onSelected: (_) => setState(() => _isCashPurchase = false),
+                ),
               ),
-              IconButton(
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                icon: const Icon(Icons.close, color: Colors.white),
-                onPressed: () => setState(() => _photoFile = null),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  selected: _isCashPurchase,
+                  selectedColor: AppColors.darkNavy,
+                  label: Center(
+                    child: Text(
+                      '💵 नकद दिया',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: _isCashPurchase ? AppColors.primary : AppColors.darkNavy,
+                      ),
+                    ),
+                  ),
+                  onSelected: (_) => setState(() => _isCashPurchase = true),
+                ),
               ),
             ],
           ),
@@ -434,12 +789,13 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
 
         const SizedBox(height: 18),
         BigActionButton(
-          label: _mode == 'expense' ? 'डीज़ल / सर्विस बिल सेव करें' : 'उधार सामान सेव करें',
+          label: _mode == 'diesel' ? 'डीज़ल पर्ची सेव करें' : 'सामान / सर्विस सेव करें',
           icon: Icons.check_circle_rounded,
           color: AppColors.success,
           loading: _saving,
-          onPressed: _mode == 'expense' ? _submitExpense : _submitCreditPart,
+          onPressed: _submit,
         ),
+        const SizedBox(height: 16),
       ],
     );
   }
