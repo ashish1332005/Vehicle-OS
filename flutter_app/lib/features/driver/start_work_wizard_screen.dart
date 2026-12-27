@@ -35,6 +35,7 @@ class StartWorkWizardScreen extends StatefulWidget {
 
 class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
   int _step = 0; // 0, 1, 2
+  late VehicleModel _selectedVehicle;
   String? _selectedPartyId;
   String _selectedMode = 'per_hour';
   String _workName = 'JCB खुदाई';
@@ -52,6 +53,19 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     ('breaker_hour', 'ब्रेकर काम', Icons.hardware),
     ('per_trip', 'फेरा / ट्रिप', Icons.local_shipping),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedVehicle = widget.vehicle;
+  }
+
+  String _shortVehicleLabel(VehicleModel v) {
+    final reg = v.registrationNo.trim();
+    final match = RegExp(r'(\d{4})\s*$').firstMatch(reg);
+    if (match != null) return match.group(1)!;
+    return v.name;
+  }
 
   @override
   void dispose() {
@@ -84,8 +98,8 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
 
     final agreed = double.tryParse(_agreedRateCtrl.text.trim());
     final maxRate = _selectedMode == 'per_trip'
-        ? widget.vehicle.defaultTripRate
-        : widget.vehicle.defaultHourlyRate;
+        ? _selectedVehicle.defaultTripRate
+        : _selectedVehicle.defaultHourlyRate;
 
     if (agreed != null && maxRate > 0 && agreed > maxRate) {
       await VoiceService.speak('तय रेट मालिक के रेट से ज्यादा नहीं हो सकता।', language: auth.language);
@@ -122,7 +136,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
         final up = await ApiClient.uploadFile(
           file: _meterPhoto!,
           entityType: 'vehicle',
-          entityId: widget.vehicle.id,
+          entityId: _selectedVehicle.id,
           category: 'meter_photo',
         );
         meterUrl = (up['data'] as Map?)?['url']?.toString();
@@ -131,7 +145,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
 
     try {
       final res = await ApiClient.post('/timers/start', body: {
-        'vehicleId': widget.vehicle.id,
+        'vehicleId': _selectedVehicle.id,
         'driverId': widget.driverId,
         'partyId': _selectedPartyId,
         'billingMode': _selectedMode,
@@ -187,9 +201,9 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
       final offlineTimer = {
         'id': 'offline_$clientId',
         'clientId': clientId,
-        'vehicleId': widget.vehicle.id,
-        'vehicleName': widget.vehicle.name,
-        'registrationNo': widget.vehicle.registrationNo,
+        'vehicleId': _selectedVehicle.id,
+        'vehicleName': _selectedVehicle.name,
+        'registrationNo': _selectedVehicle.registrationNo,
         'driverId': widget.driverId,
         'driverName': auth.user?.name ?? '',
         'billingMode': _selectedMode,
@@ -250,6 +264,64 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   if (_step == 0) ...[
+                    if (data.vehicles.length > 1) ...[
+                      const Text('गाड़ी नंबर चुनें',
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: data.vehicles.map((v) {
+                          final selected = _selectedVehicle.id == v.id;
+                          final isBusy = data.runningTimers.any((t) => t.vehicleId == v.id);
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => setState(() => _selectedVehicle = v),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: selected ? AppColors.darkNavy : AppColors.card,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: selected
+                                      ? AppColors.darkNavy
+                                      : isBusy
+                                          ? AppColors.warning
+                                          : AppColors.border,
+                                  width: selected ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _shortVehicleLabel(v),
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w900,
+                                      color: selected ? AppColors.primary : AppColors.darkNavy,
+                                    ),
+                                  ),
+                                  Text(
+                                    isBusy ? '${v.name} • चालू' : v.name,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: selected
+                                          ? Colors.white70
+                                          : isBusy
+                                              ? AppColors.warning
+                                              : AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     const Text('1. ग्राहक की फोटो और नाम',
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
                     const SizedBox(height: 6),
@@ -408,7 +480,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('गाड़ी: ${widget.vehicle.name}',
+                          Text('गाड़ी: ${_selectedVehicle.name} (${_selectedVehicle.registrationNo})',
                               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
                           const SizedBox(height: 4),
                           Text('काम: $_workName', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
