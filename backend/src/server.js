@@ -25,6 +25,7 @@ import settingsRoutes from './routes/settings.js';
 import notificationRoutes from './routes/notifications.js';
 import handoverRoutes from './routes/handovers.js';
 import trashRoutes from './routes/trash.js';
+import payRoutes from './routes/pay.js';
 
 const app = express();
 
@@ -80,6 +81,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/handovers', handoverRoutes);
 app.use('/api/trash', trashRoutes);
+app.use('/pay', payRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

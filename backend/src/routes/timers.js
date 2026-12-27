@@ -151,7 +151,9 @@ function buildCustomerBillMessage({ businessName, timer, summary, upiLink }) {
     summary.totalDiscount > 0 ? `कुल राशि: ₹${summary.grossAmount}\nछूट (Discount): -₹${summary.totalDiscount}` : '',
     `*अंतिम बिल: ₹${summary.finalAmount}*`,
     `स्थिति: ${statusLabel}`,
-    summary.dueAmount > 0 && upiLink ? `\nUPI से भुगतान करें:\n${upiLink}` : '',
+    summary.dueAmount > 0 && upiLink
+      ? `\n📲 *QR कोड / ऑनलाइन पेमेंट लिंक:*\nhttps://vehicle-os.onrender.com/pay/bill/${timer.id}`
+      : '',
   ].filter(Boolean);
 
   const message = lines.join('\n');

@@ -275,20 +275,22 @@ router.get(
 
     const upiLink =
       upiId && totals.dueAmount > 0
-        ? buildUpiLink({ upiId, name: upiName, amount: totals.dueAmount, note: `Payment from ${party.name}` })
+        ? buildUpiLink({ upiId, name: upiName, amount: totals.dueAmount, note: 'JCB Payment' })
         : null;
+    const publicBase = process.env.PUBLIC_URL || 'https://vehicle-os.onrender.com';
+    const payPageUrl = upiId && totals.dueAmount > 0 ? `${publicBase}/pay/${party._id}` : null;
 
     const lines = [
       `*${businessName}*`,
       `${msg.whatsappHeader} ${party.name}${party.village ? ` (${party.village})` : ''},`,
       `${msg.whatsappStatement}`,
-      `• ${msg.totalWork}: ₹${totals.totalWork.toFixed(2)}`,
-      `• ${msg.totalPaid}: ₹${totals.totalPaid.toFixed(2)}`,
-      `• *${msg.dueAmount}: ₹${totals.dueAmount.toFixed(2)}*`,
+      `• ${msg.totalWork}: ₹${Math.round(totals.totalWork)}`,
+      `• ${msg.totalPaid}: ₹${Math.round(totals.totalPaid)}`,
+      `• *${msg.dueAmount}: ₹${Math.round(totals.dueAmount)}*`,
     ];
-    if (upiLink) {
-      lines.push(`\n${msg.payViaUpi}: ${upiId}`);
-      lines.push(upiLink);
+    if (payPageUrl) {
+      lines.push(`\n💳 *UPI ID:* ${upiId}`);
+      lines.push(`📲 *QR कोड / ऑनलाइन पेमेंट लिंक:*\n${payPageUrl}`);
     }
     if (totals.dueAmount > 0) lines.push(`\n${msg.thankYou}`);
 

@@ -82,18 +82,22 @@ export function normalizePhoneForWhatsApp(mobile) {
 }
 
 export function buildUpiLink({ upiId, name, amount, note }) {
-  const params = new URLSearchParams({
-    pa: upiId,
-    pn: name,
-    cu: 'INR',
-  });
+  const cleanUpi = String(upiId || '').trim();
+  const cleanName = encodeURIComponent(String(name || 'Vehicle OS').trim());
+  const safeAsciiNote = String(note || 'JCB Bill')
+    .replace(/[^\x20-\x7E]/g, '')
+    .trim()
+    .slice(0, 50) || 'JCB Bill';
+  const parts = [
+    `pa=${cleanUpi}`,
+    `pn=${cleanName}`,
+    'cu=INR',
+  ];
   if (amount && Number(amount) > 0) {
-    params.set('am', String(round2(amount)));
+    parts.push(`am=${round2(amount)}`);
   }
-  if (note) {
-    params.set('tn', note.slice(0, 60));
-  }
-  return `upi://pay?${params.toString()}`;
+  parts.push(`tn=${encodeURIComponent(safeAsciiNote)}`);
+  return `upi://pay?${parts.join('&')}`;
 }
 
 export function safeNumber(val, fallback = 0) {
