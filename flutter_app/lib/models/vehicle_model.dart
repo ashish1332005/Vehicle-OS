@@ -46,6 +46,7 @@ class VehicleModel {
   final double lastEngineOilServiceHours;
   final double lastTransmissionServiceHours;
   final double defaultHourlyRate;
+  final double defaultBreakerRate;
   final double defaultTripRate;
   final String? insuranceExpiry;
   final String? fitnessExpiry;
@@ -70,6 +71,7 @@ class VehicleModel {
     required this.lastEngineOilServiceHours,
     required this.lastTransmissionServiceHours,
     required this.defaultHourlyRate,
+    this.defaultBreakerRate = 0,
     required this.defaultTripRate,
     this.insuranceExpiry,
     this.fitnessExpiry,
@@ -103,6 +105,7 @@ class VehicleModel {
       lastEngineOilServiceHours: (json['lastEngineOilServiceHours'] as num?)?.toDouble() ?? 0,
       lastTransmissionServiceHours: (json['lastTransmissionServiceHours'] as num?)?.toDouble() ?? 0,
       defaultHourlyRate: (json['defaultHourlyRate'] as num?)?.toDouble() ?? 0,
+      defaultBreakerRate: (json['defaultBreakerRate'] as num?)?.toDouble() ?? 0,
       defaultTripRate: (json['defaultTripRate'] as num?)?.toDouble() ?? 0,
       insuranceExpiry: json['insuranceExpiry']?.toString(),
       fitnessExpiry: json['fitnessExpiry']?.toString(),

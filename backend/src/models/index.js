@@ -43,6 +43,7 @@ const vehicleSchema = new Schema(
     expectedFuelPerHour: Number,
     expectedKmPerLitre: Number,
     defaultHourlyRate: { type: Number, default: 0 },
+    defaultBreakerRate: { type: Number, default: 0 },
     defaultTripRate: { type: Number, default: 0 },
     insuranceExpiry: String,
     fitnessExpiry: String,

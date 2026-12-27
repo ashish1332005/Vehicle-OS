@@ -99,7 +99,9 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     final agreed = double.tryParse(_agreedRateCtrl.text.trim());
     final maxRate = _selectedMode == 'per_trip'
         ? _selectedVehicle.defaultTripRate
-        : _selectedVehicle.defaultHourlyRate;
+        : (_selectedMode == 'breaker_hour' && _selectedVehicle.defaultBreakerRate > 0)
+            ? _selectedVehicle.defaultBreakerRate
+            : _selectedVehicle.defaultHourlyRate;
 
     if (agreed != null && maxRate > 0 && agreed > maxRate) {
       await VoiceService.speak('तय रेट मालिक के रेट से ज्यादा नहीं हो सकता।', language: auth.language);

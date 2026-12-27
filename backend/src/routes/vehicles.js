@@ -23,6 +23,7 @@ const vehicleSchema = z.object({
   expectedFuelPerHour: z.number().positive().nullable().optional(),
   expectedKmPerLitre: z.number().positive().nullable().optional(),
   defaultHourlyRate: z.number().min(0).default(0),
+  defaultBreakerRate: z.number().min(0).default(0),
   defaultTripRate: z.number().min(0).default(0),
   insuranceExpiry: z.string().nullable().optional(),
   fitnessExpiry: z.string().nullable().optional(),

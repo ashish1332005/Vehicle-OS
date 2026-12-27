@@ -469,7 +469,12 @@ router.post(
     }
 
     const startTime = data.startTime || new Date().toISOString();
-    const maxRate = data.billingMode === 'per_trip' ? vehicle.defaultTripRate : vehicle.defaultHourlyRate;
+    const maxRate =
+      data.billingMode === 'per_trip'
+        ? vehicle.defaultTripRate
+        : data.billingMode === 'breaker_hour' && Number(vehicle.defaultBreakerRate || 0) > 0
+          ? Number(vehicle.defaultBreakerRate)
+          : vehicle.defaultHourlyRate;
     const rate = data.agreedRate ?? data.rate ?? maxRate;
     const isLowerRate = maxRate > 0 && rate < maxRate;
 
