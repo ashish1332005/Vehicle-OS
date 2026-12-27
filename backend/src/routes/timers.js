@@ -33,6 +33,33 @@ function escapeRegex(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+async function resolveOrCreateParty({ partyId, customerName, customerMobile, customerVillage }) {
+  if (partyId) return partyId;
+  const name = String(customerName || '').trim();
+  const mobile = String(customerMobile || '').trim();
+  const village = String(customerVillage || '').trim();
+  if (!name && !mobile) return null;
+
+  let party = null;
+  const digits = mobile.replace(/\D/g, '');
+  if (digits.length >= 10) {
+    const last10 = digits.slice(-10);
+    party = await Party.findOne({ mobile: { $regex: new RegExp(`${last10}$`) } });
+  }
+  if (!party && name) {
+    party = await Party.findOne({ name: { $regex: new RegExp(`^${escapeRegex(name)}$`, 'i') } });
+  }
+  if (!party) {
+    party = await Party.create({
+      name: name || `ग्राहक (${digits.slice(-4)})`,
+      mobile: mobile || undefined,
+      village: village || undefined,
+      openingBalance: 0,
+    });
+  }
+  return party._id;
+}
+
 export function computeBillSettlement({
   billingMode,
   durationMinutes = 0,
@@ -448,12 +475,20 @@ router.post(
     const lastSerial = await TimerSession.findOne({ serialNo: { $ne: null } }).sort({ serialNo: -1 }).select('serialNo');
     const nextSerial = (lastSerial?.serialNo || 1000) + 1;
 
+    // Auto-create/link Party immediately when driver enters a customer name/mobile!
+    const resolvedPartyId = await resolveOrCreateParty({
+      partyId: data.partyId || null,
+      customerName: data.customerName,
+      customerMobile: data.customerMobile,
+      customerVillage: data.customerVillage,
+    });
+
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
       serialNo: nextSerial,
       vehicleId: vehicle._id,
       driverId,
-      partyId: data.partyId || null,
+      partyId: resolvedPartyId,
       workName: data.workName || undefined,
       startTime,
       workSlots: [{ type: 'work', startTime }],
@@ -737,7 +772,15 @@ router.post(
 
     const durationHours = round2(durationMinutes / 60);
     const tripsCount = data.tripsCount ?? session.tripsCount ?? 1;
-    const partyId = data.partyId ?? session.partyId;
+    let partyId = data.partyId ?? session.partyId;
+    if (!partyId && (session.customerName || session.customerMobile)) {
+      partyId = await resolveOrCreateParty({
+        partyId: null,
+        customerName: session.customerName,
+        customerMobile: session.customerMobile,
+        customerVillage: session.customerVillage,
+      });
+    }
     const rate = data.agreedRate ?? data.rate ?? session.rate ?? 0;
     const nextHours = data.endReadingHours ?? round2((session.startReadingHours || 0) + durationHours);
     session.workSlots = slots;
