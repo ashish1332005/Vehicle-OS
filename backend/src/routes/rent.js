@@ -23,7 +23,7 @@ const rentSchema = z.object({
   partyId: z.string().min(1),
   driverId: z.string().nullable().optional(),
   billingMode: z
-    .enum(['per_trip', 'per_hour', 'per_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'])
+    .enum(['per_trip', 'per_hour', 'per_minute', 'jcb_hour', 'jcb_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'])
     .default('per_hour'),
   items: z.array(rentItemZod).optional(),
   quantity: z.number().positive().default(1),

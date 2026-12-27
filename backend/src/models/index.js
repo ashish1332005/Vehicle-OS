@@ -125,7 +125,7 @@ const rentEntrySchema = new Schema(
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     billingMode: {
       type: String,
-      enum: ['per_trip', 'per_hour', 'per_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'],
+      enum: ['per_trip', 'per_hour', 'per_minute', 'jcb_hour', 'jcb_minute', 'breaker_hour', 'breaker_minute', 'per_day', 'fixed', 'multi_item'],
       default: 'per_hour',
     },
     items: { type: [rentItemSchema], default: [] },
