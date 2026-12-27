@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RentEntry, Expense, CreditPart, VehicleReading } from '../models/index.js';
+import { RentEntry, Expense, CreditPart, VehicleReading, Supplier, SupplierPayment } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { findOrCreateSupplierByName } from './suppliers.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -86,17 +87,70 @@ router.post(
           results.creditParts.skipped++;
           continue;
         }
+        const categoryKey = cp.categoryKey || 'spare_parts';
+        let supplier = cp.supplierId ? await Supplier.findById(cp.supplierId) : null;
+        if (!supplier && cp.shopName) {
+          supplier = await findOrCreateSupplierByName(cp.shopName, categoryKey);
+        }
+        const billedAmount = cp.billedAmount != null ? round2(Number(cp.billedAmount)) : 0;
+        const isBilled = billedAmount > 0;
+        const date = cp.date || todayStr();
+        const driverId = cp.driverId || req.user.driverId || null;
+
+        let expenseId = null;
+        if (isBilled) {
+          const exp = await Expense.create({
+            date,
+            categoryKey,
+            vehicleId: cp.vehicleId || null,
+            driverId,
+            amount: billedAmount,
+            paymentMode: 'credit',
+            fuelLitres: cp.fuelLitres ? Number(cp.fuelLitres) : undefined,
+            vendorName: supplier?.name || cp.shopName,
+            description: `${cp.itemDescription}${cp.fuelLitres ? ` (${cp.fuelLitres}L)` : ''}`,
+            billNo: cp.billNo || undefined,
+            createdBy: req.user.id,
+          });
+          expenseId = exp._id;
+        }
+
         await CreditPart.create({
           clientId: cp.clientId || undefined,
-          date: cp.date || todayStr(),
+          date,
+          supplierId: supplier?._id || null,
           vehicleId: cp.vehicleId || null,
-          driverId: cp.driverId || req.user.driverId || null,
-          shopName: cp.shopName,
+          driverId,
+          shopName: supplier?.name || cp.shopName,
+          categoryKey,
           itemDescription: cp.itemDescription,
-          quantity: cp.quantity || undefined,
-          status: 'pending_bill',
+          quantity: cp.quantity || (cp.fuelLitres ? `${cp.fuelLitres} L` : undefined),
+          fuelLitres: cp.fuelLitres ? Number(cp.fuelLitres) : undefined,
+          unitRate: cp.unitRate ? Number(cp.unitRate) : undefined,
+          billPhotoUrl: cp.billPhotoUrl || undefined,
+          isCashPurchase: isBilled && cp.isCashPurchase === true,
+          paidNowAmount: isBilled && cp.isCashPurchase === true ? billedAmount : 0,
+          expenseId,
+          status: isBilled ? 'billed' : 'pending_bill',
+          billedAmount: isBilled ? billedAmount : undefined,
+          billNo: cp.billNo || undefined,
+          billedDate: isBilled ? date : undefined,
+          paymentMode: isBilled && cp.isCashPurchase === true ? (cp.paymentMode || 'cash') : undefined,
           notes: cp.notes || 'Synced from offline mode',
         });
+
+        if (isBilled && cp.isCashPurchase === true && supplier) {
+          await SupplierPayment.create({
+            supplierId: supplier._id,
+            date,
+            amount: billedAmount,
+            paymentMode: cp.paymentMode || 'cash',
+            paidByName: req.user.name || undefined,
+            referenceNo: cp.billNo || undefined,
+            notes: 'ऑफलाइन सिंक नकद भुगतान',
+            createdBy: req.user.id,
+          });
+        }
         results.creditParts.inserted++;
       } catch (err) {
         results.creditParts.errors.push({ clientId: cp.clientId, error: err.message });
