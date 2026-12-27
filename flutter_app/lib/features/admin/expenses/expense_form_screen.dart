@@ -171,6 +171,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                       DropdownMenuItem(value: 'cash', child: Text('Cash')),
                       DropdownMenuItem(value: 'bank', child: Text('Bank')),
                       DropdownMenuItem(value: 'upi', child: Text('UPI')),
+                      DropdownMenuItem(value: 'credit', child: Text('उधार (Credit)')),
                     ],
                     onChanged: (v) => setState(() => _paymentMode = v ?? 'cash'),
                   ),

@@ -13,6 +13,7 @@ class RentModel {
   final List<Map<String, dynamic>> items;
   final double quantity;
   final double rate;
+  final double discountAmount;
   final double totalAmount;
   final double? startReading;
   final double? endReading;
@@ -34,6 +35,7 @@ class RentModel {
     this.items = const [],
     required this.quantity,
     required this.rate,
+    this.discountAmount = 0,
     required this.totalAmount,
     this.startReading,
     this.endReading,
@@ -59,6 +61,7 @@ class RentModel {
           .toList(),
       quantity: (json['quantity'] as num?)?.toDouble() ?? 0,
       rate: (json['rate'] as num?)?.toDouble() ?? 0,
+      discountAmount: (json['discountAmount'] as num?)?.toDouble() ?? 0,
       totalAmount: (json['totalAmount'] as num?)?.toDouble() ?? 0,
       startReading: (json['startReading'] as num?)?.toDouble(),
       endReading: (json['endReading'] as num?)?.toDouble(),

@@ -121,7 +121,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
     _dateCtrl = TextEditingController(text: r?.date ?? DateFormat('yyyy-MM-dd').format(DateTime.now()));
     _locCtrl = TextEditingController(text: r?.location ?? '');
     _notesCtrl = TextEditingController(text: r?.notes ?? '');
-    _discountCtrl = TextEditingController(text: '0');
+    _discountCtrl = TextEditingController(text: r != null ? r.discountAmount.round().toString() : '0');
 
     if (r != null && r.items.isNotEmpty) {
       for (final it in r.items) {
@@ -292,7 +292,12 @@ class _RentFormScreenState extends State<RentFormScreen> {
                   icon: const Icon(Icons.add_circle_outline, size: 18),
                   label: const Text('आइटम जोड़ें'),
                   onPressed: () {
-                    setState(() => _items.add(_RentLineItem(itemType: 'breaker_hour', hours: '1', mins: '0', rate: '1500')));
+                    final vMatches = data.vehicles.where((e) => e.id == _vehicleId);
+                    final veh = vMatches.isEmpty ? null : vMatches.first;
+                    final brkRate = (veh != null && veh.defaultBreakerRate > 0)
+                        ? veh.defaultBreakerRate.round().toString()
+                        : (veh != null && veh.defaultHourlyRate > 0 ? veh.defaultHourlyRate.round().toString() : '1500');
+                    setState(() => _items.add(_RentLineItem(itemType: 'breaker_hour', hours: '1', mins: '0', rate: brkRate)));
                   },
                 ),
               ],
@@ -321,7 +326,23 @@ class _RentFormScreenState extends State<RentFormScreen> {
                             items: _itemTypes
                                 .map((t) => DropdownMenuItem(value: t.$1, child: Text(t.$2)))
                                 .toList(),
-                            onChanged: (v) => setState(() => it.itemType = v ?? 'jcb_hour'),
+                            onChanged: (v) {
+                              final nextType = v ?? 'jcb_hour';
+                              setState(() {
+                                it.itemType = nextType;
+                                final vMatches = data.vehicles.where((e) => e.id == _vehicleId);
+                                final veh = vMatches.isEmpty ? null : vMatches.first;
+                                if (veh != null) {
+                                  if (nextType == 'breaker_hour' && veh.defaultBreakerRate > 0) {
+                                    it.rateCtrl.text = veh.defaultBreakerRate.round().toString();
+                                  } else if (nextType == 'jcb_hour' && veh.defaultHourlyRate > 0) {
+                                    it.rateCtrl.text = veh.defaultHourlyRate.round().toString();
+                                  } else if (nextType == 'per_trip' && veh.defaultTripRate > 0) {
+                                    it.rateCtrl.text = veh.defaultTripRate.round().toString();
+                                  }
+                                }
+                              });
+                            },
                           ),
                         ),
                         if (_items.length > 1)
