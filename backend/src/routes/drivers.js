@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Driver, Attendance, DriverAdvance, TimerSession, RentEntry, Expense, CashHandover } from '../models/index.js';
+import { Driver, Attendance, DriverAdvance, TimerSession, RentEntry, Expense, CashHandover, Payment, CreditPart } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
+import { attachFallbackBillPhotos } from './suppliers.js';
 import { currentMonthStr, daysUntil, getMonthRange, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -90,6 +91,130 @@ export async function calculateDriverSalaryForMonth(driver, monthStr) {
     cashBalance,
   };
 }
+
+// GET /api/drivers/my-summary - Driver's OWN work, payment collections, expenses & cash-in-hand (strict isolation!)
+router.get(
+  '/my-summary',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const driverId = req.user.role === 'driver' ? req.user.driverId : (req.query.driverId || req.user.driverId);
+    if (!driverId) {
+      return res.status(400).json({ success: false, error: 'driverId is required' });
+    }
+    const month = String(req.query.month || currentMonthStr());
+    const { start, end } = getMonthRange(month);
+    const startIso = new Date(`${start}T00:00:00+05:30`).toISOString();
+    const endIso = new Date(`${end}T23:59:59.999+05:30`).toISOString();
+
+    const [timers, creditParts, directExpenses, handovers, driverPayments] = await Promise.all([
+      TimerSession.find({ driverId, startTime: { $gte: startIso, $lte: endIso } })
+        .select('-locationHistory')
+        .populate('vehicleId', 'name registrationNo')
+        .populate('partyId', 'name village mobile')
+        .sort({ startTime: -1 }),
+      CreditPart.find({ driverId, status: { $ne: 'cancelled' }, date: { $gte: start, $lte: end } })
+        .populate('vehicleId', 'name registrationNo')
+        .populate('supplierId', 'name type')
+        .sort({ date: -1, createdAt: -1 }),
+      Expense.find({ driverId, date: { $gte: start, $lte: end }, paymentMode: { $ne: 'credit' } })
+        .populate('vehicleId', 'name registrationNo')
+        .sort({ date: -1, createdAt: -1 }),
+      CashHandover.find({ driverId, date: { $gte: start, $lte: end } }).sort({ date: -1, createdAt: -1 }),
+      Payment.find({ collectedByDriverId: driverId, date: { $gte: start, $lte: end } })
+        .populate('partyId', 'name village')
+        .sort({ date: -1, createdAt: -1 }),
+    ]);
+
+    const photoMap = await attachFallbackBillPhotos(creditParts);
+    const myPurchases = creditParts.map((doc) => {
+      const cp = doc.toJSON();
+      return {
+        ...cp,
+        billPhotoUrl:
+          cp.billPhotoUrl ||
+          photoMap.get(`credit_part:${cp.id}`) ||
+          (cp.expenseId ? photoMap.get(`expense:${cp.expenseId}`) : null) ||
+          null,
+        supplierName: cp.supplierId?.name || cp.shopName,
+        vehicleName: cp.vehicleId?.name || null,
+      };
+    });
+
+    const totalCashCollected = Math.round(
+      driverPayments
+        .filter((p) => p.paymentMode === 'cash')
+        .reduce((s, p) => s + Number(p.amount || 0), 0)
+    );
+    const totalOnlineCollected = Math.round(
+      driverPayments
+        .filter((p) => p.paymentMode === 'upi' || p.paymentMode === 'bank')
+        .reduce((s, p) => s + Number(p.amount || 0), 0)
+    );
+    const totalCashExpenses = Math.round(
+      directExpenses
+        .filter((e) => e.paymentMode === 'cash')
+        .reduce((s, e) => s + Number(e.amount || 0), 0) +
+      myPurchases
+        .filter((cp) => cp.isCashPurchase && (cp.paymentMode || 'cash') === 'cash')
+        .reduce((s, cp) => s + Number(cp.paidNowAmount || cp.billedAmount || 0), 0)
+    );
+    const totalHandedOver = Math.round(
+      handovers.reduce((s, h) => s + Number(h.amount || 0), 0)
+    );
+    const cashInHand = Math.round(totalCashCollected - totalCashExpenses - totalHandedOver);
+
+    res.json({
+      success: true,
+      month,
+      cashSummary: {
+        totalCashCollected,
+        totalOnlineCollected,
+        totalCashExpenses,
+        totalHandedOver,
+        cashInHand,
+      },
+      timers: timers.map((t) => t.toJSON()),
+      payments: driverPayments.map((p) => {
+        const o = p.toJSON();
+        return { ...o, partyName: o.partyId?.name || 'ग्राहक', partyVillage: o.partyId?.village || null };
+      }),
+      purchases: myPurchases,
+      expenses: directExpenses.map((e) => {
+        const o = e.toJSON();
+        return { ...o, vehicleName: o.vehicleId?.name || null };
+      }),
+      handovers: handovers.map((h) => h.toJSON()),
+    });
+  })
+);
+
+// DELETE /api/drivers/advances/:advanceId (Soft delete driver advance -> Trash Backup)
+router.delete(
+  '/advances/:advanceId',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await DriverAdvance.findById(req.params.advanceId).populate('driverId', 'name');
+    if (!existing) return res.status(404).json({ success: false, error: 'Advance not found' });
+    const title = `ड्राइवर उपाड़ — ${existing.driverId?.name || 'Driver'}`;
+    const trash = await moveToTrash({
+      entityType: 'expense',
+      doc: existing,
+      title,
+      subtitle: `${existing.date} • ${existing.paymentMode}`,
+      amount: existing.amount,
+      date: existing.date,
+      user: req.user,
+    });
+    await DriverAdvance.findByIdAndDelete(req.params.advanceId);
+    res.json({
+      success: true,
+      message: 'Driver advance moved to Trash Backup',
+      trashId: String(trash._id),
+      originalId: String(existing._id),
+    });
+  })
+);
 
 // GET /api/drivers
 router.get(

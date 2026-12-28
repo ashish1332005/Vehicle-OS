@@ -56,13 +56,37 @@ class StorageService {
     final raw = prefs.getString(_offlineQueueKey);
     if (raw == null) {
       return {
+        'timerSessions': [],
         'rentEntries': [],
         'expenses': [],
         'creditParts': [],
         'readings': [],
+        'handovers': [],
       };
     }
-    return jsonDecode(raw) as Map<String, dynamic>;
+    final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    decoded.putIfAbsent('timerSessions', () => []);
+    decoded.putIfAbsent('rentEntries', () => []);
+    decoded.putIfAbsent('expenses', () => []);
+    decoded.putIfAbsent('creditParts', () => []);
+    decoded.putIfAbsent('readings', () => []);
+    decoded.putIfAbsent('handovers', () => []);
+    return decoded;
+  }
+
+  static Future<void> saveOfflineCache(String key, List<Map<String, dynamic>> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('offline_cache_$key', jsonEncode(items));
+  }
+
+  static Future<List<Map<String, dynamic>>> getOfflineCache(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('offline_cache_$key');
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List<dynamic>)
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   static Future<void> saveActiveDriverTimer(Map<String, dynamic>? timer) async {

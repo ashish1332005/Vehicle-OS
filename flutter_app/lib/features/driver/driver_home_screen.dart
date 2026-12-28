@@ -9,6 +9,7 @@ import '../../core/services/api_client.dart';
 import '../../core/services/location_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/offline_sync_service.dart';
+import '../../core/services/storage_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
@@ -46,6 +47,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkOffline();
+    OfflineSyncService.startAutoSyncListener(onSynced: () {
+      if (!mounted) return;
+      _checkOffline();
+      context.read<AppDataProvider>().loadForDriver();
+    });
     NotificationService.onDriverAction = _handleNotificationAction;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -140,7 +146,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final data = context.read<AppDataProvider>();
     final driverId = context.read<AuthProvider>().user?.driverId;
     final active = _myActiveTimer(data, driverId);
-    if (active == null || !active.isActive || active.id.startsWith('offline_')) return;
+    if (active == null || !active.isActive) return;
 
     _gpsPinging = true;
     try {
@@ -150,6 +156,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
 
       final coords = await LocationService.getCurrentCoords(requestPermission: false);
       if (coords == null) return;
+      if (active.id.startsWith('offline_')) {
+        // Store GPS breadcrumb locally with original timestamp so Admin sees exact 8:00 AM route once synced!
+        final raw = await StorageService.getActiveDriverTimer();
+        if (raw != null) {
+          final hist = List<dynamic>.from(raw['locationHistory'] as List<dynamic>? ?? []);
+          hist.add({'lat': coords['lat'], 'lng': coords['lng'], 'ts': DateTime.now().toIso8601String()});
+          raw['locationHistory'] = hist;
+          raw['endLat'] = coords['lat'];
+          raw['endLng'] = coords['lng'];
+          raw['lastPingAt'] = DateTime.now().toIso8601String();
+          await StorageService.saveActiveDriverTimer(raw);
+          if (mounted) setState(() => _lastGpsPingAt = DateTime.now());
+        }
+        return;
+      }
       await ApiClient.patch('/timers/${active.id}/location', body: {
         'lat': coords['lat'],
         'lng': coords['lng'],
@@ -260,11 +281,48 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     }
   }
 
+  Future<void> _updateTrips(TimerModel active, int delta) async {
+    final next = (active.tripsCount + delta).clamp(1, 999);
+    if (next == active.tripsCount) return;
+    final data = context.read<AppDataProvider>();
+    if (active.id.startsWith('offline_')) {
+      final raw = await StorageService.getActiveDriverTimer();
+      if (raw != null) {
+        raw['tripsCount'] = next;
+        await StorageService.saveActiveDriverTimer(raw);
+        await data.setActiveTimerLocal(TimerModel.fromJson(raw));
+      }
+      return;
+    }
+    try {
+      final res = await ApiClient.patch('/timers/${active.id}/trips', body: {'tripsCount': next});
+      final updated = res['data'] as Map?;
+      if (updated != null) {
+        await data.setActiveTimerLocal(TimerModel.fromJson(Map<String, dynamic>.from(updated)));
+      }
+      await data.loadTimers();
+    } catch (_) {}
+  }
+
   Future<void> _handlePause(TimerModel active) async {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
     setState(() => _busy = true);
     try {
+      if (active.id.startsWith('offline_')) {
+        final raw = await StorageService.getActiveDriverTimer();
+        if (raw != null) {
+          final nowIso = DateTime.now().toIso8601String();
+          final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+          slots.add({'type': 'break', 'startTime': nowIso});
+          raw['workSlots'] = slots;
+          raw['status'] = 'paused';
+          await StorageService.saveActiveDriverTimer(raw);
+          await data.setActiveTimerLocal(TimerModel.fromJson(raw));
+        }
+        return;
+      }
       final res = await ApiClient.post('/timers/${active.id}/pause');
       final updated = res['data'] as Map?;
       if (updated != null) {
@@ -296,6 +354,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final data = context.read<AppDataProvider>();
     setState(() => _busy = true);
     try {
+      if (active.id.startsWith('offline_')) {
+        final raw = await StorageService.getActiveDriverTimer();
+        if (raw != null) {
+          final nowIso = DateTime.now().toIso8601String();
+          final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+          slots.add({'type': 'work', 'startTime': nowIso});
+          raw['workSlots'] = slots;
+          raw['status'] = 'running';
+          await StorageService.saveActiveDriverTimer(raw);
+          await data.setActiveTimerLocal(TimerModel.fromJson(raw));
+        }
+        return;
+      }
       final res = await ApiClient.post('/timers/${active.id}/resume');
       final updated = res['data'] as Map?;
       if (updated != null) {
@@ -351,6 +423,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
 
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();
+    if (active.id.startsWith('offline_')) {
+      try {
+        final raw = await StorageService.getActiveDriverTimer() ?? active.toJson();
+        final nowIso = DateTime.now().toIso8601String();
+        final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+        raw['workSlots'] = slots;
+        raw['endTime'] = nowIso;
+        raw['status'] = 'completed';
+        raw['totalWorkMinutes'] = workedBeforeStop.inMinutes;
+        if (coords != null) {
+          raw['endLat'] = coords['lat'];
+          raw['endLng'] = coords['lng'];
+        }
+        await OfflineSyncService.enqueue('timerSessions', raw);
+        await LocationService.stopBackgroundTracking();
+        await NotificationService.clearDriverWorkBanner();
+        await data.setActiveTimerLocal(null);
+        await _checkOffline();
+        await VoiceService.speak('काम ऑफलाइन सेव हो गया। नेटवर्क आते ही अपने आप सर्वर पर चला जाएगा।', language: auth.language);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('काम ऑफलाइन सेव हो गया — असली समय के साथ नेट आते ही सिंक होगा ✓'),
+              backgroundColor: AppColors.warning,
+            ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     try {
       final res = await ApiClient.post('/timers/${active.id}/stop', body: {
         'autoCreateRent': true,
@@ -659,6 +764,46 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                         Text(
                           'कुल ब्रेक लिया: ${totalBreakDur.inMinutes} मिनट',
                           style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                      if (activeTimer.billingMode == 'per_trip') ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white12,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.primary),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              IconButton(
+                                style: IconButton.styleFrom(backgroundColor: Colors.white24),
+                                icon: const Icon(Icons.remove, color: Colors.white),
+                                onPressed: () => _updateTrips(activeTimer, -1),
+                              ),
+                              Column(
+                                children: [
+                                  const Text('कुल फेरे / ट्रिप', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                                  Text(
+                                    '${activeTimer.tripsCount}',
+                                    style: const TextStyle(color: AppColors.primary, fontSize: 28, fontWeight: FontWeight.w900),
+                                  ),
+                                ],
+                              ),
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: AppColors.darkNavy,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                ),
+                                icon: const Icon(Icons.add, size: 20),
+                                label: const Text('+1 फेरा', style: TextStyle(fontWeight: FontWeight.w900)),
+                                onPressed: () => _updateTrips(activeTimer, 1),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                       if (activeTimer.workSlots.isNotEmpty) ...[

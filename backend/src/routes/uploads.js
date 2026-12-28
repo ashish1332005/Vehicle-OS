@@ -38,6 +38,75 @@ router.get(
   })
 );
 
+// POST /api/uploads/parse-bill - Hybrid AI Vision OCR (reads BOTH printed & messy handwritten Hindi/English bills + JCB meters)
+router.post(
+  '/parse-bill',
+  authenticate,
+  upload.single('file'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ success: false, error: 'Image file is required' });
+    }
+    const mode = String(req.body.mode || 'auto').trim(); // diesel | parts | meter | auto
+    const mimeType = inferMimeType(req.file);
+    const apiKey = process.env.GEMINI_API_KEY || '';
+
+    try {
+      if (!apiKey) {
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+      }
+      const b64 = fs.readFileSync(req.file.path).toString('base64');
+      const prompt =
+        mode === 'meter'
+          ? `Read the JCB/machinery hour-meter reading from this photo. Return ONLY valid JSON: {"meterReading": number|null}. Example: 5717.7 (1 decimal tenth). No markdown.`
+          : `You are an expert Indian accounting bill reader. Read this ${mode === 'diesel' ? 'petrol/diesel pump thermal receipt' : 'printed or handwritten Hindi/English spare-parts, service, or diesel bill'} accurately, even if handwriting is messy.
+Return ONLY valid JSON with these exact keys (use null if not visible):
+{
+  "docType": "diesel" | "parts" | "service" | "other",
+  "shopOrPumpName": string | null,
+  "amount": number | null,
+  "litres": number | null,
+  "rate": number | null,
+  "billNo": string | null,
+  "date": "YYYY-MM-DD" | null,
+  "itemsSummary": string | null
+}
+Rules: amount = final grand total / sale rupees (number only). If litres and rate are visible, cross-check litres*rate ~= amount. No markdown fences.`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: b64 } },
+              ],
+            },
+          ],
+          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+        }),
+      });
+      if (!resp.ok) {
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+      }
+      const json = await resp.json();
+      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      return res.json({ success: true, source: 'gemini_vision', data: parsed });
+    } catch (_) {
+      return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+    } finally {
+      try {
+        if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      } catch (_) {}
+    }
+  })
+);
+
 // POST /api/uploads - Uploads to Cloudinary when configured, falls back to persistent MongoDB storage
 router.post(
   '/',

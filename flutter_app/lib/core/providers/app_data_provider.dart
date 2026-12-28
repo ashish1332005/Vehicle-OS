@@ -78,12 +78,30 @@ class AppDataProvider extends ChangeNotifier {
     }
   }
 
-  /// Lightweight, fault-isolated loader for Driver App:
-  /// Restores cached active timer FIRST so running work never disappears!
+  /// Lightweight, fault-isolated, Offline-First loader for Driver App:
+  /// Restores cached active timer + vehicles + parties + suppliers + timers FIRST!
   Future<void> loadForDriver() async {
     loading = true;
     error = null;
     await restoreCachedActiveTimer();
+    try {
+      if (vehicles.isEmpty) {
+        final cv = await StorageService.getOfflineCache('vehicles');
+        if (cv.isNotEmpty) vehicles = cv.map(VehicleModel.fromJson).toList();
+      }
+      if (parties.isEmpty) {
+        final cp = await StorageService.getOfflineCache('parties');
+        if (cp.isNotEmpty) parties = cp.map(PartyModel.fromJson).toList();
+      }
+      if (suppliers.isEmpty) {
+        final cs = await StorageService.getOfflineCache('suppliers');
+        if (cs.isNotEmpty) suppliers = cs;
+      }
+      if (timers.isEmpty) {
+        final ct = await StorageService.getOfflineCache('timers');
+        if (ct.isNotEmpty) timers = ct.map(TimerModel.fromJson).toList();
+      }
+    } catch (_) {}
     notifyListeners();
 
     bool vehiclesOk = false;
@@ -135,17 +153,21 @@ class AppDataProvider extends ChangeNotifier {
 
   Future<void> loadVehicles({bool notify = true}) async {
     final res = await ApiClient.get('/vehicles');
-    vehicles = (res['data'] as List<dynamic>? ?? [])
-        .map((e) => VehicleModel.fromJson(Map<String, dynamic>.from(e as Map)))
+    final raw = (res['data'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    vehicles = raw.map(VehicleModel.fromJson).toList();
+    await StorageService.saveOfflineCache('vehicles', raw);
     if (notify) notifyListeners();
   }
 
   Future<void> loadParties({bool notify = true}) async {
     final res = await ApiClient.get('/parties');
-    parties = (res['data'] as List<dynamic>? ?? [])
-        .map((e) => PartyModel.fromJson(Map<String, dynamic>.from(e as Map)))
+    final raw = (res['data'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    parties = raw.map(PartyModel.fromJson).toList();
+    await StorageService.saveOfflineCache('parties', raw);
     if (notify) notifyListeners();
   }
 
@@ -188,9 +210,11 @@ class AppDataProvider extends ChangeNotifier {
 
   Future<void> loadTimers({bool notify = true}) async {
     final res = await ApiClient.get('/timers');
-    timers = (res['data'] as List<dynamic>? ?? [])
-        .map((e) => TimerModel.fromJson(Map<String, dynamic>.from(e as Map)))
+    final raw = (res['data'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    timers = raw.map(TimerModel.fromJson).toList();
+    await StorageService.saveOfflineCache('timers', raw);
     final activeMatches = timers.where((t) => t.isActive);
     if (activeMatches.isNotEmpty) {
       cachedActiveTimer = activeMatches.first;
@@ -207,6 +231,7 @@ class AppDataProvider extends ChangeNotifier {
     suppliers = (res['data'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    await StorageService.saveOfflineCache('suppliers', suppliers);
     if (notify) notifyListeners();
   }
 

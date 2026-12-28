@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/loading_view.dart';
 
@@ -393,6 +394,23 @@ class _CashbookDiaryScreenState extends State<CashbookDiaryScreen> {
                             ),
                           ],
                         ),
+                        if ((e['deletePath']?.toString() ?? '').isNotEmpty &&
+                            (e['rawId']?.toString() ?? '').isNotEmpty &&
+                            (e['entityType']?.toString() ?? '').isNotEmpty)
+                          IconButton(
+                            tooltip: 'डिलीट बैकअप में भेजें',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.only(left: 6),
+                            icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.danger),
+                            onPressed: () => deleteWithBackup(
+                              context,
+                              apiPath: e['deletePath'].toString(),
+                              entityType: e['entityType'].toString(),
+                              originalId: e['rawId'].toString(),
+                              label: '${e['title'] ?? 'एंट्री'} (₹${_fmt(e['amount'])})',
+                              onSuccess: _load,
+                            ),
+                          ),
                       ],
                     ),
                   ),

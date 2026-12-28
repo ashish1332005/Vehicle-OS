@@ -6,6 +6,7 @@ import '../../../core/services/api_client.dart';
 import '../../../core/services/biometric_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../drivers/driver_detail_screen.dart';
@@ -486,6 +487,8 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
               const SizedBox(height: 6),
               ...handovers.map((raw) {
                 final h = Map<String, dynamic>.from(raw as Map);
+                final hid = (h['id'] ?? h['_id'] ?? '').toString();
+                final driverName = (h['driverId'] as Map?)?['name']?.toString() ?? '-';
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: AppCard(
@@ -495,12 +498,27 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            '${(h['driverId'] as Map?)?['name'] ?? '-'} → ${h['receiverName']}${h['verifiedByBiometric'] == true ? ' ✓' : ''}',
+                            '$driverName → ${h['receiverName']}${h['verifiedByBiometric'] == true ? ' ✓' : ''}',
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                         Text('₹${h['amount']}',
                             style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.success)),
+                        if (hid.isNotEmpty)
+                          IconButton(
+                            tooltip: 'डिलीट बैकअप में भेजें',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.only(left: 6),
+                            icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                            onPressed: () => deleteWithBackup(
+                              context,
+                              apiPath: '/handovers/$hid',
+                              entityType: 'cash_handover',
+                              originalId: hid,
+                              label: '$driverName कैश जमा ₹${h['amount']}',
+                              onSuccess: _load,
+                            ),
+                          ),
                       ],
                     ),
                   ),

@@ -423,4 +423,41 @@ router.post(
   })
 );
 
+// DELETE /api/parties/:id/payments/:paymentId (Soft delete individual payment -> Trash Backup)
+router.delete(
+  '/:id/payments/:paymentId',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Payment.findOne({ _id: req.params.paymentId, partyId: req.params.id }).populate('partyId', 'name');
+    if (!existing) return res.status(404).json({ success: false, error: 'Payment not found' });
+    const title = `पेमेंट — ${existing.partyId?.name || 'Party'}`;
+    const trash = await moveToTrash({
+      entityType: 'payment',
+      doc: existing,
+      title,
+      subtitle: `${existing.date} • ${existing.paymentMode}`,
+      amount: existing.amount,
+      date: existing.date,
+      user: req.user,
+    });
+    await Payment.findByIdAndDelete(req.params.paymentId);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'payment',
+      entityId: existing._id,
+      summary: `Moved party payment Rs.${existing.amount} (${existing.partyId?.name || ''}) to backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({
+      success: true,
+      message: 'Payment moved to Trash Backup',
+      trashId: String(trash._id),
+      entityType: 'payment',
+      originalId: String(existing._id),
+    });
+  })
+);
+
 export default router;

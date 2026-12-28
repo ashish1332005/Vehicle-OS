@@ -7,6 +7,7 @@ import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
 import '../../core/services/fuel_slip_ocr_service.dart';
+import '../../core/services/location_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
@@ -120,7 +121,7 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
         _ocrMatched = false;
       });
 
-      final result = await FuelSlipOcrService.scanFile(file);
+      final result = await FuelSlipOcrService.scanSmart(file, mode: _mode);
       if (!mounted) return;
 
       if (result.amount != null && result.amount! > 0) {
@@ -134,6 +135,26 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
       }
       if (result.billNo != null && result.billNo!.isNotEmpty) {
         _billNoCtrl.text = result.billNo!;
+      }
+      if (_mode == 'parts' && result.itemsSummary != null && result.itemsSummary!.isNotEmpty && _itemCtrl.text.trim().isEmpty) {
+        _itemCtrl.text = result.itemsSummary!;
+      }
+      if (result.shopOrPumpName != null && result.shopOrPumpName!.isNotEmpty && _selectedSupplierId == null && _shopCtrl.text.trim().isEmpty) {
+        // Match existing supplier by name if possible, else pre-fill custom shop name!
+        final lower = result.shopOrPumpName!.toLowerCase();
+        final allSup = context.read<AppDataProvider>().suppliers;
+        final matched = allSup.where((s) {
+          final sn = s['name']?.toString().toLowerCase() ?? '';
+          return sn.isNotEmpty && (sn.contains(lower) || lower.contains(sn));
+        }).toList();
+        if (matched.isNotEmpty) {
+          _useCustomShop = false;
+          _selectedSupplierId = matched.first['id']?.toString();
+          _selectedSupplierName = matched.first['name']?.toString();
+        } else {
+          _useCustomShop = true;
+          _shopCtrl.text = result.shopOrPumpName!;
+        }
       }
 
       if (result.hasAnyData) {
@@ -222,6 +243,12 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
 
     setState(() => _saving = true);
 
+    // Silently capture GPS in background so Petrol Pump location updates automatically (zero popup!)
+    Map<String, double>? silentCoords;
+    try {
+      silentCoords = await LocationService.getCurrentCoords(requestPermission: false);
+    } catch (_) {}
+
     // Upload bill photo ONCE and reuse URL if user confirms duplicate retry
     if (_photoFile != null && (_uploadedPhotoUrl == null || _uploadedPhotoUrl!.isEmpty)) {
       try {
@@ -247,6 +274,8 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
       if (hasBilledAmount) 'billedAmount': amt,
       if (billNo.isNotEmpty) 'billNo': billNo,
       if (_uploadedPhotoUrl != null && _uploadedPhotoUrl!.isNotEmpty) 'billPhotoUrl': _uploadedPhotoUrl,
+      if (silentCoords != null) 'lat': silentCoords['lat'],
+      if (silentCoords != null) 'lng': silentCoords['lng'],
       'isCashPurchase': hasBilledAmount && _isCashPurchase,
       'paymentMode': 'cash',
       'allowDuplicate': allowDuplicate,
@@ -335,6 +364,8 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
       await OfflineSyncService.enqueue('creditParts', {
         ...payload,
         'shopName': shopName,
+        if (_selectedSupplierId != null && !_useCustomShop) 'supplierId': _selectedSupplierId,
+        if (_photoFile != null && _uploadedPhotoUrl == null) 'localBillPhotoPath': _photoFile!.path,
       });
       _amountCtrl.clear();
       _litresCtrl.clear();

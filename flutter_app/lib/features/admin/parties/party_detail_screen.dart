@@ -381,6 +381,8 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                 ..._timeline.map((item) {
                   final row = Map<String, dynamic>.from(item as Map);
                   final isRent = row['entryType'] == 'rent';
+                  final rowId = (row['id'] ?? row['_id'] ?? '').toString();
+                  final amtLabel = isRent ? '₹${row['debit']}' : '₹${row['credit']}';
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: AppCard(
@@ -410,6 +412,28 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                               color: isRent ? AppColors.danger : AppColors.success,
                             ),
                           ),
+                          if (rowId.isNotEmpty)
+                            IconButton(
+                              tooltip: 'एंट्री हटाएं (बैकअप)',
+                              constraints: const BoxConstraints(),
+                              padding: const EdgeInsets.only(left: 6),
+                              icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                              onPressed: () => deleteWithBackup(
+                                context,
+                                apiPath: isRent
+                                    ? '/rent/$rowId'
+                                    : '/parties/${_party.id}/payments/$rowId',
+                                entityType: isRent ? 'rent' : 'payment',
+                                originalId: rowId,
+                                label: '${row['description'] ?? (isRent ? 'किराया' : 'पेमेंट')} ($amtLabel)',
+                                onSuccess: () async {
+                                  await _loadLedger();
+                                  if (mounted) {
+                                    await context.read<AppDataProvider>().loadParties();
+                                  }
+                                },
+                              ),
+                            ),
                         ],
                       ),
                     ),

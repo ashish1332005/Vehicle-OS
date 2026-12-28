@@ -179,11 +179,13 @@ const paymentSchema = new Schema(
     paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
     referenceNo: String,
     notes: String,
+    collectedByDriverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
 paymentSchema.index({ partyId: 1, date: -1 });
+paymentSchema.index({ collectedByDriverId: 1, date: -1 });
 
 const attendanceSchema = new Schema(
   {
@@ -249,7 +251,9 @@ const workSlotSchema = new Schema(
 const timerSessionSchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
+    billYear: { type: Number, index: true },
     serialNo: { type: Number, index: true },
+    billCode: { type: String, index: true },
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
     driverId: { type: Schema.Types.ObjectId, ref: 'Driver', required: true },
     partyId: { type: Schema.Types.ObjectId, ref: 'Party', default: null },
@@ -504,6 +508,9 @@ const supplierSchema = new Schema(
     mobile: String,
     village: String,
     address: String,
+    lat: Number,
+    lng: Number,
+    geofenceRadiusMeters: { type: Number, default: 300 },
     openingBalance: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true, index: true },
     notes: String,

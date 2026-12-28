@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
-import { checkDuplicatePurchase, findOrCreateSupplierByName } from './suppliers.js';
+import { checkDuplicatePurchase, findOrCreateSupplierByName, attachFallbackBillPhotos } from './suppliers.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -34,11 +34,19 @@ router.get(
       .populate('driverId', 'name')
       .sort({ date: -1, createdAt: -1 });
 
+    const photoMap = await attachFallbackBillPhotos(docs);
+
     const rows = docs
       .map((doc) => {
         const cp = doc.toJSON();
+        const fallbackUrl =
+          cp.billPhotoUrl ||
+          photoMap.get(`credit_part:${cp.id}`) ||
+          (cp.expenseId ? photoMap.get(`expense:${cp.expenseId}`) : null) ||
+          null;
         return {
           ...cp,
+          billPhotoUrl: fallbackUrl,
           supplierName: cp.supplierId?.name || cp.shopName || null,
           supplierType: cp.supplierId?.type || null,
           supplierId: cp.supplierId?.id || cp.supplierId || null,
@@ -84,6 +92,8 @@ router.post(
       isCashPurchase: z.boolean().default(false),
       paidNowAmount: z.number().min(0).default(0),
       paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+      lat: z.number().nullable().optional(),
+      lng: z.number().nullable().optional(),
       notes: z.string().nullable().optional(),
       allowDuplicate: z.boolean().default(false),
     });
@@ -97,6 +107,12 @@ router.post(
       supplier = await findOrCreateSupplierByName(data.shopName.trim(), data.categoryKey);
     } else {
       return res.status(400).json({ success: false, error: 'supplierId or shopName is required' });
+    }
+
+    if (data.lat != null && data.lng != null && (supplier.lat == null || supplier.lng == null)) {
+      supplier.lat = data.lat;
+      supplier.lng = data.lng;
+      await supplier.save();
     }
 
     const billedAmount = data.billedAmount != null ? round2(data.billedAmount) : 0;

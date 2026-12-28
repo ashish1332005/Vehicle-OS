@@ -6,6 +6,7 @@ import '../../../core/services/api_client.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../map/fleet_map_screen.dart';
@@ -178,7 +179,10 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     final disc = (t['discountAmount'] as num?) ?? 0;
     final billed = _calcBill(t);
     final timerId = (t['id'] ?? t['_id'] ?? '').toString();
-    final serial = t['serialNo']?.toString() ?? (timerId.length >= 4 ? timerId.substring(timerId.length - 4) : timerId);
+    final billCode = t['billCode']?.toString() ?? '';
+    final serial = billCode.isNotEmpty
+        ? billCode
+        : (t['serialNo']?.toString() ?? (timerId.length >= 4 ? timerId.substring(timerId.length - 4) : timerId));
 
     showModalBottomSheet(
       context: context,
@@ -196,8 +200,26 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('ग्राहक विवरण • पर्ची #$serial',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                Expanded(
+                  child: Text('ग्राहक विवरण • पर्ची #$serial',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                ),
+                if (timerId.isNotEmpty)
+                  IconButton(
+                    tooltip: 'काम हटाएं (बैकअप)',
+                    icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+                    onPressed: () async {
+                      final ok = await deleteWithBackup(
+                        context,
+                        apiPath: '/timers/$timerId',
+                        entityType: 'timer',
+                        originalId: timerId,
+                        label: '$custName (पर्ची #$serial • ₹$billed)',
+                        onSuccess: _load,
+                      );
+                      if (ok && ctx.mounted) Navigator.pop(ctx);
+                    },
+                  ),
                 IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
               ],
             ),
@@ -633,6 +655,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                         DataColumn(label: Text('काम', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('छूट', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('बिल', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('हटाएं', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                       ],
                       rows: timers.map((raw) {
                         final t = Map<String, dynamic>.from(raw as Map);
@@ -647,6 +670,8 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                         final workMins = (t['totalWorkMinutes'] as num?) ?? (t['durationMinutes'] as num?) ?? 0;
                         final disc = (t['discountAmount'] as num?) ?? 0;
                         final bill = _calcBill(t);
+                        final rowTimerId = (t['id'] ?? t['_id'] ?? '').toString();
+                        final rowBillCode = t['billCode']?.toString() ?? '';
 
                         return DataRow(
                           onSelectChanged: (_) => _showCustomerDetailSheet(t),
@@ -665,8 +690,12 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(custName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                                if (custVillage.isNotEmpty)
-                                  Text(custVillage, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                if (custVillage.isNotEmpty || rowBillCode.isNotEmpty)
+                                  Text(
+                                    [if (rowBillCode.isNotEmpty) '#$rowBillCode', if (custVillage.isNotEmpty) custVillage]
+                                        .join(' • '),
+                                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                  ),
                               ],
                             )),
                             DataCell(Text(
@@ -684,6 +713,24 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                             )),
                             DataCell(Text('₹$bill',
                                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.success))),
+                            DataCell(
+                              rowTimerId.isEmpty
+                                  ? const SizedBox.shrink()
+                                  : IconButton(
+                                      tooltip: 'डिलीट बैकअप में भेजें',
+                                      constraints: const BoxConstraints(),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                                      onPressed: () => deleteWithBackup(
+                                        context,
+                                        apiPath: '/timers/$rowTimerId',
+                                        entityType: 'timer',
+                                        originalId: rowTimerId,
+                                        label: '$custName (₹$bill)',
+                                        onSuccess: _load,
+                                      ),
+                                    ),
+                            ),
                           ],
                         );
                       }).toList(),

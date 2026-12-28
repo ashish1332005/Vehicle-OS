@@ -123,4 +123,21 @@ class ApiClient {
     final res = await http.Response.fromStream(streamed);
     return _decode(res);
   }
+
+  static Future<Map<String, dynamic>> parseBillImage({
+    required File file,
+    String mode = 'auto',
+  }) async {
+    final token = await StorageService.getToken();
+    final request = http.MultipartRequest('POST', _uri('/uploads/parse-bill'));
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['mode'] = mode;
+    request.files.add(await http.MultipartFile.fromPath('file', file.path));
+
+    final streamed = await request.send().timeout(const Duration(seconds: 12));
+    final res = await http.Response.fromStream(streamed);
+    return _decode(res);
+  }
 }

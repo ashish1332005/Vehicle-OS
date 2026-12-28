@@ -211,6 +211,9 @@ router.get(
       const ch = toChannel(p.paymentMode);
       allEntries.push({
         id: `pay_${p._id}`,
+        rawId: String(p._id),
+        entityType: 'payment',
+        deletePath: p.partyId?._id ? `/parties/${p.partyId._id}/payments/${p._id}` : null,
         date: p.date,
         createdAt: p.createdAt,
         direction: 'in',
@@ -230,6 +233,9 @@ router.get(
       const ch = toChannel(h.paymentMode);
       allEntries.push({
         id: `hnd_${h._id}`,
+        rawId: String(h._id),
+        entityType: 'cash_handover',
+        deletePath: `/handovers/${h._id}`,
         date: h.date,
         createdAt: h.createdAt,
         direction: 'in',
@@ -248,6 +254,9 @@ router.get(
       const ch = toChannel(e.paymentMode);
       allEntries.push({
         id: `exp_${e._id}`,
+        rawId: String(e._id),
+        entityType: 'expense',
+        deletePath: `/expenses/${e._id}`,
         date: e.date,
         createdAt: e.createdAt,
         direction: 'out',
@@ -266,6 +275,9 @@ router.get(
       const ch = toChannel(a.paymentMode);
       allEntries.push({
         id: `adv_${a._id}`,
+        rawId: String(a._id),
+        entityType: 'driver_advance',
+        deletePath: `/drivers/advances/${a._id}`,
         date: a.date,
         createdAt: a.createdAt,
         direction: 'out',
@@ -284,6 +296,9 @@ router.get(
       const ch = toChannel(sp.paymentMode);
       allEntries.push({
         id: `spay_${sp._id}`,
+        rawId: String(sp._id),
+        entityType: 'supplier_payment',
+        deletePath: sp.supplierId?._id ? `/suppliers/${sp.supplierId._id}/payments/${sp._id}` : null,
         date: sp.date,
         createdAt: sp.createdAt,
         direction: 'out',

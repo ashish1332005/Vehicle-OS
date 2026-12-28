@@ -5,6 +5,7 @@ import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment } from '../mo
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
 import {
   buildUpiLink,
@@ -31,6 +32,37 @@ const FORBIDDEN_MSG = 'आपको इस काम को एक्सेस �
 
 function escapeRegex(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function getIstYear(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const ist = new Date(safe.getTime() + 5.5 * 60 * 60 * 1000);
+  return ist.getUTCFullYear();
+}
+
+/**
+ * Finds the smallest unused positive integer (1, 2, 3...) for a given year.
+ * Deleting bill 2027/3 guarantees the next bill reuses 2027/3 without breaking sequence!
+ */
+export function computeNextBillNumber(existingSerials, year) {
+  const used = new Set(
+    (existingSerials || [])
+      .map((n) => Number(n))
+      .filter((n) => Number.isInteger(n) && n >= 1)
+  );
+  let next = 1;
+  while (used.has(next)) next += 1;
+  return { billYear: year, serialNo: next, billCode: `${year}/${next}` };
+}
+
+export async function allocateBillNumberForYear(isoTime) {
+  const year = getIstYear(isoTime);
+  const docs = await TimerSession.find({ billYear: year }).select('serialNo');
+  return computeNextBillNumber(
+    docs.map((d) => d.serialNo),
+    year
+  );
 }
 
 async function resolveOrCreateParty({ partyId, customerName, customerMobile, customerVillage }) {
@@ -478,9 +510,8 @@ router.post(
     const rate = data.agreedRate ?? data.rate ?? maxRate;
     const isLowerRate = maxRate > 0 && rate < maxRate;
 
-    // Auto-increment serial number starting at 1001
-    const lastSerial = await TimerSession.findOne({ serialNo: { $ne: null } }).sort({ serialNo: -1 }).select('serialNo');
-    const nextSerial = (lastSerial?.serialNo || 1000) + 1;
+    // Year-wise sequential bill numbering (e.g. 2027/1, 2027/2) with automatic gap reuse on delete!
+    const { billYear, serialNo: nextSerial, billCode } = await allocateBillNumberForYear(startTime);
 
     // Auto-create/link Party immediately when driver enters a customer name/mobile!
     const resolvedPartyId = await resolveOrCreateParty({
@@ -492,7 +523,9 @@ router.post(
 
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
+      billYear,
       serialNo: nextSerial,
+      billCode,
       vehicleId: vehicle._id,
       driverId,
       partyId: resolvedPartyId,
@@ -558,6 +591,31 @@ function sumSlotsMinutes(slots, type) {
   }
   return Math.round(totalMs / 60000);
 }
+
+// PATCH /api/timers/:id/trips - Live +1/-1 Trip/Fera counter for per_trip mode
+router.patch(
+  '/:id/trips',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
+    const session = await TimerSession.findById(req.params.id);
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+    if (!isDriverOwner(req, session)) {
+      return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
+    }
+    const schema = z.object({
+      tripsCount: z.number().int().positive().optional(),
+      delta: z.number().int().optional(),
+    });
+    const data = schema.parse(req.body);
+    const nextCount = data.tripsCount ?? Math.max(1, (session.tripsCount || 1) + (data.delta || 0));
+    session.tripsCount = nextCount;
+    await session.save();
+    res.json({ success: true, tripsCount: session.tripsCount, data: session.toJSON() });
+  })
+);
 
 // POST /api/timers/:id/pause - Start Lunch/Tea/Breakdown Break (NOT billed!)
 router.post(
@@ -1060,13 +1118,18 @@ router.post(
 
     let payment = null;
     if (summary.effectivePaid > 0) {
+      const payDate = data.notes && /^\d{4}-\d{2}-\d{2}$/.test(data.notes) ? data.notes : todayStr();
       payment = await Payment.create({
-        date: todayStr(),
+        date: payDate,
         partyId: party._id,
         amount: summary.effectivePaid,
         paymentMode: summary.paidMode || 'cash',
+        collectedByDriverId:
+          summary.paidMode === 'cash'
+            ? (req.user.role === 'driver' ? req.user.driverId : session.driverId)
+            : null,
         referenceNo: data.referenceNo || undefined,
-        notes: `बिल सेटलमेंट #${session.serialNo || ''}`,
+        notes: `बिल सेटलमेंट ${session.billCode || (session.serialNo ? '#' + session.serialNo : '')}`.trim(),
         createdBy: req.user.id,
       });
     }
@@ -1147,6 +1210,54 @@ router.post(
       upiLink,
       whatsappMessage,
       whatsappUrl,
+    });
+  })
+);
+
+// DELETE /api/timers/:id - Soft-delete timer session (+ linked RentEntry) -> Trash Backup (bill serial auto-reuses!)
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
+    const existing = await TimerSession.findById(req.params.id)
+      .populate('vehicleId', 'name')
+      .populate('partyId', 'name');
+    if (!existing) return res.status(404).json({ success: false, error: 'Timer session not found' });
+
+    const label = `${existing.billCode || (existing.serialNo ? '#' + existing.serialNo : 'Bill')} — ${existing.customerName || existing.partyId?.name || existing.vehicleId?.name || 'Work'}`;
+    const trash = await moveToTrash({
+      entityType: 'timer',
+      doc: existing,
+      title: label,
+      subtitle: `${existing.vehicleId?.name || ''} • ${existing.status}`,
+      amount: existing.paidAmount || 0,
+      date: existing.startTime ? existing.startTime.slice(0, 10) : todayStr(),
+      user: req.user,
+    });
+
+    if (existing.rentEntryId) {
+      await RentEntry.findByIdAndDelete(existing.rentEntryId);
+    }
+    await TimerSession.findByIdAndDelete(req.params.id);
+
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'timer_session',
+      entityId: existing._id,
+      summary: `Moved timer ${label} to Trash Backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({
+      success: true,
+      message: 'Timer moved to Trash Backup',
+      trashId: String(trash._id),
+      entityType: 'timer',
+      originalId: String(existing._id),
     });
   })
 );

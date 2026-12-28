@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/fuel_slip_ocr_service.dart';
 import '../../core/services/location_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/storage_service.dart';
@@ -43,9 +44,11 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
   final _custMobileCtrl = TextEditingController();
   final _custVillageCtrl = TextEditingController();
   final _agreedRateCtrl = TextEditingController();
+  final _startReadingCtrl = TextEditingController();
   final _picker = ImagePicker();
   File? _custPhoto;
   File? _meterPhoto;
+  bool _scanningMeter = false;
   bool _busy = false;
 
   static const _workPresets = [
@@ -73,22 +76,38 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     _custMobileCtrl.dispose();
     _custVillageCtrl.dispose();
     _agreedRateCtrl.dispose();
+    _startReadingCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _pickPhoto(bool isMeter) async {
     try {
-      final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 70, maxWidth: 1024);
+      final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 72, maxWidth: 1280);
       if (p != null && mounted) {
+        final file = File(p.path);
         setState(() {
           if (isMeter) {
-            _meterPhoto = File(p.path);
+            _meterPhoto = file;
+            _scanningMeter = true;
           } else {
-            _custPhoto = File(p.path);
+            _custPhoto = file;
           }
         });
+        if (isMeter) {
+          final res = await FuelSlipOcrService.scanSmart(file, mode: 'meter');
+          if (mounted) {
+            setState(() {
+              _scanningMeter = false;
+              if (res.meterReading != null && res.meterReading! > 0) {
+                _startReadingCtrl.text = res.meterReading!.toString();
+              }
+            });
+          }
+        }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _scanningMeter = false);
+    }
   }
 
   Future<void> _startNow() async {
@@ -146,12 +165,14 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     }
 
     try {
+      final startReading = double.tryParse(_startReadingCtrl.text.trim());
       final res = await ApiClient.post('/timers/start', body: {
         'vehicleId': _selectedVehicle.id,
         'driverId': widget.driverId,
         'partyId': _selectedPartyId,
         'billingMode': _selectedMode,
         'workName': _workName,
+        if (startReading != null && startReading > 0) 'startReadingHours': startReading,
         if (_custNameCtrl.text.trim().isNotEmpty) 'customerName': _custNameCtrl.text.trim(),
         if (_custVillageCtrl.text.trim().isNotEmpty) 'customerVillage': _custVillageCtrl.text.trim(),
         if (_custMobileCtrl.text.trim().isNotEmpty) 'customerMobile': _custMobileCtrl.text.trim(),
@@ -200,6 +221,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
 
       final clientId = OfflineSyncService.generateClientId();
       final nowIso = DateTime.now().toIso8601String();
+      final startReading = double.tryParse(_startReadingCtrl.text.trim());
       final offlineTimer = {
         'id': 'offline_$clientId',
         'clientId': clientId,
@@ -208,11 +230,18 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
         'registrationNo': _selectedVehicle.registrationNo,
         'driverId': widget.driverId,
         'driverName': auth.user?.name ?? '',
+        'partyId': _selectedPartyId,
         'billingMode': _selectedMode,
         'workName': _workName,
+        if (startReading != null && startReading > 0) 'startReadingHours': startReading,
         'customerName': _custNameCtrl.text.trim().isNotEmpty ? _custNameCtrl.text.trim() : null,
         'customerVillage': _custVillageCtrl.text.trim().isNotEmpty ? _custVillageCtrl.text.trim() : null,
         'customerMobile': _custMobileCtrl.text.trim().isNotEmpty ? _custMobileCtrl.text.trim() : null,
+        if (_custPhoto != null) 'localCustomerPhotoPath': _custPhoto!.path,
+        if (_meterPhoto != null) 'localMeterPhotoPath': _meterPhoto!.path,
+        if (coords != null) 'startLat': coords['lat'],
+        if (coords != null) 'startLng': coords['lng'],
+        if (coords != null) 'locationHistory': [{'lat': coords['lat'], 'lng': coords['lng'], 'ts': nowIso}],
         'rate': agreed ?? maxRate,
         'maxRate': maxRate,
         'startTime': nowIso,
@@ -221,6 +250,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
           {'type': 'work', 'startTime': nowIso},
         ],
       };
+      await StorageService.saveActiveDriverTimer(offlineTimer);
       await data.setActiveTimerLocal(TimerModel.fromJson(offlineTimer));
       await VoiceService.speak('${s.workStartedAudio} ऑफलाइन सेव किया गया।', language: auth.language);
       if (mounted) {
@@ -466,10 +496,22 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                         size: 26,
                       ),
                       label: Text(
-                        _meterPhoto != null ? 'मीटर फोटो सेव ✓' : 'मीटर की फोटो लें (optional)',
+                        _scanningMeter
+                            ? 'मीटर रीडिंग पढ़ रहा है...'
+                            : (_meterPhoto != null ? 'मीटर फोटो सेव ✓ (रीडिंग ऑटो)' : 'मीटर की फोटो लें (ऑटो रीडिंग)'),
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                       ),
-                      onPressed: () => _pickPhoto(true),
+                      onPressed: _scanningMeter ? null : () => _pickPhoto(true),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _startReadingCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                      decoration: const InputDecoration(
+                        labelText: 'शुरुआती मीटर रीडिंग (जैसे: 5717.7 — 10 पॉइंट सिस्टम)',
+                        prefixIcon: Icon(Icons.av_timer),
+                      ),
                     ),
                   ] else ...[
                     const Text('3. काम शुरू करें!',

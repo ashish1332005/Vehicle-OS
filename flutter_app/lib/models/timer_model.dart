@@ -1,6 +1,8 @@
 class TimerModel {
   final String id;
+  final int? billYear;
   final int? serialNo;
+  final String? billCode;
   final String vehicleId;
   final String vehicleName;
   final String? registrationNo;
@@ -42,7 +44,9 @@ class TimerModel {
 
   TimerModel({
     required this.id,
+    this.billYear,
     this.serialNo,
+    this.billCode,
     required this.vehicleId,
     required this.vehicleName,
     this.registrationNo,
@@ -168,7 +172,9 @@ class TimerModel {
         .toList();
     return TimerModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
+      billYear: (json['billYear'] as num?)?.toInt(),
       serialNo: (json['serialNo'] as num?)?.toInt(),
+      billCode: json['billCode']?.toString(),
       vehicleId: (json['vehicleId'] ?? '').toString(),
       vehicleName: json['vehicleName']?.toString() ?? '-',
       registrationNo: json['registrationNo']?.toString(),
@@ -213,7 +219,9 @@ class TimerModel {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'billYear': billYear,
       'serialNo': serialNo,
+      'billCode': billCode,
       'vehicleId': vehicleId,
       'vehicleName': vehicleName,
       'registrationNo': registrationNo,

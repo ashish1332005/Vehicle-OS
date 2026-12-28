@@ -4,6 +4,7 @@ import { CashHandover, FamilyMember, Driver } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
+import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
 import { round2, todayStr } from '../utils/helpers.js';
 
@@ -200,6 +201,43 @@ router.post(
       newData: created.toJSON(),
     });
     res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// DELETE /api/handovers/:id (Soft delete -> Trash Backup)
+router.delete(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await CashHandover.findById(req.params.id).populate('driverId', 'name');
+    if (!existing) return res.status(404).json({ success: false, error: 'Cash handover not found' });
+    const title = `${existing.driverId?.name || 'Driver'} → ${existing.receiverName}`;
+    const trash = await moveToTrash({
+      entityType: 'cash_handover',
+      doc: existing,
+      title,
+      subtitle: `${existing.date} • ${existing.paymentMode}`,
+      amount: existing.amount,
+      date: existing.date,
+      user: req.user,
+    });
+    await CashHandover.findByIdAndDelete(req.params.id);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'cash_handover',
+      entityId: existing._id,
+      summary: `Moved cash handover (${title}, Rs.${existing.amount}) to backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({
+      success: true,
+      message: 'Cash handover moved to Trash Backup',
+      trashId: String(trash._id),
+      entityType: 'cash_handover',
+      originalId: String(existing._id),
+    });
   })
 );
 

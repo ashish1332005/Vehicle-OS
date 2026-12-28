@@ -7,6 +7,7 @@ import {
   CreditPart,
   Expense,
   Setting,
+  Attachment,
 } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -53,6 +54,44 @@ function getIdString(val) {
   if (!val) return null;
   if (typeof val === 'object') return val._id ? String(val._id) : val.id ? String(val.id) : null;
   return String(val);
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export async function attachFallbackBillPhotos(creditPartDocs) {
+  const missingIds = [];
+  const expIds = [];
+  for (const d of creditPartDocs || []) {
+    if (!d.billPhotoUrl) {
+      missingIds.push(String(d._id || d.id));
+      if (d.expenseId) expIds.push(String(d.expenseId));
+    }
+  }
+  if (missingIds.length === 0) return new Map();
+  const atts = await Attachment.find({
+    $or: [
+      { entityType: 'credit_part', entityId: { $in: missingIds } },
+      ...(expIds.length ? [{ entityType: 'expense', entityId: { $in: expIds } }] : []),
+    ],
+  })
+    .select('entityType entityId url')
+    .sort({ createdAt: -1 });
+
+  const photoMap = new Map();
+  for (const a of atts) {
+    const key = `${a.entityType}:${a.entityId}`;
+    if (!photoMap.has(key) && a.url) photoMap.set(key, a.url);
+  }
+  return photoMap;
 }
 
 /**
@@ -425,6 +464,43 @@ router.get(
   })
 );
 
+// GET /api/suppliers/nearby?lat=&lng=&radius=300 (Silent background GPS match for petrol pumps/shops)
+router.get(
+  '/nearby',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const radius = Math.min(2000, Math.max(50, Number(req.query.radius) || 300));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.json({ success: true, data: null });
+    }
+    const candidates = await Supplier.find({
+      isActive: true,
+      lat: { $ne: null },
+      lng: { $ne: null },
+    }).select('name type village lat lng geofenceRadiusMeters');
+
+    let best = null;
+    let bestDist = Infinity;
+    for (const s of candidates) {
+      const dist = haversineMeters(lat, lng, s.lat, s.lng);
+      const limit = s.geofenceRadiusMeters || radius;
+      if (dist <= Math.max(limit, radius) && dist < bestDist) {
+        bestDist = dist;
+        best = {
+          id: String(s._id),
+          name: s.name,
+          type: s.type,
+          village: s.village || null,
+          distanceMeters: Math.round(dist),
+        };
+      }
+    }
+    res.json({ success: true, data: best });
+  })
+);
+
 // GET /api/suppliers/purchases/all — Master purchase register with ALL filters (defined BEFORE /:id!)
 router.get(
   '/purchases/all',
@@ -478,10 +554,18 @@ router.get(
       .populate('driverId', 'name')
       .sort({ date: -1, createdAt: -1 });
 
+    const photoMap = await attachFallbackBillPhotos(docs);
+
     const data = docs.map((doc) => {
       const cp = doc.toJSON();
+      const fallbackUrl =
+        cp.billPhotoUrl ||
+        photoMap.get(`credit_part:${cp.id}`) ||
+        (cp.expenseId ? photoMap.get(`expense:${cp.expenseId}`) : null) ||
+        null;
       return {
         ...cp,
+        billPhotoUrl: fallbackUrl,
         supplierName: cp.supplierId?.name || cp.shopName,
         supplierType: cp.supplierId?.type || null,
         supplierId: cp.supplierId?.id || cp.supplierId || null,
@@ -526,6 +610,8 @@ router.post(
       mobile: z.string().nullable().optional(),
       village: z.string().nullable().optional(),
       address: z.string().nullable().optional(),
+      lat: z.number().nullable().optional(),
+      lng: z.number().nullable().optional(),
       openingBalance: z.number().default(0),
       notes: z.string().nullable().optional(),
     });
@@ -538,6 +624,8 @@ router.post(
       mobile: data.mobile || undefined,
       village: data.village || undefined,
       address: data.address || undefined,
+      lat: data.lat ?? undefined,
+      lng: data.lng ?? undefined,
       openingBalance: round2(data.openingBalance),
       isActive: true,
       notes: data.notes || undefined,
@@ -673,23 +761,31 @@ router.get(
       SupplierPayment.find({ supplierId: supplier._id }).sort({ date: 1, createdAt: 1 }),
     ]);
 
-    const pendingBills = allPurchases
+    const photoMap = await attachFallbackBillPhotos(allPurchases);
+    const enrichedPurchases = allPurchases.map((doc) => {
+      const cp = doc.toJSON();
+      const fallbackUrl =
+        cp.billPhotoUrl ||
+        photoMap.get(`credit_part:${cp.id}`) ||
+        (cp.expenseId ? photoMap.get(`expense:${cp.expenseId}`) : null) ||
+        null;
+      return { ...cp, billPhotoUrl: fallbackUrl };
+    });
+
+    const pendingBills = enrichedPurchases
       .filter((p) => p.status === 'pending_bill')
-      .map((doc) => {
-        const cp = doc.toJSON();
-        return {
-          ...cp,
-          vehicleName: cp.vehicleId?.name || null,
-          registrationNo: cp.vehicleId?.registrationNo || null,
-          vehicleId: cp.vehicleId?.id || cp.vehicleId || null,
-          driverName: cp.driverId?.name || null,
-          driverId: cp.driverId?.id || cp.driverId || null,
-        };
-      });
+      .map((cp) => ({
+        ...cp,
+        vehicleName: cp.vehicleId?.name || null,
+        registrationNo: cp.vehicleId?.registrationNo || null,
+        vehicleId: cp.vehicleId?.id || cp.vehicleId || null,
+        driverName: cp.driverId?.name || null,
+        driverId: cp.driverId?.id || cp.driverId || null,
+      }));
 
     const ledger = computeSupplierLedger({
       openingBalance: supplier.openingBalance || 0,
-      purchases: allPurchases,
+      purchases: enrichedPurchases,
       payments,
       from,
       to,
@@ -698,7 +794,7 @@ router.get(
 
     const overall = computeSupplierLedger({
       openingBalance: supplier.openingBalance || 0,
-      purchases: allPurchases,
+      purchases: enrichedPurchases,
       payments,
     });
 
@@ -753,10 +849,17 @@ router.post(
       isCashPurchase: z.boolean().default(false),
       paidNowAmount: z.number().min(0).default(0),
       paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
+      lat: z.number().nullable().optional(),
+      lng: z.number().nullable().optional(),
       notes: z.string().nullable().optional(),
       allowDuplicate: z.boolean().default(false),
     });
     const data = schema.parse(req.body);
+    if (data.lat != null && data.lng != null && (supplier.lat == null || supplier.lng == null)) {
+      supplier.lat = data.lat;
+      supplier.lng = data.lng;
+      await supplier.save();
+    }
     const categoryKey = data.categoryKey || defaultCategoryForSupplierType(supplier.type);
     const billedAmount = data.billedAmount != null ? round2(data.billedAmount) : 0;
 

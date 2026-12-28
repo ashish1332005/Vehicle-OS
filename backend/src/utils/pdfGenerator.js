@@ -379,7 +379,7 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   y += 16;
 
   doc.font(fonts.bold).fontSize(10).fillColor('#111827').text('क्रमांक: ', x0, y, { continued: true });
-  doc.fillColor('#DC2626').text(String(serial));
+  doc.fillColor('#DC2626').text(String(timer.billCode || serial));
   doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 135, y, { width: 135, align: 'right' });
   y += 18;
   doc.moveTo(x0, y).lineTo(x0 + w, y).lineWidth(0.8).stroke('#111827');

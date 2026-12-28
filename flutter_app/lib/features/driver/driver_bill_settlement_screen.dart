@@ -337,7 +337,9 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
   @override
   Widget build(BuildContext context) {
     final t = _timer;
-    final serial = t?.serialNo != null ? '#${t!.serialNo}' : '';
+    final serial = (t?.billCode?.isNotEmpty == true)
+        ? '#${t!.billCode}'
+        : (t?.serialNo != null ? '#${t!.serialNo}' : '');
     final showQrBox = !_settled &&
         (_paymentStatus == 'paid_online' || (_paymentStatus == 'partial' && _partialMode == 'upi'));
     final qrAmount = _paymentStatus == 'paid_online' ? _finalAmount : _effectivePaid;

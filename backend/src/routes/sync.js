@@ -1,32 +1,222 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RentEntry, Expense, CreditPart, VehicleReading, Supplier, SupplierPayment } from '../models/index.js';
+import {
+  RentEntry,
+  Expense,
+  CreditPart,
+  VehicleReading,
+  Supplier,
+  SupplierPayment,
+  TimerSession,
+  Party,
+  Payment,
+  CashHandover,
+} from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { findOrCreateSupplierByName } from './suppliers.js';
-import { round2, todayStr } from '../utils/helpers.js';
+import { allocateBillNumberForYear, computeBillSettlement } from './timers.js';
+import { calculatePerMinuteAmount, formatMinutesToHHMM, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
 
-// POST /api/sync/batch - Idempotent Offline Mode Auto-Sync via clientId
+function istDateFromIso(iso) {
+  if (!iso) return todayStr();
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return todayStr();
+  const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function sumWorkSlotsMins(slots, type) {
+  let ms = 0;
+  for (const s of slots || []) {
+    if (s.type !== type || !s.startTime || !s.endTime) continue;
+    const diff = new Date(s.endTime).getTime() - new Date(s.startTime).getTime();
+    if (diff > 0) ms += diff;
+  }
+  return Math.round(ms / 60000);
+}
+
+// POST /api/sync/batch - Idempotent Offline Mode Auto-Sync via clientId (preserves ORIGINAL device timestamps!)
 router.post(
   '/batch',
   authenticate,
   asyncHandler(async (req, res) => {
     const schema = z.object({
+      timerSessions: z.array(z.any()).optional().default([]),
       rentEntries: z.array(z.any()).optional().default([]),
       expenses: z.array(z.any()).optional().default([]),
       creditParts: z.array(z.any()).optional().default([]),
       readings: z.array(z.any()).optional().default([]),
+      handovers: z.array(z.any()).optional().default([]),
     });
     const batch = schema.parse(req.body);
     const results = {
+      timerSessions: { inserted: 0, skipped: 0, errors: [] },
       rentEntries: { inserted: 0, skipped: 0, errors: [] },
       expenses: { inserted: 0, skipped: 0, errors: [] },
       creditParts: { inserted: 0, skipped: 0, errors: [] },
       readings: { inserted: 0, skipped: 0, errors: [] },
+      handovers: { inserted: 0, skipped: 0, errors: [] },
     };
+
+    // 0. Full Offline TimerSessions (START -> BREAK -> RESUME -> GPS -> STOP -> SETTLE with ORIGINAL 8:00 AM timestamps!)
+    for (const ts of batch.timerSessions) {
+      try {
+        if (ts.clientId && (await TimerSession.exists({ clientId: ts.clientId }))) {
+          results.timerSessions.skipped++;
+          continue;
+        }
+        const startTime = ts.startTime || new Date().toISOString();
+        const endTime = ts.endTime || null;
+        const slots = Array.isArray(ts.workSlots) && ts.workSlots.length > 0
+          ? ts.workSlots
+          : [{ type: 'work', startTime, ...(endTime ? { endTime } : {}) }];
+        const workMins = ts.totalWorkMinutes != null ? Number(ts.totalWorkMinutes) : sumWorkSlotsMins(slots, 'work');
+        const breakMins = ts.totalBreakMinutes != null ? Number(ts.totalBreakMinutes) : sumWorkSlotsMins(slots, 'break');
+        const workDate = istDateFromIso(startTime);
+
+        // Auto-resolve/create Party
+        let partyId = ts.partyId || null;
+        if (!partyId && (ts.customerName || ts.customerMobile)) {
+          const digits = String(ts.customerMobile || '').replace(/\D/g, '');
+          let p = digits.length >= 10
+            ? await Party.findOne({ mobile: { $regex: new RegExp(`${digits.slice(-10)}$`) } })
+            : null;
+          if (!p && ts.customerName) {
+            p = await Party.findOne({ name: { $regex: new RegExp(`^${String(ts.customerName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
+          }
+          if (!p) {
+            p = await Party.create({
+              name: String(ts.customerName || '').trim() || `ग्राहक (${digits.slice(-4)})`,
+              mobile: ts.customerMobile || undefined,
+              village: ts.customerVillage || undefined,
+              openingBalance: 0,
+            });
+          }
+          partyId = p._id;
+        }
+
+        const { billYear, serialNo, billCode } = await allocateBillNumberForYear(startTime);
+        const billingMode = ts.billingMode || 'per_hour';
+        const isTrip = billingMode === 'per_trip';
+        const tripsCount = Math.max(1, Number(ts.tripsCount || 1));
+        const rate = Number(ts.rate || 0);
+        const maxRate = Number(ts.maxRate || rate || 0);
+        const paymentStatus = ts.paymentStatus || 'unpaid';
+
+        const summary = computeBillSettlement({
+          billingMode,
+          durationMinutes: workMins,
+          tripsCount,
+          baseRate: rate,
+          maxRate,
+          flatDiscount: Number(ts.discountAmount || 0),
+          paymentStatus: paymentStatus === 'unpaid' ? 'due' : paymentStatus,
+          paidAmount: Number(ts.paidAmount || 0),
+          paymentMode: ts.paidMode || null,
+        });
+
+        let rentEntryId = null;
+        if (endTime && partyId && (isTrip || workMins >= 1 || summary.finalAmount > 0)) {
+          const rent = await RentEntry.create({
+            clientId: ts.clientId ? `rent_${ts.clientId}` : undefined,
+            date: workDate,
+            vehicleId: ts.vehicleId,
+            partyId,
+            driverId: ts.driverId || req.user.driverId || null,
+            billingMode,
+            items: [
+              {
+                itemType: isTrip ? 'per_trip' : 'jcb_minute',
+                label: isTrip ? 'Trip' : formatMinutesToHHMM(workMins),
+                quantity: isTrip ? tripsCount : workMins,
+                rate: isTrip ? summary.effectiveRate : round2(summary.effectiveRate / 60),
+                amount: summary.finalAmount,
+              },
+            ],
+            quantity: isTrip ? tripsCount : workMins,
+            rate: summary.effectiveRate,
+            originalAmount: summary.totalDiscount > 0 ? summary.grossAmount : undefined,
+            discountAmount: summary.totalDiscount,
+            totalAmount: summary.finalAmount,
+            startReading: ts.startReadingHours ?? undefined,
+            endReading: ts.endReadingHours ?? undefined,
+            location: ts.location || undefined,
+            notes: ts.notes || `Offline Sync (${billCode}): ${formatMinutesToHHMM(workMins)}`,
+            createdBy: req.user.id,
+          });
+          rentEntryId = rent._id;
+        }
+
+        if (summary.effectivePaid > 0 && partyId) {
+          const payDate = istDateFromIso(ts.settledAt || endTime || startTime);
+          await Payment.create({
+            clientId: ts.clientId ? `pay_${ts.clientId}` : undefined,
+            date: payDate,
+            partyId,
+            amount: summary.effectivePaid,
+            paymentMode: summary.paidMode || 'cash',
+            collectedByDriverId:
+              summary.paidMode === 'cash' ? (ts.driverId || req.user.driverId || null) : null,
+            notes: `ऑफलाइन बिल सेटलमेंट (${billCode})`,
+            createdBy: req.user.id,
+          });
+        }
+
+        await TimerSession.create({
+          clientId: ts.clientId || undefined,
+          billYear,
+          serialNo,
+          billCode,
+          vehicleId: ts.vehicleId,
+          driverId: ts.driverId || req.user.driverId,
+          partyId,
+          workName: ts.workName || undefined,
+          startTime,
+          endTime: endTime || undefined,
+          workSlots: slots,
+          totalWorkMinutes: workMins,
+          totalBreakMinutes: breakMins,
+          durationMinutes: workMins,
+          durationHours: round2(workMins / 60),
+          tripsCount,
+          startReadingHours: ts.startReadingHours ?? undefined,
+          endReadingHours: ts.endReadingHours ?? undefined,
+          billingMode,
+          rate: summary.effectiveRate,
+          maxRate,
+          isLowerRate: summary.totalDiscount > 0,
+          discountAmount: summary.totalDiscount,
+          status: endTime ? (rentEntryId ? 'billed' : 'completed') : (ts.status || 'running'),
+          customerName: ts.customerName || undefined,
+          customerVillage: ts.customerVillage || undefined,
+          customerMobile: ts.customerMobile || undefined,
+          customerPhotoUrl: ts.customerPhotoUrl || undefined,
+          meterPhotoUrl: ts.meterPhotoUrl || undefined,
+          paymentStatus,
+          paidAmount: summary.effectivePaid,
+          paidMode: summary.paidMode,
+          settledAt: ts.settledAt || (paymentStatus !== 'unpaid' ? (endTime || startTime) : undefined),
+          rentEntryId,
+          startLat: ts.startLat ?? undefined,
+          startLng: ts.startLng ?? undefined,
+          endLat: ts.endLat ?? undefined,
+          endLng: ts.endLng ?? undefined,
+          lastPingAt: ts.lastPingAt || endTime || startTime,
+          locationHistory: Array.isArray(ts.locationHistory) ? ts.locationHistory : [],
+          notes: ts.notes || undefined,
+        });
+        results.timerSessions.inserted++;
+      } catch (err) {
+        results.timerSessions.errors.push({ clientId: ts.clientId, error: err.message });
+      }
+    }
 
     for (const r of batch.rentEntries) {
       try {
@@ -91,6 +281,11 @@ router.post(
         let supplier = cp.supplierId ? await Supplier.findById(cp.supplierId) : null;
         if (!supplier && cp.shopName) {
           supplier = await findOrCreateSupplierByName(cp.shopName, categoryKey);
+        }
+        if (supplier && cp.lat != null && cp.lng != null && (supplier.lat == null || supplier.lng == null)) {
+          supplier.lat = Number(cp.lat);
+          supplier.lng = Number(cp.lng);
+          await supplier.save();
         }
         const billedAmount = cp.billedAmount != null ? round2(Number(cp.billedAmount)) : 0;
         const isBilled = billedAmount > 0;
