@@ -465,7 +465,7 @@ const trashItemSchema = new Schema(
   {
     entityType: {
       type: String,
-      enum: ['rent', 'expense', 'vehicle', 'party', 'driver', 'payment', 'credit_part', 'timer', 'service', 'cash_handover', 'supplier', 'supplier_payment'],
+      enum: ['rent', 'expense', 'vehicle', 'party', 'driver', 'driver_advance', 'payment', 'credit_part', 'timer', 'service', 'cash_handover', 'supplier', 'supplier_payment'],
       required: true,
       index: true,
     },

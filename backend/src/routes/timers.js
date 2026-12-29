@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment, DriverAttendance } from '../models/index.js';
+import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment, Attendance } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -49,9 +49,9 @@ export async function markAutoAttendance(driverId, isoOrDate) {
         }
       }
     }
-    const existing = await DriverAttendance.findOne({ driverId, date: dateStr });
+    const existing = await Attendance.findOne({ driverId, date: dateStr });
     if (!existing) {
-      await DriverAttendance.create({
+      await Attendance.create({
         driverId,
         date: dateStr,
         status: 'full',
