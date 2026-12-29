@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Setting } from '../models/index.js';
+import { Setting, User } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -15,6 +15,10 @@ router.get(
     const rows = await Setting.find();
     const map = {};
     for (const r of rows) map[r.key] = r.value;
+    if (!map.owner_phone && !map.business_phone) {
+      const owner = await User.findOne({ role: 'owner', isActive: { $ne: false } }).select('mobile').lean();
+      if (owner?.mobile) map.owner_phone = owner.mobile;
+    }
     res.json({ success: true, data: map });
   })
 );

@@ -1078,7 +1078,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             ),
             icon: const Icon(Icons.call, color: AppColors.success),
             label: const Text('मालिक को फोन करें', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            onPressed: () => launchUrl(Uri.parse('tel:9521066616')),
+            onPressed: () async {
+              String phone = '9214555155';
+              try {
+                final cached = await StorageService.getBusinessCache();
+                if (cached['ownerPhone']?.trim().isNotEmpty == true) {
+                  phone = cached['ownerPhone']!.trim();
+                }
+                final res = await ApiClient.get('/settings');
+                final dataMap = (res['data'] as Map?) ?? {};
+                final livePhone = (dataMap['owner_phone'] ?? dataMap['business_phone'] ?? '').toString().trim();
+                if (livePhone.isNotEmpty) {
+                  phone = livePhone;
+                  await StorageService.saveBusinessCache({...cached, 'ownerPhone': livePhone});
+                }
+              } catch (_) {}
+              await launchUrl(Uri.parse('tel:$phone'));
+            },
           ),
         ],
       ),
