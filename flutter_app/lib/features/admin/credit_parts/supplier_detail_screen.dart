@@ -1,15 +1,19 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
+import '../../../core/services/fuel_slip_ocr_service.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../core/widgets/voice_search_field.dart';
 
@@ -90,37 +94,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
   }
 
   void _showBillPhoto(String rawUrl) {
-    final url = _resolvePhotoUrl(rawUrl);
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        insetPadding: const EdgeInsets.all(14),
-        backgroundColor: Colors.black,
-        child: Stack(
-          alignment: Alignment.topRight,
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(
-                url,
-                fit: BoxFit.contain,
-                loadingBuilder: (_, child, progress) =>
-                    progress == null ? child : const SizedBox(height: 280, child: Center(child: CircularProgressIndicator())),
-                errorBuilder: (_, __, ___) => const SizedBox(
-                  height: 220,
-                  child: Center(child: Text('फ़ोटो लोड नहीं हुई', style: TextStyle(color: Colors.white))),
-                ),
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 28),
-              onPressed: () => Navigator.pop(ctx),
-            ),
-          ],
-        ),
-      ),
-    );
+    showFullPhotoDialog(context, rawUrl, title: 'बिल / पर्ची फोटो');
   }
 
   Future<void> _pickDateRange() async {
@@ -155,6 +129,9 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
     String? drvId;
     bool isCash = false;
     String payMode = 'cash';
+    File? billPhoto;
+    bool scanning = false;
+    final picker = ImagePicker();
 
     final ok = await showDialog<bool>(
       context: context,
@@ -166,6 +143,77 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // 📷 Camera / Gallery Bill Photo + Auto-OCR!
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.camera_alt, size: 18),
+                        label: const Text('📷 फोटो लें', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        onPressed: () async {
+                          final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1400);
+                          if (x == null) return;
+                          final f = File(x.path);
+                          setD(() {
+                            billPhoto = f;
+                            scanning = true;
+                          });
+                          final ocr = await FuelSlipOcrService.scanSmart(f);
+                          setD(() {
+                            scanning = false;
+                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
+                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+                            }
+                            if (ocr.litres != null && litresCtrl.text.trim().isEmpty) {
+                              litresCtrl.text = ocr.litres!.toString();
+                            }
+                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
+                              itemCtrl.text = ocr.itemsSummary!;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('🖼️ गैलरी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        onPressed: () async {
+                          final x = await picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1400);
+                          if (x == null) return;
+                          final f = File(x.path);
+                          setD(() {
+                            billPhoto = f;
+                            scanning = true;
+                          });
+                          final ocr = await FuelSlipOcrService.scanSmart(f);
+                          setD(() {
+                            scanning = false;
+                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
+                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+                            }
+                            if (ocr.litres != null && litresCtrl.text.trim().isEmpty) {
+                              litresCtrl.text = ocr.litres!.toString();
+                            }
+                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
+                              itemCtrl.text = ocr.itemsSummary!;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (scanning) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 3)),
+                if (billPhoto != null) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(billPhoto!, height: 90, width: double.infinity, fit: BoxFit.cover),
+                  ),
+                ],
+                const SizedBox(height: 8),
                 DropdownButtonFormField<String?>(
                   value: vehId,
                   decoration: const InputDecoration(labelText: 'गाड़ी / मशीन'),
@@ -254,6 +302,15 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
 
     if (ok == true && itemCtrl.text.trim().isNotEmpty && (double.tryParse(amountCtrl.text.trim()) ?? 0) > 0) {
       try {
+        String? uploadedPhotoUrl;
+        if (billPhoto != null) {
+          final up = await ApiClient.uploadFile(
+            file: billPhoto!,
+            entityType: 'credit_part',
+            date: dateStr,
+          );
+          uploadedPhotoUrl = (up['data'] as Map?)?['fileUrl']?.toString();
+        }
         await ApiClient.post('/suppliers/${widget.supplierId}/purchase', body: {
           'date': dateStr,
           'vehicleId': vehId,
@@ -262,6 +319,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
           'billedAmount': double.parse(amountCtrl.text.trim()),
           if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
           if (billCtrl.text.trim().isNotEmpty) 'billNo': billCtrl.text.trim(),
+          if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
           'isCashPurchase': isCash,
           'paymentMode': payMode,
           if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
@@ -559,6 +617,19 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
         foregroundColor: AppColors.darkNavy,
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w900)),
         actions: [
+          if (_supplier?['lat'] != null && _supplier?['lng'] != null)
+            IconButton(
+              tooltip: 'पंप लोकेशन (मैप)',
+              icon: const Icon(Icons.location_on, color: AppColors.danger),
+              onPressed: () {
+                final lat = _supplier!['lat'];
+                final lng = _supplier!['lng'];
+                launchUrl(
+                  Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng'),
+                  mode: LaunchMode.externalApplication,
+                );
+              },
+            ),
           IconButton(tooltip: 'संपादित करें', icon: const Icon(Icons.edit_outlined), onPressed: _editSupplierDialog),
           IconButton(
             tooltip: 'डिलीट (बैकअप)',

@@ -1,14 +1,18 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/api_config.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
+import '../../../core/services/fuel_slip_ocr_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/loading_view.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../core/widgets/voice_search_field.dart';
 import '../../../models/credit_part_model.dart';
@@ -138,6 +142,9 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
     final notesCtrl = TextEditingController();
     bool isCash = false;
     String payMode = 'cash';
+    File? billPhoto;
+    bool scanning = false;
+    final picker = ImagePicker();
     final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
     final ok = await showDialog<bool>(
@@ -150,6 +157,70 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.camera_alt, size: 18),
+                        label: const Text('📷 फोटो लें', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        onPressed: () async {
+                          final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1400);
+                          if (x == null) return;
+                          final f = File(x.path);
+                          setD(() {
+                            billPhoto = f;
+                            scanning = true;
+                          });
+                          final ocr = await FuelSlipOcrService.scanSmart(f);
+                          setD(() {
+                            scanning = false;
+                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
+                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+                            }
+                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
+                              itemCtrl.text = ocr.itemsSummary!;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('🖼️ गैलरी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        onPressed: () async {
+                          final x = await picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1400);
+                          if (x == null) return;
+                          final f = File(x.path);
+                          setD(() {
+                            billPhoto = f;
+                            scanning = true;
+                          });
+                          final ocr = await FuelSlipOcrService.scanSmart(f);
+                          setD(() {
+                            scanning = false;
+                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
+                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+                            }
+                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
+                              itemCtrl.text = ocr.itemsSummary!;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (scanning) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 3)),
+                if (billPhoto != null) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(billPhoto!, height: 90, width: double.infinity, fit: BoxFit.cover),
+                  ),
+                ],
+                const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: supplierId,
                   decoration: const InputDecoration(labelText: 'पंप / दुकान चुनें *'),
@@ -224,11 +295,23 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
 
     final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
     if (ok == true && itemCtrl.text.trim().isNotEmpty && amt > 0) {
+      String? uploadedPhotoUrl;
+      if (billPhoto != null) {
+        try {
+          final up = await ApiClient.uploadFile(
+            file: billPhoto!,
+            entityType: 'credit_part',
+            date: dateStr,
+          );
+          uploadedPhotoUrl = (up['data'] as Map?)?['fileUrl']?.toString();
+        } catch (_) {}
+      }
       await ApiClient.post('/suppliers/$supplierId/purchase', body: {
         'date': dateStr,
         'vehicleId': vehId,
         'itemDescription': itemCtrl.text.trim(),
         'billedAmount': amt,
+        if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
         'isCashPurchase': isCash,
         'paymentMode': payMode,
         if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
@@ -258,37 +341,7 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
   }
 
   void _showBillPhoto(String rawUrl) {
-    final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        insetPadding: const EdgeInsets.all(14),
-        backgroundColor: Colors.black,
-        child: Stack(
-          alignment: Alignment.topRight,
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(
-                url,
-                fit: BoxFit.contain,
-                loadingBuilder: (_, child, progress) =>
-                    progress == null ? child : const SizedBox(height: 260, child: Center(child: CircularProgressIndicator())),
-                errorBuilder: (_, __, ___) => const SizedBox(
-                  height: 200,
-                  child: Center(child: Text('फ़ोटो लोड नहीं हुई', style: TextStyle(color: Colors.white))),
-                ),
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 28),
-              onPressed: () => Navigator.pop(ctx),
-            ),
-          ],
-        ),
-      ),
-    );
+    showFullPhotoDialog(context, rawUrl, title: 'बिल / पर्ची फोटो');
   }
 
   Future<void> _showAddSupplierDialog() async {

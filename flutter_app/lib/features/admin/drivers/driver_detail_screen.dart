@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../map/fleet_map_screen.dart';
 
@@ -119,34 +120,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
   }
 
   void _showPhotoDialog(String url, String title) {
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppBar(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              title: Text(title, style: const TextStyle(fontSize: 15)),
-              leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
-            ),
-            InteractiveViewer(
-              child: Image.network(
-                url,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Icon(Icons.broken_image, color: Colors.white54, size: 60),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    showFullPhotoDialog(context, url, title: title);
   }
 
   int _calcBill(Map<String, dynamic> t) {

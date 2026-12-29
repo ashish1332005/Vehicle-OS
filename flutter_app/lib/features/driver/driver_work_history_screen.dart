@@ -9,6 +9,7 @@ import '../../core/services/api_client.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
+import '../../core/widgets/photo_viewer_dialog.dart';
 import '../../core/widgets/status_badge.dart';
 import '../../core/widgets/voice_search_field.dart';
 import '../../models/timer_model.dart';
@@ -245,28 +246,7 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
   }
 
   void _showPhoto(String rawUrl) {
-    final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        insetPadding: const EdgeInsets.all(14),
-        backgroundColor: Colors.black,
-        child: Stack(
-          alignment: Alignment.topRight,
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.network(url, fit: BoxFit.contain),
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 28),
-              onPressed: () => Navigator.pop(ctx),
-            ),
-          ],
-        ),
-      ),
-    );
+    showFullPhotoDialog(context, rawUrl, title: 'बिल / पर्ची फोटो');
   }
 
   @override
