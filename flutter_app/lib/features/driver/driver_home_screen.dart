@@ -107,7 +107,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
 
   Future<void> _sendCoordsThrottled(String timerId, double lat, double lng) async {
     final now = DateTime.now();
-    if (_lastGpsPingAt != null && now.difference(_lastGpsPingAt!).inSeconds < 10) return;
+    if (_lastGpsPingAt != null && now.difference(_lastGpsPingAt!).inSeconds < 5) return;
+    if (timerId.startsWith('offline_')) {
+      final raw = await StorageService.getActiveDriverTimer();
+      if (raw != null) {
+        final hist = List<dynamic>.from(raw['locationHistory'] as List<dynamic>? ?? []);
+        hist.add({'lat': lat, 'lng': lng, 'ts': now.toIso8601String()});
+        raw['locationHistory'] = hist;
+        raw['endLat'] = lat;
+        raw['endLng'] = lng;
+        raw['lastPingAt'] = now.toIso8601String();
+        await StorageService.saveActiveDriverTimer(raw);
+        if (mounted) setState(() => _lastGpsPingAt = now);
+      }
+      return;
+    }
     try {
       await ApiClient.patch('/timers/$timerId/location', body: {'lat': lat, 'lng': lng});
       if (mounted) {
@@ -124,7 +138,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final data = context.read<AppDataProvider>();
     final driverId = context.read<AuthProvider>().user?.driverId;
     final active = _myActiveTimer(data, driverId);
-    if (active != null && active.isActive && !active.id.startsWith('offline_')) {
+    if (active != null && active.isActive) {
       await NotificationService.showDriverWorkBanner(active);
       await LocationService.startBackgroundTracking(
         timerId: active.id,

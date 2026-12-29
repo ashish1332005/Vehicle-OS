@@ -36,13 +36,13 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
-    _autoRefresh = Timer.periodic(const Duration(seconds: 15), (_) {
+    _load(autoSelectRunning: true);
+    _autoRefresh = Timer.periodic(const Duration(seconds: 7), (_) {
       if (!mounted) return;
       _load(silent: true);
       final st = _activeRoute?['status']?.toString();
       if (_activeRoute != null && (st == 'running' || st == 'paused')) {
-        _refreshActiveRoute();
+        _refreshActiveRoute(followCamera: true);
       }
     });
   }
@@ -80,7 +80,7 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
     return _formatIstTime(iso);
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<void> _load({bool silent = false, bool autoSelectRunning = false}) async {
     if (!silent) setState(() => _loading = true);
     try {
       final res = await ApiClient.get('/timers/map-locations');
@@ -90,9 +90,15 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
           .toList();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+    if (autoSelectRunning && mounted && _activeRoute == null && _pins.isNotEmpty) {
+      final running = _pins.where((p) => p['status'] == 'running' || p['status'] == 'paused');
+      if (running.isNotEmpty) {
+        await _openRoute(running.first);
+      }
+    }
   }
 
-  Future<void> _refreshActiveRoute() async {
+  Future<void> _refreshActiveRoute({bool followCamera = false}) async {
     final timerId = _activeRoute?['timerId']?.toString();
     if (timerId == null || timerId.isEmpty) return;
     try {
@@ -100,6 +106,16 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
       final route = Map<String, dynamic>.from(res['data'] as Map);
       if (mounted && _activeRoute?['timerId']?.toString() == timerId) {
         setState(() => _activeRoute = route);
+        if (followCamera) {
+          final pts = (route['points'] as List<dynamic>? ?? []);
+          if (pts.isNotEmpty) {
+            final last = Map<String, dynamic>.from(pts.last as Map);
+            _mapCtrl.move(
+              LatLng((last['lat'] as num).toDouble(), (last['lng'] as num).toDouble()),
+              _mapCtrl.camera.zoom,
+            );
+          }
+        }
       }
     } catch (_) {}
   }
@@ -278,8 +294,13 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
                   polylines: [
                     Polyline(
                       points: routePoints,
-                      strokeWidth: 5,
-                      color: AppColors.darkNavy,
+                      strokeWidth: 7,
+                      color: Colors.white,
+                    ),
+                    Polyline(
+                      points: routePoints,
+                      strokeWidth: 4.5,
+                      color: AppColors.danger,
                     ),
                   ],
                 ),

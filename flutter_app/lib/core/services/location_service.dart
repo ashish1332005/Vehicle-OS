@@ -105,18 +105,18 @@ class LocationService {
     try {
       final LocationSettings settings = Platform.isAndroid
           ? AndroidSettings(
-              accuracy: LocationAccuracy.high,
-              distanceFilter: 15,
-              intervalDuration: const Duration(seconds: 15),
+              accuracy: LocationAccuracy.bestForNavigation,
+              distanceFilter: 5,
+              intervalDuration: const Duration(seconds: 6),
               foregroundNotificationConfig: ForegroundNotificationConfig(
                 notificationTitle: 'Vehicle OS — $vehicleName GPS लाइव',
-                notificationText: 'काम चालू है • लाइव लोकेशन मालिक को भेजी जा रही है',
+                notificationText: 'काम चालू है • लाइव लोकेशन व रूट मालिक को भेजा जा रहा है',
                 enableWakeLock: true,
               ),
             )
           : const LocationSettings(
               accuracy: LocationAccuracy.high,
-              distanceFilter: 15,
+              distanceFilter: 5,
             );
 
       _activeStreamTimerId = timerId;
