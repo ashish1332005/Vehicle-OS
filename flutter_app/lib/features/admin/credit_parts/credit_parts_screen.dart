@@ -301,7 +301,7 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
           final up = await ApiClient.uploadFile(
             file: billPhoto!,
             entityType: 'credit_part',
-            date: dateStr,
+            entityId: supplierId,
           );
           uploadedPhotoUrl = (up['data'] as Map?)?['fileUrl']?.toString();
         } catch (_) {}

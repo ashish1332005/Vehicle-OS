@@ -307,7 +307,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
           final up = await ApiClient.uploadFile(
             file: billPhoto!,
             entityType: 'credit_part',
-            date: dateStr,
+            entityId: widget.supplierId,
           );
           uploadedPhotoUrl = (up['data'] as Map?)?['fileUrl']?.toString();
         }
