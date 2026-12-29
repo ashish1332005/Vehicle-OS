@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment } from '../models/index.js';
+import { TimerSession, Vehicle, RentEntry, Setting, Party, Payment, DriverAttendance } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -29,6 +29,59 @@ function isDriverOwner(req, session) {
 }
 
 const FORBIDDEN_MSG = 'आपको इस काम को एक्सेस करने की अनुमति नहीं है';
+
+/**
+ * Automatically marks driver attendance as 'full' for a work date when a timer starts/syncs,
+ * WITHOUT overwriting any manual attendance entry already set by Admin (e.g. half/absent).
+ */
+export async function markAutoAttendance(driverId, isoOrDate) {
+  if (!driverId) return;
+  try {
+    let dateStr = todayStr();
+    if (isoOrDate) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(isoOrDate))) {
+        dateStr = String(isoOrDate);
+      } else {
+        const d = new Date(isoOrDate);
+        if (!Number.isNaN(d.getTime())) {
+          const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+          dateStr = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
+        }
+      }
+    }
+    const existing = await DriverAttendance.findOne({ driverId, date: dateStr });
+    if (!existing) {
+      await DriverAttendance.create({
+        driverId,
+        date: dateStr,
+        status: 'full',
+        notes: 'Auto: काम शुरू',
+      });
+    }
+  } catch (_) {}
+}
+
+/**
+ * Generates year-wise sequential Cash/UPI Receipt Voucher numbers (e.g., R-2027/1, R-2027/2...)
+ */
+export async function allocateReceiptNumberForYear(dateStr) {
+  const year = /^\d{4}/.test(String(dateStr || ''))
+    ? Number(String(dateStr).slice(0, 4))
+    : Number(todayStr().slice(0, 4));
+  const existing = await Payment.find({ receiptYear: year, receiptNo: { $ne: null } })
+    .select('receiptNo')
+    .lean();
+  let maxSeq = 0;
+  for (const doc of existing) {
+    const m = /\/(\d+)$/.exec(String(doc.receiptNo || ''));
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxSeq) maxSeq = n;
+    }
+  }
+  const nextSeq = maxSeq + 1;
+  return { receiptYear: year, receiptNo: `R-${year}/${nextSeq}` };
+}
 
 function escapeRegex(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -175,7 +228,7 @@ function buildCustomerBillMessage({ businessName, timer, summary, upiLink }) {
 
   const lines = [
     `*${businessName}*`,
-    `बिल क्रमांक: #${timer.serialNo || '-'}`,
+    `बिल क्रमांक: #${timer.billCode || timer.serialNo || '-'}`,
     `गाड़ी: ${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`,
     `ग्राहक: ${custName}${timer.customerVillage ? ` (${timer.customerVillage})` : ''}`,
     `काम: ${timer.workName || (isTrip ? 'फेरा / ट्रिप' : 'JCB कार्य')} — ${durationLabel}`,
@@ -554,6 +607,9 @@ router.post(
           : [],
       notes: data.notes || undefined,
     });
+
+    // Auto-mark driver's daily attendance as Full when work starts!
+    await markAutoAttendance(driverId, startTime);
 
     const populated = await TimerSession.findById(created._id)
       .populate('vehicleId', 'name registrationNo defaultHourlyRate defaultTripRate')
@@ -1119,7 +1175,13 @@ router.post(
     let payment = null;
     if (summary.effectivePaid > 0) {
       const payDate = data.notes && /^\d{4}-\d{2}-\d{2}$/.test(data.notes) ? data.notes : todayStr();
+      const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(payDate);
+      const narrationText = (data.notes && !/^\d{4}-\d{2}-\d{2}$/.test(data.notes))
+        ? data.notes
+        : `बिल ${session.billCode || (session.serialNo ? '#' + session.serialNo : '')} का भुगतान`.trim();
       payment = await Payment.create({
+        receiptYear,
+        receiptNo,
         date: payDate,
         partyId: party._id,
         amount: summary.effectivePaid,
@@ -1129,7 +1191,9 @@ router.post(
             ? (req.user.role === 'driver' ? req.user.driverId : session.driverId)
             : null,
         referenceNo: data.referenceNo || undefined,
-        notes: `बिल सेटलमेंट ${session.billCode || (session.serialNo ? '#' + session.serialNo : '')}`.trim(),
+        narration: narrationText,
+        notes: narrationText,
+        linkedTimerIds: [session._id],
         createdBy: req.user.id,
       });
     }

@@ -7,6 +7,7 @@ import '../../core/constants/api_config.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
@@ -70,7 +71,20 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
     _discountCtrl.addListener(_onValueChanged);
     _partialCtrl.addListener(_onValueChanged);
     _custNameCtrl.addListener(_onValueChanged);
-    _fetchBillPreview();
+    _loadCachedBusinessInfo();
+    if (!widget.timerId.startsWith('offline_')) {
+      _fetchBillPreview();
+    }
+  }
+
+  Future<void> _loadCachedBusinessInfo() async {
+    final cached = await StorageService.getBusinessCache();
+    if (!mounted) return;
+    setState(() {
+      if (cached['businessName']?.isNotEmpty == true) _businessName = cached['businessName']!;
+      if (_upiId.isEmpty && cached['upiId']?.isNotEmpty == true) _upiId = cached['upiId']!;
+      if (_upiName.isEmpty && cached['upiName']?.isNotEmpty == true) _upiName = cached['upiName']!;
+    });
   }
 
   void _onValueChanged() {
@@ -136,6 +150,11 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
       _upiId = res['upiId']?.toString() ?? _upiId;
       _upiName = res['upiName']?.toString() ?? _upiName;
       _whatsappUrl = res['whatsappUrl']?.toString() ?? _whatsappUrl;
+      await StorageService.saveBusinessCache({
+        'businessName': _businessName,
+        'upiId': _upiId,
+        'upiName': _upiName,
+      });
     } catch (_) {}
     if (mounted) setState(() => _loadingPreview = false);
   }
@@ -266,6 +285,11 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
     }
 
     setState(() => _submitting = true);
+    if (widget.timerId.startsWith('offline_')) {
+      await _saveOfflineSettlement();
+      if (mounted) setState(() => _submitting = false);
+      return;
+    }
     try {
       final res = await ApiClient.post('/timers/${widget.timerId}/settle', body: {
         'discountAmount': _flatDiscount,
@@ -309,6 +333,61 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _saveOfflineSettlement() async {
+    final queue = await StorageService.getOfflineQueue();
+    final list = List<dynamic>.from(queue['timerSessions'] as List<dynamic>? ?? []);
+    final clientId = widget.timerId.replaceFirst('offline_', '');
+    final settledMode = _paymentStatus == 'paid_online'
+        ? 'upi'
+        : (_paymentStatus == 'paid_cash' ? 'cash' : (_paymentStatus == 'partial' ? _partialMode : null));
+    bool updated = false;
+    for (int i = 0; i < list.length; i++) {
+      final item = Map<String, dynamic>.from(list[i] as Map);
+      if (item['clientId'] == clientId || item['id'] == widget.timerId) {
+        item['discountAmount'] = _flatDiscount;
+        item['paymentStatus'] = _paymentStatus;
+        item['paidAmount'] = _effectivePaid;
+        item['paidMode'] = settledMode;
+        item['settledAt'] = DateTime.now().toIso8601String();
+        if (_custNameCtrl.text.trim().isNotEmpty) item['customerName'] = _custNameCtrl.text.trim();
+        if (_custMobileCtrl.text.trim().isNotEmpty) item['customerMobile'] = _custMobileCtrl.text.trim();
+        if (_custVillageCtrl.text.trim().isNotEmpty) item['customerVillage'] = _custVillageCtrl.text.trim();
+        if (_discountReasonCtrl.text.trim().isNotEmpty) item['notes'] = _discountReasonCtrl.text.trim();
+        list[i] = item;
+        updated = true;
+        break;
+      }
+    }
+    if (!updated && _timer != null) {
+      final raw = _timer!.toJson();
+      raw['clientId'] = clientId;
+      raw['discountAmount'] = _flatDiscount;
+      raw['paymentStatus'] = _paymentStatus;
+      raw['paidAmount'] = _effectivePaid;
+      raw['paidMode'] = settledMode;
+      raw['settledAt'] = DateTime.now().toIso8601String();
+      list.add(raw);
+    }
+    queue['timerSessions'] = list;
+    await StorageService.saveOfflineQueue(queue);
+    await OfflineSyncService.syncNow();
+    if (mounted) {
+      setState(() {
+        _settledPaidAmount = _effectivePaid;
+        _settledDueAmount = _dueAmount;
+        _settled = true;
+      });
+      final lang = context.read<AuthProvider>().language;
+      await VoiceService.speak('ऑफलाइन बिल सेव हो गया है। नेटवर्क आते ही सर्वर पर अपडेट हो जाएगा।', language: lang);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('ऑफलाइन बिल सेव हो गया — नेट आते ही असली समय के साथ सिंक होगा ✅'),
+          backgroundColor: AppColors.success,
+        ),
+      );
     }
   }
 

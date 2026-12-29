@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Party, RentEntry, Payment, Setting } from '../models/index.js';
+import { Party, RentEntry, Payment, Setting, TimerSession, Driver } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
 import { getMessages } from '../config/i18n.js';
 import { buildUpiLink, normalizePhoneForWhatsApp, round2, todayStr } from '../utils/helpers.js';
-import { streamPartyStatementPdf } from '../utils/pdfGenerator.js';
+import { streamPartyStatementPdf, streamReceiptVoucherPdf } from '../utils/pdfGenerator.js';
+import { allocateReceiptNumberForYear } from './timers.js';
 
 const router = Router();
 
@@ -171,13 +172,17 @@ router.get(
 
     const payments = payDocs.map((doc) => {
       const p = doc.toJSON();
+      const rTag = p.receiptNo ? `रसीद ${p.receiptNo} • ` : '';
+      const narr = p.narration || p.notes || '';
       return {
         entryType: 'payment',
         id: p.id,
         date: p.date,
         debit: 0,
         credit: round2(p.amount),
-        description: `Payment Received (${String(p.paymentMode).toUpperCase()})${p.referenceNo ? ` Ref: ${p.referenceNo}` : ''}`,
+        receiptNo: p.receiptNo || null,
+        narration: narr || null,
+        description: `${rTag}पेमेंट (${String(p.paymentMode).toUpperCase()})${narr ? ` — ${narr}` : ''}${p.referenceNo ? ` Ref: ${p.referenceNo}` : ''}`,
         meta: p,
       };
     });
@@ -385,7 +390,7 @@ router.delete(
   })
 );
 
-// POST /api/parties/:id/payments
+// POST /api/parties/:id/payments (Issues Receipt Voucher R-2027/x + marks linked Due bills Red -> Green!)
 router.post(
   '/:id/payments',
   authenticate,
@@ -398,27 +403,115 @@ router.post(
       amount: z.number().positive(),
       paymentMode: z.enum(['cash', 'bank', 'upi']).default('cash'),
       referenceNo: z.string().nullable().optional(),
+      narration: z.string().nullable().optional(),
       notes: z.string().nullable().optional(),
+      linkedTimerIds: z.array(z.string()).optional().default([]),
+      collectedByDriverId: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
+    const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(data.date);
+
+    // Strict server-side driver lock: if logged-in user is a driver, always record their own driverId!
+    const collectorDriverId =
+      req.user.role === 'driver'
+        ? req.user.driverId || null
+        : data.collectedByDriverId || null;
+
+    const narrationText = (data.narration || data.notes || '').trim() || undefined;
     const created = await Payment.create({
-      ...data,
+      clientId: data.clientId || undefined,
+      receiptYear,
+      receiptNo,
+      date: data.date,
       partyId: party._id,
       amount: round2(data.amount),
+      paymentMode: data.paymentMode,
+      referenceNo: data.referenceNo || undefined,
+      narration: narrationText,
+      notes: narrationText,
+      linkedTimerIds: data.linkedTimerIds || [],
+      collectedByDriverId: collectorDriverId,
       createdBy: req.user.id,
     });
+
+    // Mark linked due TimerSessions as PAID (Red -> Green)!
+    if (Array.isArray(data.linkedTimerIds) && data.linkedTimerIds.length > 0) {
+      const targetStatus = data.paymentMode === 'cash' ? 'paid_cash' : 'paid_online';
+      for (const tid of data.linkedTimerIds) {
+        const ts = await TimerSession.findById(tid);
+        if (!ts) continue;
+        const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;
+        const rate = Number(ts.rate || 0);
+        const totalBill = ts.billingMode === 'per_trip'
+          ? Math.round((ts.tripsCount || 1) * rate)
+          : Math.round((mins * rate) / 60);
+        const prevPaid = Number(ts.paidAmount || 0);
+        const newPaid = Math.min(totalBill > 0 ? totalBill : prevPaid + data.amount, prevPaid + data.amount);
+        ts.paidAmount = newPaid;
+        ts.paidMode = data.paymentMode;
+        ts.paymentStatus = totalBill > 0 && newPaid < totalBill ? 'partial' : targetStatus;
+        ts.settledAt = new Date().toISOString();
+        await ts.save();
+      }
+    }
+
+    const totals = await computePartyTotals(party);
+    const [bizDoc, drvDoc] = await Promise.all([
+      Setting.findOne({ key: 'business_name' }),
+      collectorDriverId ? Driver.findById(collectorDriverId).select('name') : null,
+    ]);
+    const businessName = bizDoc?.value || 'Shree Ganesh Earthmovers';
+    const collectorName = drvDoc?.name || req.user.name || 'Admin';
+
+    const waLines = [
+      `*${businessName} — भुगतान रसीद*`,
+      `रसीद नं: *${receiptNo}* • दिनांक: ${data.date}`,
+      `पार्टी: ${party.name}${party.village ? ` (${party.village})` : ''}`,
+      `प्राप्त राशि: *₹${Math.round(created.amount)}* (${String(data.paymentMode).toUpperCase()})`,
+      `वसूलीकर्ता: ${collectorName}`,
+      narrationText ? `विवरण: ${narrationText}` : '',
+      `शेष बकाया: *₹${Math.round(totals.dueAmount)}*`,
+    ].filter(Boolean);
+    const phone = normalizePhoneForWhatsApp(party.mobile);
+    const whatsappUrl = phone
+      ? `https://wa.me/${phone}?text=${encodeURIComponent(waLines.join('\n'))}`
+      : `https://wa.me/?text=${encodeURIComponent(waLines.join('\n'))}`;
+
     await logAudit({
       user: req.user,
       action: 'CREATE',
       entityType: 'payment',
       entityId: created._id,
-      summary: `Received Rs.${created.amount} (${created.paymentMode}) from ${party.name}`,
+      summary: `Issued Receipt ${receiptNo}: Rs.${created.amount} (${created.paymentMode}) from ${party.name}`,
       newData: created.toJSON(),
     });
     res.status(201).json({
       success: true,
       data: created.toJSON(),
-      partyTotals: await computePartyTotals(party),
+      receiptNo,
+      whatsappUrl,
+      partyTotals: totals,
+    });
+  })
+);
+
+// GET /api/parties/:id/payments/:paymentId/receipt-pdf - Compact Receipt Voucher PDF Slip
+router.get(
+  '/:id/payments/:paymentId/receipt-pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const [party, receipt, bizDoc] = await Promise.all([
+      Party.findById(req.params.id),
+      Payment.findOne({ _id: req.params.paymentId, partyId: req.params.id }).populate('collectedByDriverId', 'name'),
+      Setting.findOne({ key: 'business_name' }),
+    ]);
+    if (!party || !receipt) return res.status(404).json({ success: false, error: 'Receipt not found' });
+    const totals = await computePartyTotals(party);
+    streamReceiptVoucherPdf(res, {
+      businessName: bizDoc?.value || 'Shree Ganesh Earthmovers',
+      receipt: receipt.toJSON(),
+      party: totals,
+      collectorName: receipt.collectedByDriverId?.name || 'Admin / मालिक',
     });
   })
 );

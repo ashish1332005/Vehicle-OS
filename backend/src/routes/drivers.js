@@ -102,7 +102,12 @@ router.get(
       return res.status(400).json({ success: false, error: 'driverId is required' });
     }
     const month = String(req.query.month || currentMonthStr());
-    const { start, end } = getMonthRange(month);
+    const dateParam = req.query.date ? String(req.query.date) : null;
+    const fromParam = req.query.from ? String(req.query.from) : null;
+    const toParam = req.query.to ? String(req.query.to) : null;
+    const { start: mStart, end: mEnd } = getMonthRange(month);
+    const start = dateParam || fromParam || mStart;
+    const end = dateParam || toParam || mEnd;
     const startIso = new Date(`${start}T00:00:00+05:30`).toISOString();
     const endIso = new Date(`${end}T23:59:59.999+05:30`).toISOString();
 
@@ -163,17 +168,31 @@ router.get(
     );
     const cashInHand = Math.round(totalCashCollected - totalCashExpenses - totalHandedOver);
 
+    const serializedTimers = timers.map((t) => {
+      const o = t.toJSON();
+      const mins = o.totalWorkMinutes || o.durationMinutes || 0;
+      const r = Number(o.rate || 0);
+      const billed = o.billingMode === 'per_trip' ? Math.round((o.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const paid = Math.round(Number(o.paidAmount || 0));
+      const due = Math.max(0, billed - paid);
+      return { ...o, billedAmount: billed, dueAmount: due };
+    });
+    const totalDueFromCustomers = Math.round(serializedTimers.reduce((s, t) => s + Number(t.dueAmount || 0), 0));
+
     res.json({
       success: true,
       month,
+      from: start,
+      to: end,
       cashSummary: {
         totalCashCollected,
         totalOnlineCollected,
         totalCashExpenses,
         totalHandedOver,
         cashInHand,
+        totalDueFromCustomers,
       },
-      timers: timers.map((t) => t.toJSON()),
+      timers: serializedTimers,
       payments: driverPayments.map((p) => {
         const o = p.toJSON();
         return { ...o, partyName: o.partyId?.name || 'ग्राहक', partyVillage: o.partyId?.village || null };
@@ -198,7 +217,7 @@ router.delete(
     if (!existing) return res.status(404).json({ success: false, error: 'Advance not found' });
     const title = `ड्राइवर उपाड़ — ${existing.driverId?.name || 'Driver'}`;
     const trash = await moveToTrash({
-      entityType: 'expense',
+      entityType: 'driver_advance',
       doc: existing,
       title,
       subtitle: `${existing.date} • ${existing.paymentMode}`,

@@ -11,7 +11,9 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
+import '../../../core/widgets/voice_search_field.dart';
 import '../../../models/party_model.dart';
+import '../rent/rent_form_screen.dart';
 import 'party_form_screen.dart';
 
 class PartyDetailScreen extends StatefulWidget {
@@ -50,53 +52,105 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
   }
 
   Future<void> _receivePayment() async {
-    final amountCtrl = TextEditingController();
-    String mode = 'upi';
+    final amountCtrl = TextEditingController(
+      text: _party.dueAmount > 0 ? _party.dueAmount.round().toString() : '',
+    );
+    final narrCtrl = TextEditingController();
+    String mode = 'cash';
+    String? collectorDriverId;
+    final drivers = context.read<AppDataProvider>().drivers;
+    final lang = context.read<AuthProvider>().language;
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          title: const Text('पेमेंट जमा करें (Receive Payment)'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: amountCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'राशि (₹)'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: mode,
-                decoration: const InputDecoration(labelText: 'माध्यम'),
-                items: const [
-                  DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                  DropdownMenuItem(value: 'upi', child: Text('UPI')),
-                  DropdownMenuItem(value: 'bank', child: Text('Bank')),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('🧾 पेमेंट लें व रसीद काटें'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'राशि (₹) *'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: mode,
+                  decoration: const InputDecoration(labelText: 'माध्यम'),
+                  items: const [
+                    DropdownMenuItem(value: 'cash', child: Text('💵 नकद (Cash)')),
+                    DropdownMenuItem(value: 'upi', child: Text('📱 ऑनलाइन (UPI)')),
+                    DropdownMenuItem(value: 'bank', child: Text('🏦 बैंक (Bank)')),
+                  ],
+                  onChanged: (v) => setD(() => mode = v ?? 'cash'),
+                ),
+                if (drivers.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    value: collectorDriverId,
+                    decoration: const InputDecoration(labelText: 'किसने वसूला? (वैकल्पिक)'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('Admin / मालिक')),
+                      ...drivers.map((d) => DropdownMenuItem(value: d.id, child: Text('ड्राइवर: ${d.name}'))),
+                    ],
+                    onChanged: (v) => setD(() => collectorDriverId = v),
+                  ),
                 ],
-                onChanged: (v) => setD(() => mode = v ?? 'upi'),
-              ),
-            ],
+                const SizedBox(height: 10),
+                VoiceSearchField(
+                  controller: narrCtrl,
+                  language: lang,
+                  hintText: 'बोलकर विवरण (Narration) लिखें...',
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 44)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.success,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(110, 44),
+              ),
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('जमा करें'),
+              child: const Text('रसीद काटें ✓'),
             ),
           ],
         ),
       ),
     );
-    if (ok == true && (double.tryParse(amountCtrl.text) ?? 0) > 0) {
-      await ApiClient.post('/parties/${_party.id}/payments', body: {
+    if (ok == true && (double.tryParse(amountCtrl.text.trim()) ?? 0) > 0) {
+      final res = await ApiClient.post('/parties/${_party.id}/payments', body: {
         'date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        'amount': double.parse(amountCtrl.text),
+        'amount': double.parse(amountCtrl.text.trim()),
         'paymentMode': mode,
+        if (narrCtrl.text.trim().isNotEmpty) 'narration': narrCtrl.text.trim(),
+        if (collectorDriverId != null) 'collectedByDriverId': collectorDriverId,
       });
+      final rNo = res['receiptNo']?.toString() ?? '';
+      final waUrl = res['whatsappUrl']?.toString();
       await _loadLedger();
-      await context.read<AppDataProvider>().loadParties();
+      if (mounted) {
+        await context.read<AppDataProvider>().loadParties();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('रसीद ${rNo.isNotEmpty ? rNo : ''} जारी हुई व खाता अपडेट हो गया ✓'),
+            backgroundColor: AppColors.success,
+            action: waUrl != null
+                ? SnackBarAction(
+                    label: 'WhatsApp',
+                    textColor: AppColors.primary,
+                    onPressed: () => launchUrl(Uri.parse(waUrl), mode: LaunchMode.externalApplication),
+                  )
+                : null,
+          ),
+        );
+      }
     }
   }
 
@@ -288,12 +342,34 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                         ),
                       ),
                       const SizedBox(height: 14),
+                      // 1-TAP ADD NEW BILL DIRECTLY INSIDE PARTY SCREEN!
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.darkNavy,
+                          minimumSize: const Size(double.infinity, 48),
+                        ),
+                        icon: const Icon(Icons.add_circle_outline, size: 22),
+                        label: const Text('+ नया बिल / काम जोड़ें',
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RentFormScreen(preselectedPartyId: _party.id),
+                            ),
+                          );
+                          await _loadLedger();
+                          if (mounted) await context.read<AppDataProvider>().loadParties();
+                        },
+                      ),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: ElevatedButton.icon(
-                              icon: const Icon(Icons.payments),
-                              label: const Text('पेमेंट लें'),
+                              icon: const Icon(Icons.receipt_long),
+                              label: const Text('पेमेंट / रसीद'),
                               onPressed: _receivePayment,
                             ),
                           ),
@@ -412,6 +488,18 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                               color: isRent ? AppColors.danger : AppColors.success,
                             ),
                           ),
+                          if (!isRent && rowId.isNotEmpty)
+                            IconButton(
+                              tooltip: 'रसीद PDF',
+                              constraints: const BoxConstraints(),
+                              padding: const EdgeInsets.only(left: 6),
+                              icon: const Icon(Icons.picture_as_pdf_outlined, size: 19, color: AppColors.darkNavy),
+                              onPressed: () async {
+                                final token = await StorageService.getToken() ?? '';
+                                final url = '${ApiConfig.apiRoot}/parties/${_party.id}/payments/$rowId/receipt-pdf?token=$token';
+                                await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                              },
+                            ),
                           if (rowId.isNotEmpty)
                             IconButton(
                               tooltip: 'एंट्री हटाएं (बैकअप)',

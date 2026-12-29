@@ -36,6 +36,7 @@ class DriverDetailScreen extends StatefulWidget {
 class _DriverDetailScreenState extends State<DriverDetailScreen> {
   late String _selectedDate;
   late String _month;
+  String _payFilter = 'all'; // all | paid | due
   Map<String, dynamic>? _data;
   bool _loading = true;
 
@@ -627,16 +628,55 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
               ),
               const SizedBox(height: 14),
 
-              // TABLE 2: CUSTOMERS TABLE FOR SELECTED DAY (Tap any row -> Complete Customer Sheet!)
+              // TABLE 2: CUSTOMERS TABLE FOR SELECTED DAY (With 1-Tap Paid / Unpaid Filter!)
               Text('उस दिन के ग्राहक (${timers.length}) — पूरी जानकारी के लिए ग्राहक पर टच करें',
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  ('all', 'सभी'),
+                  ('paid', '🟢 पैसे मिले'),
+                  ('due', '🔴 पैसे बाकी'),
+                ].map((f) {
+                  final sel = _payFilter == f.$1;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: ChoiceChip(
+                        selected: sel,
+                        selectedColor: AppColors.darkNavy,
+                        label: Center(
+                          child: Text(
+                            f.$2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: sel ? AppColors.primary : AppColors.text,
+                            ),
+                          ),
+                        ),
+                        onSelected: (_) => setState(() => _payFilter = f.$1),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
               const SizedBox(height: 8),
-              if (timers.isEmpty)
-                const AppCard(
-                  child: Text('इस तारीख को कोई काम दर्ज नहीं है।', style: TextStyle(color: AppColors.textSecondary)),
-                )
-              else
-                Container(
+              Builder(builder: (_) {
+                final filteredTimers = timers.where((raw) {
+                  final t = Map<String, dynamic>.from(raw as Map);
+                  final st = t['paymentStatus']?.toString() ?? 'unpaid';
+                  final isPaid = st == 'paid_cash' || st == 'paid_online';
+                  if (_payFilter == 'paid') return isPaid;
+                  if (_payFilter == 'due') return !isPaid;
+                  return true;
+                }).toList();
+                if (filteredTimers.isEmpty) {
+                  return const AppCard(
+                    child: Text('इस फ़िल्टर में कोई काम दर्ज नहीं है।', style: TextStyle(color: AppColors.textSecondary)),
+                  );
+                }
+                return Container(
                   decoration: BoxDecoration(
                     color: AppColors.card,
                     borderRadius: BorderRadius.circular(12),
@@ -653,11 +693,11 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                         DataColumn(label: Text('ग्राहक व गाँव', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('समय', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('काम', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
-                        DataColumn(label: Text('छूट', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
+                        DataColumn(label: Text('स्थिति', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('बिल', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                         DataColumn(label: Text('हटाएं', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                       ],
-                      rows: timers.map((raw) {
+                      rows: filteredTimers.map((raw) {
                         final t = Map<String, dynamic>.from(raw as Map);
                         final party = t['partyId'] as Map?;
                         final custName = (t['customerName']?.toString().isNotEmpty == true)
@@ -668,10 +708,11 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                             : (party?['village']?.toString() ?? '');
                         final photo = _photoUrl(t['customerPhotoUrl']?.toString());
                         final workMins = (t['totalWorkMinutes'] as num?) ?? (t['durationMinutes'] as num?) ?? 0;
-                        final disc = (t['discountAmount'] as num?) ?? 0;
                         final bill = _calcBill(t);
                         final rowTimerId = (t['id'] ?? t['_id'] ?? '').toString();
                         final rowBillCode = t['billCode']?.toString() ?? '';
+                        final payStatus = t['paymentStatus']?.toString() ?? 'unpaid';
+                        final isPaid = payStatus == 'paid_cash' || payStatus == 'paid_online';
 
                         return DataRow(
                           onSelectChanged: (_) => _showCustomerDetailSheet(t),
@@ -703,16 +744,16 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                             )),
                             DataCell(Text(_formatMinutes(workMins), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-                            DataCell(Text(
-                              disc > 0 ? '₹${disc.toStringAsFixed(0)}' : '-',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: disc > 0 ? AppColors.danger : AppColors.textSecondary,
-                              ),
-                            )),
+                            DataCell(
+                              isPaid
+                                  ? StatusBadge.success(payStatus == 'paid_online' ? 'UPI ✓' : 'कैश ✓')
+                                  : StatusBadge.danger('बाकी'),
+                            ),
                             DataCell(Text('₹$bill',
-                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.success))),
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13,
+                                    color: isPaid ? AppColors.success : AppColors.danger))),
                             DataCell(
                               rowTimerId.isEmpty
                                   ? const SizedBox.shrink()
@@ -736,7 +777,8 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                       }).toList(),
                     ),
                   ),
-                ),
+                );
+              }),
 
               // TABLE 3: EXPENSES & CASH HANDOVERS TABLE
               if (expenses.isNotEmpty || advances.isNotEmpty || handovers.isNotEmpty) ...[

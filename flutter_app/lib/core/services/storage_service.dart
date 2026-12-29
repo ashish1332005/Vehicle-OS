@@ -62,6 +62,7 @@ class StorageService {
         'creditParts': [],
         'readings': [],
         'handovers': [],
+        'receipts': [],
       };
     }
     final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
@@ -71,7 +72,21 @@ class StorageService {
     decoded.putIfAbsent('creditParts', () => []);
     decoded.putIfAbsent('readings', () => []);
     decoded.putIfAbsent('handovers', () => []);
+    decoded.putIfAbsent('receipts', () => []);
     return decoded;
+  }
+
+  static Future<void> saveBusinessCache(Map<String, String> map) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('offline_business_cache', jsonEncode(map));
+  }
+
+  static Future<Map<String, String>> getBusinessCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('offline_business_cache');
+    if (raw == null) return {};
+    final decoded = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    return decoded.map((k, v) => MapEntry(k, v?.toString() ?? ''));
   }
 
   static Future<void> saveOfflineCache(String key, List<Map<String, dynamic>> items) async {

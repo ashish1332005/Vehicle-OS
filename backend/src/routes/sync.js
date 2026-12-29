@@ -16,7 +16,7 @@ import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { findOrCreateSupplierByName } from './suppliers.js';
-import { allocateBillNumberForYear, computeBillSettlement } from './timers.js';
+import { allocateBillNumberForYear, allocateReceiptNumberForYear, computeBillSettlement, markAutoAttendance } from './timers.js';
 import { calculatePerMinuteAmount, formatMinutesToHHMM, round2, todayStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -54,6 +54,7 @@ router.post(
       creditParts: z.array(z.any()).optional().default([]),
       readings: z.array(z.any()).optional().default([]),
       handovers: z.array(z.any()).optional().default([]),
+      receipts: z.array(z.any()).optional().default([]),
     });
     const batch = schema.parse(req.body);
     const results = {
@@ -63,6 +64,7 @@ router.post(
       creditParts: { inserted: 0, skipped: 0, errors: [] },
       readings: { inserted: 0, skipped: 0, errors: [] },
       handovers: { inserted: 0, skipped: 0, errors: [] },
+      receipts: { inserted: 0, skipped: 0, errors: [] },
     };
 
     // 0. Full Offline TimerSessions (START -> BREAK -> RESUME -> GPS -> STOP -> SETTLE with ORIGINAL 8:00 AM timestamps!)
@@ -156,18 +158,24 @@ router.post(
 
         if (summary.effectivePaid > 0 && partyId) {
           const payDate = istDateFromIso(ts.settledAt || endTime || startTime);
+          const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(payDate);
           await Payment.create({
             clientId: ts.clientId ? `pay_${ts.clientId}` : undefined,
+            receiptYear,
+            receiptNo,
             date: payDate,
             partyId,
             amount: summary.effectivePaid,
             paymentMode: summary.paidMode || 'cash',
             collectedByDriverId:
               summary.paidMode === 'cash' ? (ts.driverId || req.user.driverId || null) : null,
+            narration: ts.notes || `ऑफलाइन बिल सेटलमेंट (${billCode})`,
             notes: `ऑफलाइन बिल सेटलमेंट (${billCode})`,
             createdBy: req.user.id,
           });
         }
+
+        await markAutoAttendance(ts.driverId || req.user.driverId, startTime);
 
         await TimerSession.create({
           clientId: ts.clientId || undefined,
@@ -372,6 +380,48 @@ router.post(
         results.readings.inserted++;
       } catch (err) {
         results.readings.errors.push({ clientId: rd.clientId, error: err.message });
+      }
+    }
+
+    // Offline Cash/UPI Receipt Vouchers (preserves original collection date + marks linked timers Green!)
+    for (const rc of batch.receipts) {
+      try {
+        if (rc.clientId && (await Payment.exists({ clientId: rc.clientId }))) {
+          results.receipts.skipped++;
+          continue;
+        }
+        const date = rc.date || todayStr();
+        const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(date);
+        const collectorDriverId = req.user.role === 'driver' ? (req.user.driverId || null) : (rc.collectedByDriverId || null);
+        await Payment.create({
+          clientId: rc.clientId || undefined,
+          receiptYear,
+          receiptNo,
+          date,
+          partyId: rc.partyId,
+          amount: round2(Number(rc.amount || 0)),
+          paymentMode: rc.paymentMode || 'cash',
+          narration: rc.narration || rc.notes || 'ऑफलाइन रसीद वसूली',
+          notes: rc.narration || rc.notes || 'ऑफलाइन रसीद वसूली',
+          linkedTimerIds: Array.isArray(rc.linkedTimerIds) ? rc.linkedTimerIds : [],
+          collectedByDriverId: collectorDriverId,
+          createdBy: req.user.id,
+        });
+        if (Array.isArray(rc.linkedTimerIds)) {
+          const targetStatus = (rc.paymentMode || 'cash') === 'cash' ? 'paid_cash' : 'paid_online';
+          for (const tid of rc.linkedTimerIds) {
+            const ts = await TimerSession.findById(tid);
+            if (!ts) continue;
+            ts.paidAmount = Number(ts.paidAmount || 0) + Number(rc.amount || 0);
+            ts.paidMode = rc.paymentMode || 'cash';
+            ts.paymentStatus = targetStatus;
+            ts.settledAt = rc.settledAt || new Date().toISOString();
+            await ts.save();
+          }
+        }
+        results.receipts.inserted++;
+      } catch (err) {
+        results.receipts.errors.push({ clientId: rc.clientId, error: err.message });
       }
     }
 

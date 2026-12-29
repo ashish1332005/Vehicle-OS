@@ -23,6 +23,7 @@ class DriverShell extends StatefulWidget {
 
 class _DriverShellState extends State<DriverShell> {
   int _index = 0;
+  int _hisabTick = 0;
 
   @override
   void initState() {
@@ -54,11 +55,11 @@ class _DriverShellState extends State<DriverShell> {
   Widget build(BuildContext context) {
     final s = context.watch<AuthProvider>().strings;
 
-    final screens = const [
-      DriverHomeScreen(),
-      DriverWorkHistoryScreen(),
-      DriverSparePartsScreen(),
-      DriverProfileScreen(),
+    final screens = [
+      const DriverHomeScreen(),
+      DriverWorkHistoryScreen(refreshTick: _hisabTick),
+      const DriverSparePartsScreen(),
+      const DriverProfileScreen(),
     ];
 
     final titles = [s.driverHome, s.myWork, s.spareParts, s.profile];
@@ -109,7 +110,10 @@ class _DriverShellState extends State<DriverShell> {
               unselectedFontSize: 11,
               iconSize: 24,
               elevation: 0,
-              onTap: (i) => setState(() => _index = i),
+              onTap: (i) => setState(() {
+                _index = i;
+                if (i == 1) _hisabTick++;
+              }),
               items: [
                 BottomNavigationBarItem(
                   icon: const Icon(Icons.home_outlined),

@@ -296,7 +296,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   if (_step == 0) ...[
-                    if (data.vehicles.length > 1) ...[
+                    if (data.vehicles.isNotEmpty) ...[
                       const Text('गाड़ी नंबर चुनें',
                           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),

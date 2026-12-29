@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/voice_search_field.dart';
 import '../../../models/rent_model.dart';
 
 class _RentLineItem {
@@ -81,7 +82,8 @@ class _RentLineItem {
 
 class RentFormScreen extends StatefulWidget {
   final RentModel? rent;
-  const RentFormScreen({super.key, this.rent});
+  final String? preselectedPartyId;
+  const RentFormScreen({super.key, this.rent, this.preselectedPartyId});
 
   @override
   State<RentFormScreen> createState() => _RentFormScreenState();
@@ -116,7 +118,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
     super.initState();
     final r = widget.rent;
     _vehicleId = r?.vehicleId;
-    _partyId = r?.partyId;
+    _partyId = r?.partyId ?? widget.preselectedPartyId;
     _driverId = r?.driverId;
     _dateCtrl = TextEditingController(text: r?.date ?? DateFormat('yyyy-MM-dd').format(DateTime.now()));
     _locCtrl = TextEditingController(text: r?.location ?? '');
@@ -480,7 +482,12 @@ class _RentFormScreenState extends State<RentFormScreen> {
             const SizedBox(height: 12),
             TextFormField(controller: _locCtrl, decoration: const InputDecoration(labelText: 'साइट / लोकेशन')),
             const SizedBox(height: 12),
-            TextFormField(controller: _notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'नोट्स / विवरण')),
+            VoiceSearchField(
+              controller: _notesCtrl,
+              language: 'hi',
+              hintText: 'बोलकर विवरण / नोट्स (Narration) लिखें...',
+              onChanged: (_) {},
+            ),
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: _saving ? null : _save,

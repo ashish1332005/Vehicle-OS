@@ -10,6 +10,7 @@ import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../core/widgets/voice_search_field.dart';
 import '../../../models/credit_part_model.dart';
 import 'supplier_detail_screen.dart';
 
@@ -126,6 +127,120 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
   }
 
   String _fmt(dynamic v) => NumberFormat.decimalPattern('en_IN').format(((v as num?)?.toDouble() ?? 0).round());
+
+  Future<void> _quickAdminPurchaseDialog() async {
+    if (_suppliers.isEmpty) return;
+    final data = context.read<AppDataProvider>();
+    String supplierId = _suppliers.first['id'].toString();
+    String? vehId = data.vehicles.isNotEmpty ? data.vehicles.first.id : null;
+    final itemCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    bool isCash = false;
+    String payMode = 'cash';
+    final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('+ नया बिल / खरीदी (एडमिन)', style: TextStyle(fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: supplierId,
+                  decoration: const InputDecoration(labelText: 'पंप / दुकान चुनें *'),
+                  items: _suppliers
+                      .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? '-')))
+                      .toList(),
+                  onChanged: (v) => setD(() => supplierId = v ?? supplierId),
+                ),
+                const SizedBox(height: 8),
+                if (data.vehicles.isNotEmpty)
+                  DropdownButtonFormField<String?>(
+                    value: vehId,
+                    decoration: const InputDecoration(labelText: 'गाड़ी / मशीन'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('सामान्य / कोई नहीं')),
+                      ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
+                    ],
+                    onChanged: (v) => setD(() => vehId = v),
+                  ),
+                const SizedBox(height: 8),
+                VoiceSearchField(
+                  controller: itemCtrl,
+                  language: 'hi',
+                  hintText: 'क्या सामान / डीज़ल लिया? (बोलकर लिखें) *',
+                  onChanged: (_) {},
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'कुल बिल राशि (₹) *'),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('नकद / UPI दे दिया?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: Text(isCash ? 'कैशबुक से घटेगा' : 'उधार खाते में जुड़ेगा', style: const TextStyle(fontSize: 11)),
+                  value: isCash,
+                  onChanged: (v) => setD(() => isCash = v),
+                ),
+                if (isCash)
+                  DropdownButtonFormField<String>(
+                    value: payMode,
+                    decoration: const InputDecoration(labelText: 'माध्यम'),
+                    items: const [
+                      DropdownMenuItem(value: 'cash', child: Text('नकद (Cash)')),
+                      DropdownMenuItem(value: 'upi', child: Text('ऑनलाइन (UPI)')),
+                      DropdownMenuItem(value: 'bank', child: Text('बैंक (Bank)')),
+                    ],
+                    onChanged: (v) => setD(() => payMode = v ?? 'cash'),
+                  ),
+                const SizedBox(height: 6),
+                VoiceSearchField(
+                  controller: notesCtrl,
+                  language: 'hi',
+                  hintText: 'अन्य विवरण / Narration (वैकल्पिक)...',
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('बिल सेव करें ✓'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (ok == true && itemCtrl.text.trim().isNotEmpty && amt > 0) {
+      await ApiClient.post('/suppliers/$supplierId/purchase', body: {
+        'date': dateStr,
+        'vehicleId': vehId,
+        'itemDescription': itemCtrl.text.trim(),
+        'billedAmount': amt,
+        'isCashPurchase': isCash,
+        'paymentMode': payMode,
+        if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
+      });
+      await _loadAllTabs();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('बिल / खरीदी सफलतापूर्वक जुड़ गई ✅'), backgroundColor: AppColors.success),
+        );
+      }
+    }
+  }
 
   IconData _typeIcon(String? type) {
     switch (type) {
@@ -586,6 +701,21 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
             ),
           ),
           const SizedBox(height: 10),
+          // 1-TAP ADMIN ADD PURCHASE BILL BUTTON (So Admin never has to hunt to add parts/diesel bills!)
+          if (_suppliers.isNotEmpty) ...[
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.darkNavy,
+                minimumSize: const Size(double.infinity, 48),
+              ),
+              icon: const Icon(Icons.add_shopping_cart_rounded, size: 20),
+              label: const Text('+ नया बिल / खरीदी जोड़ें (एडमिन)',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+              onPressed: _quickAdminPurchaseDialog,
+            ),
+            const SizedBox(height: 10),
+          ],
           TextField(
             controller: _supplierSearchCtrl,
             decoration: InputDecoration(

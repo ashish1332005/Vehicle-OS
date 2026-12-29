@@ -41,6 +41,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   GpsStatus _gpsStatus = GpsStatus.ok;
   DateTime? _lastGpsPingAt;
   bool _gpsPinging = false;
+  String? _selectedVehicleId;
 
   @override
   void initState() {
@@ -232,8 +233,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   }
 
+  String _formatMinutesOnly(Duration d) {
+    final totalMins = d.inMinutes;
+    final h = totalMins ~/ 60;
+    final m = totalMins % 60;
+    if (h <= 0) return '$m मिनट';
+    if (m == 0) return '$h घं';
+    return '$h घं $m मि';
+  }
+
+  String _shortVehicleLabel(VehicleModel v) {
+    final reg = v.registrationNo.trim();
+    final match = RegExp(r'(\d{4})\s*$').firstMatch(reg);
+    if (match != null) return match.group(1)!;
+    return v.name;
+  }
+
   VehicleModel? _resolveAssignedVehicle(AppDataProvider data, String? driverId) {
     if (data.vehicles.isEmpty) return null;
+    if (_selectedVehicleId != null) {
+      final sel = data.vehicles.where((v) => v.id == _selectedVehicleId);
+      if (sel.isNotEmpty) return sel.first;
+    }
     if (driverId != null && driverId.isNotEmpty) {
       final dMatches = data.drivers.where((d) => d.id == driverId);
       if (dMatches.isNotEmpty && dMatches.first.assignedVehicleId != null) {
@@ -257,13 +278,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   Future<void> _openStartWizard() async {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
-    final driverId = auth.user?.driverId ?? (data.drivers.isNotEmpty ? data.drivers.first.id : null);
+    if (data.vehicles.isEmpty) {
+      setState(() => _busy = true);
+      try {
+        await data.loadForDriver();
+      } catch (_) {} finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    final driverId = auth.user?.driverId ?? (data.drivers.isNotEmpty ? data.drivers.first.id : 'offline_driver');
     final vehicle = _resolveAssignedVehicle(data, driverId);
-    if (vehicle == null || driverId == null) {
-      await VoiceService.speak('वाहन नहीं मिला। मालिक को फोन करें।', language: auth.language);
+    if (vehicle == null) {
+      await VoiceService.speak('गाड़ी लोड हो रही है, कृपया एक बार रिफ्रेश करें।', language: auth.language);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('वाहन नहीं मिला — मालिक को कॉल करें'), backgroundColor: AppColors.danger),
+          const SnackBar(content: Text('गाड़ी की सूची लोड नहीं हुई — कृपया नीचे खींचकर रिफ्रेश करें'), backgroundColor: AppColors.warning),
         );
       }
       return;
@@ -442,14 +471,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         await NotificationService.clearDriverWorkBanner();
         await data.setActiveTimerLocal(null);
         await _checkOffline();
-        await VoiceService.speak('काम ऑफलाइन सेव हो गया। नेटवर्क आते ही अपने आप सर्वर पर चला जाएगा।', language: auth.language);
+        final offlineStopped = TimerModel.fromJson(raw);
+        await VoiceService.speak('काम बंद हो गया। अब ऑफलाइन बिल देखें और सेव करें।', language: auth.language);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('काम ऑफलाइन सेव हो गया — असली समय के साथ नेट आते ही सिंक होगा ✓'),
-              backgroundColor: AppColors.warning,
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DriverBillSettlementScreen(
+                timerId: offlineStopped.id,
+                initialTimer: offlineStopped,
+              ),
             ),
           );
+          await _checkOffline();
         }
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -573,6 +607,37 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
               ),
             ),
             const SizedBox(height: 10),
+          ],
+
+          // 1-Tap Vehicle Switcher Bar (Always visible when idle so driver can switch 1410 / 2011 in 1 tap!)
+          if (!isActive && data.vehicles.isNotEmpty) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: data.vehicles.map((v) {
+                  final sel = assignedVehicle?.id == v.id;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      selected: sel,
+                      selectedColor: AppColors.darkNavy,
+                      backgroundColor: AppColors.card,
+                      side: BorderSide(color: sel ? AppColors.darkNavy : AppColors.border),
+                      label: Text(
+                        '🚜 ${_shortVehicleLabel(v)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                          color: sel ? AppColors.primary : AppColors.darkNavy,
+                        ),
+                      ),
+                      onSelected: (_) => setState(() => _selectedVehicleId = v.id),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            const SizedBox(height: 8),
           ],
 
           // Top Identity Card + Live Current Time + Audio Help
@@ -729,43 +794,40 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                           ),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      const Text('असली काम का समय', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                      const SizedBox(height: 8),
+                      // BIG WALL-CLOCK START TIME (exact diary print time — NO scary ticking seconds!)
+                      const Text('डायरी में दर्ज चालू समय', style: TextStyle(color: Colors.white60, fontSize: 12, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 2),
                       FittedBox(
                         child: Text(
-                          _formatDuration(workDur),
-                          style: TextStyle(
-                            fontSize: 48,
+                          _formatIstTime(activeTimer.startTime),
+                          style: const TextStyle(
+                            fontSize: 44,
                             fontWeight: FontWeight.w900,
-                            color: isPaused ? Colors.white60 : Colors.white,
-                            letterSpacing: 2.5,
+                            color: AppColors.primary,
+                            letterSpacing: 1.5,
                           ),
                         ),
                       ),
-                      if (isPaused) ...[
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            'ब्रेक समय: ${_formatDuration(breakDur)}',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w900,
-                              color: AppColors.darkNavy,
-                            ),
-                          ),
+                      Text(
+                        'अभी का समय: $currentClockStr',
+                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 8),
+                      // Small calm minute-only duration badge at bottom (zero seconds!)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white12,
+                          borderRadius: BorderRadius.circular(20),
                         ),
-                      ] else if (totalBreakDur.inMinutes > 0) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'कुल ब्रेक लिया: ${totalBreakDur.inMinutes} मिनट',
-                          style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700),
+                        child: Text(
+                          isPaused
+                              ? '⏸ ब्रेक चालू (${_formatMinutesOnly(breakDur)}) • काम: ${_formatMinutesOnly(workDur)}'
+                              : '⏱ कुल चला: ${_formatMinutesOnly(workDur)}${totalBreakDur.inMinutes > 0 ? ' • ब्रेक: ${totalBreakDur.inMinutes} मि' : ''}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w700),
                         ),
-                      ],
+                      ),
                       if (activeTimer.billingMode == 'per_trip') ...[
                         const SizedBox(height: 10),
                         Container(
@@ -840,31 +902,80 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                 );
               },
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
 
-            // PAUSE / RESUME BUTTON
-            _MegaDriverButton(
-              label: isPaused ? 'ब्रेक खत्म / फिर शुरू' : 'ब्रेक लें (खाना / चाय)',
-              subLabel: isPaused ? '▶ RESUME WORK' : '⏸ PAUSE BREAK',
-              icon: isPaused ? Icons.play_circle_filled : Icons.pause_circle_filled,
-              color: isPaused ? AppColors.success : AppColors.warning,
-              enabled: true,
-              loading: _busy,
-              onPressed: () => isPaused ? _handleResume(activeTimer) : _handlePause(activeTimer),
+            // COMPACT SIDE-BY-SIDE BREAK & STOP BUTTONS (keeps big clock prominent above!)
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 64,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: isPaused ? AppColors.success : AppColors.warning,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      icon: Icon(isPaused ? Icons.play_circle_filled : Icons.pause_circle_filled, size: 26),
+                      label: Text(
+                        isPaused ? 'फिर शुरू' : 'ब्रेक लें',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                      ),
+                      onPressed: _busy ? null : () => isPaused ? _handleResume(activeTimer) : _handlePause(activeTimer),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 64,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      icon: const Icon(Icons.stop_rounded, size: 28),
+                      label: const Text(
+                        'काम बंद & बिल',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                      ),
+                      onPressed: _busy ? null : () => _handleStop(activeTimer),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            // BIG LIVE MOBILE CLOCK BEFORE START (so driver shows customer exact time before pressing START!)
+            AppCard(
+              color: AppColors.darkNavy,
+              padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+              child: Column(
+                children: [
+                  const Text('अभी का असली समय (मोबाइल घड़ी)',
+                      style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    child: Text(
+                      currentClockStr,
+                      style: const TextStyle(
+                        fontSize: 46,
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.primary,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    DateFormat('dd MMMM yyyy').format(nowIst),
+                    style: const TextStyle(color: Colors.white60, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
 
-            // STOP BUTTON
-            _MegaDriverButton(
-              label: s.stopWork,
-              subLabel: '■ STOP WORK',
-              icon: Icons.stop_rounded,
-              color: AppColors.danger,
-              enabled: true,
-              loading: _busy,
-              onPressed: () => _handleStop(activeTimer),
-            ),
-          ] else ...[
             // ZERO CLUTTER: ONE GIANT GREEN START BUTTON -> 3-STEP WIZARD!
             _MegaDriverButton(
               label: 'नया काम शुरू करें',

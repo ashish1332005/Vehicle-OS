@@ -173,12 +173,16 @@ expenseSchema.index({ driverId: 1, date: -1 });
 const paymentSchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
+    receiptYear: Number,
+    receiptNo: String, // e.g. R-2027/1
     date: { type: String, required: true },
     partyId: { type: Schema.Types.ObjectId, ref: 'Party', required: true },
     amount: { type: Number, required: true },
     paymentMode: { type: String, enum: ['cash', 'bank', 'upi'], default: 'cash' },
     referenceNo: String,
+    narration: String,
     notes: String,
+    linkedTimerIds: [{ type: Schema.Types.ObjectId, ref: 'TimerSession' }],
     collectedByDriverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
@@ -186,6 +190,7 @@ const paymentSchema = new Schema(
 );
 paymentSchema.index({ partyId: 1, date: -1 });
 paymentSchema.index({ collectedByDriverId: 1, date: -1 });
+paymentSchema.index({ receiptYear: 1, receiptNo: 1 });
 
 const attendanceSchema = new Schema(
   {

@@ -10,6 +10,7 @@ import {
   TimerSession,
   ServiceLog,
   CashHandover,
+  DriverAdvance,
   Supplier,
   SupplierPayment,
 } from '../models/index.js';
@@ -20,6 +21,7 @@ export const TRASH_MODELS = {
   vehicle: Vehicle,
   party: Party,
   driver: Driver,
+  driver_advance: DriverAdvance,
   payment: Payment,
   credit_part: CreditPart,
   timer: TimerSession,

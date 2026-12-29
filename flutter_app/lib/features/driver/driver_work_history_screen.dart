@@ -1,22 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/api_config.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/status_badge.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../models/timer_model.dart';
 import 'driver_bill_settlement_screen.dart';
 
 /// Driver Own Hisab (3 Clean Sub-Tabs — Strictly Driver's OWN data only!):
-/// Tab 1: काम व पेमेंट (Own jobs, who paid Cash/UPI, 1-tap delayed Cash Collection on old Due bills!)
+/// Tab 1: काम व पेमेंट (Date-wise Paid/Unpaid filter + 2-tap Receipt Voucher R-2027/x Red->Green!)
 /// Tab 2: मेरे खर्च / डीज़ल (Own uploaded diesel/parts bills with zoomable photo!)
 /// Tab 3: कैश जमा (Own cash handovers + clear Cash-in-Hand balance!)
 class DriverWorkHistoryScreen extends StatefulWidget {
-  const DriverWorkHistoryScreen({super.key});
+  final int refreshTick;
+  const DriverWorkHistoryScreen({super.key, this.refreshTick = 0});
 
   @override
   State<DriverWorkHistoryScreen> createState() => _DriverWorkHistoryScreenState();
@@ -24,6 +28,9 @@ class DriverWorkHistoryScreen extends StatefulWidget {
 
 class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
   String _month = DateFormat('yyyy-MM').format(DateTime.now());
+  String _dateFilter = 'month'; // today | yesterday | month | custom
+  String? _customDate;
+  String _statusFilter = 'all'; // all | paid | due
   bool _loadingSummary = false;
   Map<String, dynamic> _cashSummary = {};
   List<Map<String, dynamic>> _myPurchases = [];
@@ -34,6 +41,15 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
   void initState() {
     super.initState();
     _loadMySummary();
+  }
+
+  @override
+  void didUpdateWidget(covariant DriverWorkHistoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshTick != widget.refreshTick) {
+      context.read<AppDataProvider>().loadTimers();
+      _loadMySummary();
+    }
   }
 
   void _shiftMonth(int delta) {
@@ -70,6 +86,163 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
   }
 
   String _fmt(dynamic v) => NumberFormat.decimalPattern('en_IN').format(((v as num?)?.toDouble() ?? 0).round());
+
+  String _istDateOf(String? iso) {
+    if (iso == null || iso.isEmpty) return '';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '';
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('yyyy-MM-dd').format(ist);
+  }
+
+  int _calcBill(TimerModel t) {
+    final mins = t.totalWorkMinutes > 0 ? t.totalWorkMinutes : (t.durationMinutes ?? 0);
+    if (t.billingMode == 'per_trip') return (t.tripsCount * t.rate).round();
+    return ((mins * t.rate) / 60).round();
+  }
+
+  Future<void> _openReceiptVoucherDialog(TimerModel t, AppDataProvider data) async {
+    final billTotal = _calcBill(t);
+    final dueAmt = (billTotal - t.paidAmount.round()).clamp(0, 9999999);
+    final amtCtrl = TextEditingController(text: dueAmt > 0 ? '$dueAmt' : '$billTotal');
+    final narrCtrl = TextEditingController(text: 'उधार वसूली (${t.billCode ?? '#${t.serialNo ?? ''}'} - ${_istDateOf(t.startTime)})');
+    String mode = 'cash';
+    final lang = context.read<AuthProvider>().language;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('🧾 कैश / UPI रसीद काटें', style: TextStyle(fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ग्राहक: ${t.customerName ?? t.partyName ?? '-'} • बाकी: ₹$dueAmt',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'आज मिली राशि (₹) *'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        selected: mode == 'cash',
+                        selectedColor: AppColors.success,
+                        label: Center(
+                          child: Text('💵 नकद (Cash)',
+                              style: TextStyle(color: mode == 'cash' ? Colors.white : AppColors.darkNavy, fontWeight: FontWeight.w800)),
+                        ),
+                        onSelected: (_) => setD(() => mode = 'cash'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        selected: mode == 'upi',
+                        selectedColor: AppColors.darkNavy,
+                        label: Center(
+                          child: Text('📱 ऑनलाइन UPI',
+                              style: TextStyle(color: mode == 'upi' ? AppColors.primary : AppColors.darkNavy, fontWeight: FontWeight.w800)),
+                        ),
+                        onSelected: (_) => setD(() => mode = 'upi'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                VoiceSearchField(
+                  controller: narrCtrl,
+                  language: lang,
+                  hintText: 'बोलकर विवरण (Narration) लिखें...',
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.success, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('रसीद जारी करें ✓', style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+    if (ok != true || amt <= 0) return;
+
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final partyId = t.partyId;
+    if (partyId == null || partyId.isEmpty) {
+      // Fallback to settle screen if partyId not linked yet
+      if (mounted) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => DriverBillSettlementScreen(timerId: t.id, initialTimer: t)),
+        );
+        await Future.wait([data.loadTimers(), _loadMySummary()]);
+      }
+      return;
+    }
+
+    try {
+      final res = await ApiClient.post('/parties/$partyId/payments', body: {
+        'date': today,
+        'amount': amt,
+        'paymentMode': mode,
+        'narration': narrCtrl.text.trim(),
+        'linkedTimerIds': [t.id],
+      });
+      final rNo = res['receiptNo']?.toString() ?? 'जारी';
+      final waUrl = res['whatsappUrl']?.toString();
+      await Future.wait([data.loadTimers(), _loadMySummary()]);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('रसीद $rNo जारी हुई — बिल हरा (वसूल ✓) हो गया!'),
+            backgroundColor: AppColors.success,
+            action: waUrl != null
+                ? SnackBarAction(
+                    label: 'WhatsApp',
+                    textColor: AppColors.primary,
+                    onPressed: () => launchUrl(Uri.parse(waUrl), mode: LaunchMode.externalApplication),
+                  )
+                : null,
+          ),
+        );
+      }
+    } catch (_) {
+      // Offline fallback: save receipt locally with today's exact date!
+      await OfflineSyncService.enqueue('receipts', {
+        'date': today,
+        'partyId': partyId,
+        'amount': amt,
+        'paymentMode': mode,
+        'narration': narrCtrl.text.trim(),
+        'linkedTimerIds': [t.id],
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ऑफलाइन रसीद सेव हो गई — नेट आते ही सिंक होकर बिल हरा हो जाएगा ✓'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      }
+    }
+  }
 
   void _showPhoto(String rawUrl) {
     final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
@@ -189,27 +362,116 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
   }
 
   Widget _buildJobsAndPaymentsTab(List<TimerModel> myTimers, AppDataProvider data) {
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final todayStr = DateFormat('yyyy-MM-dd').format(nowIst);
+    final yesterdayStr = DateFormat('yyyy-MM-dd').format(nowIst.subtract(const Duration(days: 1)));
+
+    final filtered = myTimers.where((t) {
+      final d = _istDateOf(t.startTime);
+      if (_dateFilter == 'today' && d != todayStr) return false;
+      if (_dateFilter == 'yesterday' && d != yesterdayStr) return false;
+      if (_dateFilter == 'custom' && _customDate != null && d != _customDate) return false;
+      if (_dateFilter == 'month' && !d.startsWith(_month)) return false;
+
+      final isPaid = t.paymentStatus == 'paid_cash' || t.paymentStatus == 'paid_online';
+      if (_statusFilter == 'paid' && !isPaid) return false;
+      if (_statusFilter == 'due' && (isPaid || t.isActive)) return false;
+      return true;
+    }).toList();
+
     return RefreshIndicator(
       onRefresh: () async {
         await Future.wait([data.loadTimers(), _loadMySummary()]);
       },
-      child: myTimers.isEmpty
-          ? ListView(
-              padding: const EdgeInsets.all(16),
-              children: const [AppCard(child: Text('अभी कोई काम दर्ज नहीं है।'))],
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: myTimers.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (ctx, i) {
-                final t = myTimers[i];
-                final custLabel = (t.customerName?.isNotEmpty == true) ? t.customerName! : (t.partyName ?? '-');
-                final isPaid = t.paymentStatus == 'paid_cash' || t.paymentStatus == 'paid_online';
-                final isDue = t.paymentStatus == 'due' || t.paymentStatus == 'partial';
-                final billTag = t.billCode ?? (t.serialNo != null ? '#${t.serialNo}' : '');
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          // Date-Wise Filter Bar
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ('today', 'आज'),
+                ('yesterday', 'कल'),
+                ('month', 'यह महीना'),
+                ('custom', _customDate != null ? '📅 $_customDate' : '📅 तारीख चुनें'),
+              ].map((f) {
+                final sel = _dateFilter == f.$1;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: sel,
+                    selectedColor: AppColors.primary,
+                    label: Text(
+                      f.$2,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: sel ? AppColors.darkNavy : AppColors.text),
+                    ),
+                    onSelected: (_) async {
+                      if (f.$1 == 'custom') {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime.now(),
+                          firstDate: DateTime(2023),
+                          lastDate: DateTime.now().add(const Duration(days: 7)),
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _dateFilter = 'custom';
+                            _customDate = DateFormat('yyyy-MM-dd').format(picked);
+                          });
+                        }
+                      } else {
+                        setState(() => _dateFilter = f.$1);
+                      }
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 6),
+          // Paid / Unpaid Filter Bar
+          Row(
+            children: [
+              ('all', 'सभी (${filtered.length})'),
+              ('paid', '🟢 पैसे मिले'),
+              ('due', '🔴 बाकी'),
+            ].map((s) {
+              final sel = _statusFilter == s.$1;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    selected: sel,
+                    selectedColor: AppColors.darkNavy,
+                    label: Center(
+                      child: Text(
+                        s.$2,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: sel ? AppColors.primary : AppColors.text),
+                      ),
+                    ),
+                    onSelected: (_) => setState(() => _statusFilter = s.$1),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          if (filtered.isEmpty)
+            const AppCard(child: Text('इस फ़िल्टर में कोई बिल नहीं मिला।'))
+          else
+            ...filtered.map((t) {
+              final custLabel = (t.customerName?.isNotEmpty == true) ? t.customerName! : (t.partyName ?? '-');
+              final isPaid = t.paymentStatus == 'paid_cash' || t.paymentStatus == 'paid_online';
+              final isDue = t.paymentStatus == 'due' || t.paymentStatus == 'partial';
+              final billTag = t.billCode ?? (t.serialNo != null ? '#${t.serialNo}' : '');
+              final billTotal = _calcBill(t);
+              final dueAmt = (billTotal - t.paidAmount.round()).clamp(0, 9999999);
 
-                return AppCard(
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: AppCard(
+                  borderColor: isPaid ? AppColors.success : (isDue ? AppColors.danger : AppColors.border),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -228,15 +490,18 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                                   style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                                 ),
                                 Text(
-                                  t.billingMode == 'per_trip'
-                                      ? 'फेरे: ${t.tripsCount}'
-                                      : 'काम: ${t.isActive ? "चालू" : t.formattedDuration}',
+                                  '${t.billingMode == 'per_trip' ? 'फेरे: ${t.tripsCount}' : 'काम: ${t.isActive ? "चालू" : t.formattedDuration}'} • बिल: ₹${_fmt(billTotal)}',
                                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                                 ),
                                 if (t.paidAmount > 0)
                                   Text(
                                     'पेमेंट मिला: ₹${_fmt(t.paidAmount)} (${t.paidMode == 'upi' ? 'ऑनलाइन UPI' : 'नकद'})',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.success),
+                                  ),
+                                if (!isPaid && !t.isActive && dueAmt > 0)
+                                  Text(
+                                    'बाकी लेना: ₹${_fmt(dueAmt)}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.danger),
                                   ),
                               ],
                             ),
@@ -246,47 +511,61 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                           else if (isPaid)
                             StatusBadge.success(t.paymentStatus == 'paid_online' ? 'UPI ✓' : 'कैश ✓')
                           else if (isDue)
-                            StatusBadge.warning('उधार बाकी')
+                            StatusBadge.danger('बाकी')
                           else
-                            StatusBadge.danger('बिल बाकी'),
+                            StatusBadge.warning('बिल बाकी'),
                         ],
                       ),
                       if (!t.isActive) ...[
                         const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(double.infinity, 40),
-                            side: BorderSide(color: isDue || t.paymentStatus == 'unpaid' ? AppColors.warning : AppColors.darkNavy),
-                          ),
-                          icon: Icon(
-                            isDue ? Icons.payments_outlined : Icons.receipt_long,
-                            size: 18,
-                            color: isDue ? AppColors.warning : AppColors.darkNavy,
-                          ),
-                          label: Text(
-                            isDue
-                                ? 'आज पैसे मिले (Cash / UPI दर्ज करें)'
-                                : (t.paymentStatus == 'unpaid' ? 'बिल व पेमेंट दर्ज करें' : 'बिल देखें / WhatsApp'),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                          ),
-                          onPressed: () async {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => DriverBillSettlementScreen(timerId: t.id, initialTimer: t),
+                        Row(
+                          children: [
+                            if (isDue) ...[
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.success,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 42),
+                                  ),
+                                  icon: const Icon(Icons.receipt_long, size: 18),
+                                  label: const Text('🧾 रसीद काटें', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                                  onPressed: () => _openReceiptVoucherDialog(t, data),
+                                ),
                               ),
-                            );
-                            if (mounted) {
-                              await Future.wait([data.loadTimers(), _loadMySummary()]);
-                            }
-                          },
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
+                                icon: const Icon(Icons.description_outlined, size: 17, color: AppColors.darkNavy),
+                                label: Text(
+                                  t.paymentStatus == 'unpaid' ? 'बिल सेव करें' : 'बिल देखें',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                ),
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => DriverBillSettlementScreen(timerId: t.id, initialTimer: t),
+                                    ),
+                                  );
+                                  if (mounted) {
+                                    await Future.wait([data.loadTimers(), _loadMySummary()]);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ],
                   ),
-                );
-              },
-            ),
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 

@@ -11,6 +11,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../core/widgets/voice_search_field.dart';
 
 /// Exact Paper-Register Style Supplier / Petrol Pump Ledger (खाताबही LEDGER):
 /// तिथि | विवरण (ड्राइवर • गाड़ी / सामान) | नामे (Debit) | जमा (Credit) | शेष (Balance) | 📷 / 🗑️
@@ -231,7 +232,12 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                     onChanged: (v) => setD(() => payMode = v ?? 'cash'),
                   ),
                 const SizedBox(height: 6),
-                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'नोट (optional)')),
+                VoiceSearchField(
+                  controller: notesCtrl,
+                  language: 'hi',
+                  hintText: 'बोलकर विवरण / नोट (Narration)...',
+                  onChanged: (_) {},
+                ),
               ],
             ),
           ),
