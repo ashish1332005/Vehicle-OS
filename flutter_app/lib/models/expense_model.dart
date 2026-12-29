@@ -16,6 +16,7 @@ class ExpenseModel {
   final String? vendorName;
   final String? description;
   final String? billNo;
+  final String? billPhotoUrl;
 
   ExpenseModel({
     required this.id,
@@ -35,6 +36,7 @@ class ExpenseModel {
     this.vendorName,
     this.description,
     this.billNo,
+    this.billPhotoUrl,
   });
 
   factory ExpenseModel.fromJson(Map<String, dynamic> json) {
@@ -56,6 +58,7 @@ class ExpenseModel {
       vendorName: json['vendorName']?.toString(),
       description: json['description']?.toString(),
       billNo: json['billNo']?.toString(),
+      billPhotoUrl: json['billPhotoUrl']?.toString(),
     );
   }
 }

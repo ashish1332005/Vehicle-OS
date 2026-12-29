@@ -7,6 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import 'expense_form_screen.dart';
 import 'fuel_efficiency_screen.dart';
@@ -23,7 +24,11 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   String? _vehicleFilter;
   String? _driverFilter;
 
-  Future<void> _viewBillPhoto(String expenseId, String title) async {
+  Future<void> _viewBillPhoto(String expenseId, String title, {String? directUrl}) async {
+    if (directUrl != null && directUrl.trim().isNotEmpty) {
+      await showFullPhotoDialog(context, directUrl, title: 'बिल फोटो — $title');
+      return;
+    }
     try {
       final res = await ApiClient.get('/uploads', query: {'entityType': 'expense', 'entityId': expenseId});
       final rows = res['data'] as List<dynamic>? ?? [];
@@ -34,36 +39,15 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         );
         return;
       }
-      final rawUrl = (rows.first as Map)['url']?.toString() ?? '';
-      final url = rawUrl.startsWith('http') ? rawUrl : '${ApiConfig.baseUrl}$rawUrl';
-      showDialog(
-        context: context,
-        builder: (ctx) => Dialog(
-          backgroundColor: Colors.black,
-          insetPadding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppBar(
-                backgroundColor: Colors.black,
-                foregroundColor: Colors.white,
-                title: Text('बिल फोटो — $title', style: const TextStyle(fontSize: 14)),
-                leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
-              ),
-              InteractiveViewer(
-                child: Image.network(
-                  url,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Icon(Icons.broken_image, color: Colors.white54, size: 60),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      final first = rows.first as Map;
+      final rawUrl = (first['fileUrl'] ?? first['url'] ?? '').toString();
+      if (rawUrl.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('फ़ोटो लिंक उपलब्ध नहीं है।'), backgroundColor: AppColors.warning),
+        );
+        return;
+      }
+      await showFullPhotoDialog(context, rawUrl, title: 'बिल फोटो — $title');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -271,8 +255,18 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                         tooltip: 'बिल फोटो देखें',
                                         constraints: const BoxConstraints(),
                                         padding: const EdgeInsets.only(left: 6),
-                                        icon: const Icon(Icons.image_outlined, size: 18, color: AppColors.success),
-                                        onPressed: () => _viewBillPhoto(e.id, e.categoryNameHi ?? e.categoryKey),
+                                        icon: Icon(
+                                          Icons.image_outlined,
+                                          size: 19,
+                                          color: (e.billPhotoUrl?.isNotEmpty == true)
+                                              ? AppColors.success
+                                              : AppColors.textMuted,
+                                        ),
+                                        onPressed: () => _viewBillPhoto(
+                                          e.id,
+                                          e.categoryNameHi ?? e.categoryKey,
+                                          directUrl: e.billPhotoUrl,
+                                        ),
                                       ),
                                       IconButton(
                                         tooltip: 'Edit',

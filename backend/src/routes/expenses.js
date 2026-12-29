@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Expense, ExpenseCategory, Vehicle } from '../models/index.js';
+import { Expense, ExpenseCategory, Vehicle, Attachment, CreditPart } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -151,12 +151,58 @@ router.get(
       ExpenseCategory.find(),
     ]);
 
+    // Batch-resolve bill photos from BOTH Attachment(expense) AND linked CreditPart(billPhotoUrl / Attachment)!
+    const expIds = docs.map((d) => d._id);
+    const expIdStrs = expIds.map((id) => String(id));
+    const [expAtts, linkedCps] = expIds.length > 0
+      ? await Promise.all([
+          Attachment.find({ entityType: 'expense', entityId: { $in: expIdStrs } })
+            .select('entityId fileUrl')
+            .sort({ createdAt: -1 })
+            .lean(),
+          CreditPart.find({ expenseId: { $in: expIds } })
+            .select('_id expenseId billPhotoUrl')
+            .lean(),
+        ])
+      : [[], []];
+
+    const photoByExpId = new Map();
+    for (const a of expAtts) {
+      if (a.fileUrl && !photoByExpId.has(String(a.entityId))) {
+        photoByExpId.set(String(a.entityId), a.fileUrl);
+      }
+    }
+    const cpIdsNeedAtt = [];
+    const cpToExp = new Map();
+    for (const cp of linkedCps) {
+      const eId = String(cp.expenseId);
+      if (cp.billPhotoUrl && !photoByExpId.has(eId)) {
+        photoByExpId.set(eId, cp.billPhotoUrl);
+      } else if (!photoByExpId.has(eId)) {
+        cpIdsNeedAtt.push(String(cp._id));
+        cpToExp.set(String(cp._id), eId);
+      }
+    }
+    if (cpIdsNeedAtt.length > 0) {
+      const cpAtts = await Attachment.find({ entityType: 'credit_part', entityId: { $in: cpIdsNeedAtt } })
+        .select('entityId fileUrl')
+        .sort({ createdAt: -1 })
+        .lean();
+      for (const a of cpAtts) {
+        const eId = cpToExp.get(String(a.entityId));
+        if (eId && a.fileUrl && !photoByExpId.has(eId)) {
+          photoByExpId.set(eId, a.fileUrl);
+        }
+      }
+    }
+
     const catMap = new Map(categories.map((c) => [c.key, c]));
     const rows = docs.map((doc) => {
       const e = doc.toJSON();
       const cat = catMap.get(e.categoryKey);
       return {
         ...e,
+        billPhotoUrl: photoByExpId.get(String(e.id || e._id)) || null,
         vehicleName: e.vehicleId?.name || null,
         registrationNo: e.vehicleId?.registrationNo || null,
         vehicleId: e.vehicleId?.id || e.vehicleId || null,
