@@ -80,7 +80,9 @@ Return ONLY valid JSON with these exact keys (use null if not visible):
 Rules:
 - shopOrPumpName = petrol pump / shop name from top header (e.g. "SHANKAR PETROLEUM").
 - vehicleHint = 4-digit vehicle number if written anywhere (e.g. "2011", "1410", "1857").
-- amount = final grand total / TOTAL rupees (number only). Cross-check litres * rate ~= amount when both are visible.
+- HANDWRITTEN DIGIT ACCURACY (CRITICAL): In Indian blue-pen handwritten bills, carefully distinguish "4" vs "9", "0" vs "9", "8" vs "2", "5" vs "6", "1" vs "7".
+- ARITHMETIC SELF-CHECK (CRITICAL): Read BOTH the item row Amount AND the bottom TOTAL box, plus Quantity (litres) and Rate. Verify that (litres * rate) equals amount within +-2 rupees (for example 60.00 * 90.85 = 5451). If litres * rate does NOT match your initial reading of amount, re-inspect every digit of rate and amount (especially 4 vs 9 and 0 vs 9) until litres * rate == amount!
+- For Indian Diesel slips, typical diesel rate is around 85 to 97 Rs/L (rarely 99+).
 - lineItems = list EVERY item row printed or handwritten in the bill table (e.g. Diesel, Oil Filter, Hydraulic Pipe, Labour). Empty array [] if none.
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
@@ -114,7 +116,7 @@ Rules:
               },
               body: JSON.stringify({
                 model,
-                temperature: 0.1,
+                temperature: 0,
                 max_completion_tokens: 512,
                 messages: [
                   {
