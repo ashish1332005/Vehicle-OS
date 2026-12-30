@@ -72,12 +72,16 @@ Return ONLY valid JSON with these exact keys (use null if not visible):
   "rate": number | null,
   "billNo": string | null,
   "date": "YYYY-MM-DD" | null,
-  "itemsSummary": string | null
+  "itemsSummary": string | null,
+  "lineItems": [
+    { "name": string, "qty": number | null, "rate": number | null, "amount": number | null }
+  ]
 }
 Rules:
 - shopOrPumpName = petrol pump / shop name from top header (e.g. "SHANKAR PETROLEUM").
 - vehicleHint = 4-digit vehicle number if written anywhere (e.g. "2011", "1410", "1857").
 - amount = final grand total / TOTAL rupees (number only). Cross-check litres * rate ~= amount when both are visible.
+- lineItems = list EVERY item row printed or handwritten in the bill table (e.g. Diesel, Oil Filter, Hydraulic Pipe, Labour). Empty array [] if none.
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
 

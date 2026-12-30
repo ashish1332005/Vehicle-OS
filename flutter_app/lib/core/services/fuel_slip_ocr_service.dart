@@ -10,6 +10,7 @@ class FuelSlipOcrResult {
   final double? rate;
   final String? billNo;
   final String? itemsSummary;
+  final List<Map<String, dynamic>> lineItems;
   final double? meterReading;
   final String source; // gemini_vision | local_ocr
   final String rawText;
@@ -22,6 +23,7 @@ class FuelSlipOcrResult {
     this.rate,
     this.billNo,
     this.itemsSummary,
+    this.lineItems = const [],
     this.meterReading,
     this.source = 'local_ocr',
     this.rawText = '',
@@ -96,6 +98,10 @@ class FuelSlipOcrService {
           rate: (d['rate'] as num?)?.toDouble(),
           billNo: d['billNo']?.toString().trim(),
           itemsSummary: d['itemsSummary']?.toString().trim(),
+          lineItems: (d['lineItems'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList(),
           meterReading: (d['meterReading'] as num?)?.toDouble(),
           source: 'gemini_vision',
         );

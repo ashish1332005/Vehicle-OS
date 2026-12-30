@@ -148,6 +148,7 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
     File? billPhoto;
     bool scanning = false;
     String? ocrStatusMsg;
+    List<Map<String, dynamic>> scannedItems = [];
     final picker = ImagePicker();
     final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
@@ -167,7 +168,12 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
         if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
         if (ocr.rate != null) rateCtrl.text = ocr.rate!.toString();
         if (ocr.billNo?.isNotEmpty == true) billNoCtrl.text = ocr.billNo!;
-        if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
+        scannedItems = List<Map<String, dynamic>>.from(ocr.lineItems);
+        if (ocr.itemsSummary?.isNotEmpty == true) {
+          itemCtrl.text = ocr.itemsSummary!;
+        } else if (scannedItems.isNotEmpty) {
+          itemCtrl.text = scannedItems.map((it) => it['name']?.toString() ?? '').where((s) => s.isNotEmpty).join(', ');
+        }
         if (ocr.vehicleHint?.isNotEmpty == true) {
           final vh = ocr.vehicleHint!.toLowerCase();
           final m = data.vehicles.where((v) =>
@@ -278,6 +284,51 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                       ],
                     ),
                   ),
+                  // Auto-generated Multi-Item Bill Table when OCR detects line items!
+                  if (scannedItems.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.darkNavy, width: 1),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: const BoxDecoration(
+                              color: AppColors.darkNavy,
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Expanded(flex: 4, child: Text('सामान / विवरण', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                Expanded(flex: 2, child: Text('मात्रा', textAlign: TextAlign.center, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                Expanded(flex: 2, child: Text('रेट', textAlign: TextAlign.center, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                Expanded(flex: 2, child: Text('राशि', textAlign: TextAlign.right, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                              ],
+                            ),
+                          ),
+                          ...scannedItems.map((it) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: const BoxDecoration(
+                                  border: Border(top: BorderSide(color: AppColors.border, width: 0.6)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(flex: 4, child: Text(it['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                                    Expanded(flex: 2, child: Text(it['qty']?.toString() ?? '-', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                    Expanded(flex: 2, child: Text(it['rate'] != null ? '₹${it['rate']}' : '-', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                    Expanded(flex: 2, child: Text(it['amount'] != null ? '₹${it['amount']}' : '-', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                                  ],
+                                ),
+                              )),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     value: supplierId,
