@@ -359,7 +359,7 @@ class _CashbookDiaryScreenState extends State<CashbookDiaryScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _activeTab == 0 ? AppColors.darkNavy : AppColors.surface,
+                      backgroundColor: _activeTab == 0 ? AppColors.darkNavy : AppColors.card,
                       foregroundColor: _activeTab == 0 ? AppColors.primary : AppColors.darkNavy,
                       side: const BorderSide(color: AppColors.border),
                       minimumSize: const Size(0, 44),
@@ -373,7 +373,7 @@ class _CashbookDiaryScreenState extends State<CashbookDiaryScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _activeTab == 1 ? AppColors.darkNavy : AppColors.surface,
+                      backgroundColor: _activeTab == 1 ? AppColors.darkNavy : AppColors.card,
                       foregroundColor: _activeTab == 1 ? AppColors.primary : AppColors.darkNavy,
                       side: const BorderSide(color: AppColors.border),
                       minimumSize: const Size(0, 44),
