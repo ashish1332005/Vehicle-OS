@@ -109,8 +109,8 @@ class LocationService {
               distanceFilter: 5,
               intervalDuration: const Duration(seconds: 6),
               foregroundNotificationConfig: ForegroundNotificationConfig(
-                notificationTitle: 'Vehicle OS — $vehicleName GPS लाइव',
-                notificationText: 'काम चालू है • लाइव लोकेशन व रूट मालिक को भेजा जा रहा है',
+                notificationTitle: 'Vehicle OS — $vehicleName',
+                notificationText: 'काम चालू है • ड्यूटी एक्टिव',
                 enableWakeLock: true,
               ),
             )

@@ -59,6 +59,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       if (!mounted) return;
       await NotificationService.init();
       await context.read<AppDataProvider>().restoreCachedActiveTimer();
+      // Auto-request Location permission right after driver logs in (no red tracking banner!)
+      await LocationService.checkStatus(requestIfDenied: true);
       await _checkGpsStatus();
       await _syncBackgroundGpsAndBanner();
       await _sendLiveGpsPing();
@@ -669,43 +671,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         children: [
-          // Red GPS Warning Banner whenever GPS/Location is OFF or denied
-          if (_gpsStatus != GpsStatus.ok) ...[
-            AppCard(
-              color: AppColors.dangerLight,
-              borderColor: AppColors.danger,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Icon(Icons.location_off, color: AppColors.danger, size: 28),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'GPS / लोकेशन बंद है — मालिक को लाइव लोकेशन नहीं दिख रही',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.danger),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.danger,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 38),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: () async {
-                      await LocationService.ensureEnabledOrOpenSettings();
-                      await _checkGpsStatus();
-                      await _sendLiveGpsPing();
-                    },
-                    child: const Text('चालू करें', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-
           // 1-Tap Vehicle Switcher Bar (2011 FIRST, then 1410 — always visible when idle!)
           if (!isActive && data.vehicles.isNotEmpty) ...[
             SingleChildScrollView(
@@ -864,32 +829,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                       Text(
                         'ग्राहक: $custLabel',
                         style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: _lastGpsPingAt != null
-                              ? AppColors.success.withValues(alpha: 0.2)
-                              : AppColors.primary.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: _lastGpsPingAt != null ? AppColors.success : AppColors.primary,
-                            width: 1,
-                          ),
-                        ),
-                        child: Text(
-                          _lastGpsPingAt != null
-                              ? '🟢 GPS लाइव • ${_now.difference(_lastGpsPingAt!).inSeconds}s पहले'
-                              : (_gpsStatus == GpsStatus.ok
-                                  ? '🟡 GPS लोकेशन भेज रहा है...'
-                                  : '🔴 GPS बंद है'),
-                          style: TextStyle(
-                            color: _lastGpsPingAt != null ? AppColors.successLight : AppColors.primary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
                       ),
                       const SizedBox(height: 8),
                       // BIG WALL-CLOCK START TIME (exact diary print time — NO scary ticking seconds!)

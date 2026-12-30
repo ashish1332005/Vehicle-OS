@@ -192,69 +192,126 @@ class _PartiesScreenState extends State<PartiesScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => data.loadParties(),
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: filtered.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (ctx, i) {
-                  final p = filtered[i];
-                  return AppCard(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => PartyDetailScreen(party: p)),
+              child: (_query.trim().isEmpty && _villageFilter == 'ALL' && filtered.length > 6)
+                  ? _buildVillageGroupedList(context, filtered)
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, i) => _buildPartyCard(context, filtered[i]),
                     ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: AppColors.primaryLight,
-                          child: Text(
-                            p.name.isNotEmpty ? p.name[0].toUpperCase() : 'P',
-                            style: const TextStyle(color: AppColors.darkNavy, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(p.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                              Text(
-                                '${p.fatherName != null ? "पिता: ${p.fatherName} • " : ""}${p.caste != null ? "${p.caste} • " : ""}${p.village ?? ""} ${p.mobile ?? ""}',
-                                style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                              ),
-                              Text(
-                                'काम: ₹${p.totalWork.toStringAsFixed(0)} • जमा: ₹${p.totalPaid.toStringAsFixed(0)}',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (p.mobile != null && p.mobile!.trim().isNotEmpty)
-                          IconButton(
-                            tooltip: 'कॉल करें (${p.mobile})',
-                            icon: const Icon(Icons.call, color: AppColors.success, size: 22),
-                            onPressed: () => launchUrl(Uri.parse('tel:${p.mobile!.trim()}')),
-                          ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            const Text('बाकी (Due)', style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
-                            Text(
-                              '₹${p.dueAmount.toStringAsFixed(0)}',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: p.dueAmount > 0 ? AppColors.danger : AppColors.success,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVillageGroupedList(BuildContext context, List<dynamic> parties) {
+    final Map<String, List<dynamic>> byVillage = {};
+    for (final p in parties) {
+      final v = (p.village?.toString().trim().isNotEmpty == true) ? p.village.toString().trim() : 'अन्य गाँव';
+      byVillage.putIfAbsent(v, () => []).add(p);
+    }
+    final sortedVillages = byVillage.keys.toList()
+      ..sort((a, b) {
+        final dueA = byVillage[a]!.fold<double>(0, (s, p) => s + (p.dueAmount > 0 ? p.dueAmount : 0));
+        final dueB = byVillage[b]!.fold<double>(0, (s, p) => s + (p.dueAmount > 0 ? p.dueAmount : 0));
+        if (dueB != dueA) return dueB.compareTo(dueA);
+        return a.compareTo(b);
+      });
+
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      itemCount: sortedVillages.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (ctx, i) {
+        final vName = sortedVillages[i];
+        final list = byVillage[vName]!;
+        final vDue = list.fold<double>(0, (s, p) => s + (p.dueAmount > 0 ? p.dueAmount : 0));
+        return AppCard(
+          padding: EdgeInsets.zero,
+          child: ExpansionTile(
+            initiallyExpanded: i == 0 && sortedVillages.length <= 3,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            leading: CircleAvatar(
+              backgroundColor: AppColors.primaryLight,
+              child: const Icon(Icons.location_city, color: AppColors.darkNavy, size: 20),
+            ),
+            title: Text(vName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            subtitle: Text('${list.length} पार्टियाँ', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            trailing: Text(
+              vDue > 0 ? 'बाकी ₹${vDue.toStringAsFixed(0)}' : 'साफ ✓',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: vDue > 0 ? AppColors.danger : AppColors.success,
               ),
             ),
+            children: list
+                .map((p) => Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: _buildPartyCard(context, p),
+                    ))
+                .toList(),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPartyCard(BuildContext context, dynamic p) {
+    return AppCard(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => PartyDetailScreen(party: p)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            backgroundColor: AppColors.primaryLight,
+            child: Text(
+              p.name.isNotEmpty ? p.name[0].toUpperCase() : 'P',
+              style: const TextStyle(color: AppColors.darkNavy, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                Text(
+                  '${p.fatherName != null ? "पिता: ${p.fatherName} • " : ""}${p.caste != null ? "${p.caste} • " : ""}${p.village ?? ""} ${p.mobile ?? ""}',
+                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                Text(
+                  'काम: ₹${p.totalWork.toStringAsFixed(0)} • जमा: ₹${p.totalPaid.toStringAsFixed(0)}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          if (p.mobile != null && p.mobile!.trim().isNotEmpty)
+            IconButton(
+              tooltip: 'कॉल करें (${p.mobile})',
+              icon: const Icon(Icons.call, color: AppColors.success, size: 22),
+              onPressed: () => launchUrl(Uri.parse('tel:${p.mobile!.trim()}')),
+            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              const Text('बाकी (Due)', style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+              Text(
+                '₹${p.dueAmount.toStringAsFixed(0)}',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: p.dueAmount > 0 ? AppColors.danger : AppColors.success,
+                ),
+              ),
+            ],
           ),
         ],
       ),

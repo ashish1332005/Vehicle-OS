@@ -151,6 +151,36 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
       return;
     }
 
+    // Mandatory Location ON before starting work — if OFF, ask driver to turn it ON first!
+    final gpsCheck = await LocationService.checkStatus(requestIfDenied: true);
+    if (gpsCheck != GpsStatus.ok) {
+      if (mounted) {
+        final openNow = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: const Text('📍 लोकेशन चालू करें', style: TextStyle(fontWeight: FontWeight.w900)),
+            content: const Text(
+              'काम शुरू करने से पहले मोबाइल की लोकेशन (Location) चालू करना ज़रूरी है।',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: AppColors.darkNavy),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('लोकेशन चालू करें', style: TextStyle(fontWeight: FontWeight.w900)),
+              ),
+            ],
+          ),
+        );
+        if (openNow == true) {
+          await LocationService.ensureEnabledOrOpenSettings();
+        }
+      }
+      return;
+    }
+
     setState(() => _busy = true);
     final coords = await LocationService.getCurrentCoords();
 
