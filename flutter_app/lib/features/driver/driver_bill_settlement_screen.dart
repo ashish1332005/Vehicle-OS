@@ -245,12 +245,12 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
 
   String? _buildDynamicUpiLink(double amount) {
     final id = _upiId.trim();
-    if (id.isEmpty || amount <= 0) return null;
+    if (id.isEmpty) return null;
     final params = <String, String>{
       'pa': id,
       'pn': _upiName.trim().isNotEmpty ? _upiName.trim() : _businessName,
       'cu': 'INR',
-      'am': amount.toStringAsFixed(0),
+      if (amount > 0) 'am': amount.toStringAsFixed(0),
       'tn': 'Bill #${_timer?.serialNo ?? ''} ${_custNameCtrl.text.trim()}'.trim(),
     };
     return Uri(scheme: 'upi', host: 'pay', queryParameters: params).toString();
@@ -758,7 +758,7 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
                     child: Column(
                       children: [
                         Text(
-                          'स्कैन कर ₹${qrAmount.toStringAsFixed(0)} भेजें',
+                          qrAmount > 0 ? 'स्कैन कर ₹${qrAmount.toStringAsFixed(0)} भेजें' : 'स्कैन कर UPI भुगतान करें',
                           style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
                         ),
                         const SizedBox(height: 10),
