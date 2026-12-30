@@ -42,6 +42,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   DateTime? _lastGpsPingAt;
   bool _gpsPinging = false;
   String? _selectedVehicleId;
+  String? _lastSyncedTimerId;
 
   @override
   void initState() {
@@ -65,7 +66,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
-    _gpsPingTicker = Timer.periodic(const Duration(seconds: 15), (_) => _sendLiveGpsPing());
+    _gpsPingTicker = Timer.periodic(const Duration(seconds: 12), (_) async {
+      if (!mounted) return;
+      final data = context.read<AppDataProvider>();
+      final driverId = context.read<AuthProvider>().user?.driverId;
+      if (_myActiveTimer(data, driverId) == null) {
+        // Silently check if Admin started a timer remotely for this driver!
+        try {
+          await data.loadTimers();
+        } catch (_) {}
+      }
+      await _sendLiveGpsPing();
+    });
   }
 
   @override
@@ -617,6 +629,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final user = auth.user;
 
     final activeTimer = _myActiveTimer(data, user?.driverId);
+    final activeIdNow = activeTimer?.id;
+    if (activeIdNow != _lastSyncedTimerId) {
+      _lastSyncedTimerId = activeIdNow;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncBackgroundGpsAndBanner();
+        if (activeIdNow != null) _sendLiveGpsPing();
+      });
+    }
     final isActive = activeTimer != null;
     final isPaused = activeTimer?.isPaused == true;
     final assignedVehicle = _resolveAssignedVehicle(data, user?.driverId);

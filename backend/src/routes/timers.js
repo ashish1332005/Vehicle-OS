@@ -405,26 +405,71 @@ router.get(
   })
 );
 
-// GET /api/timers/map-locations - Latest GPS position for every vehicle (Admin Fleet Map)
+// GET /api/timers/map-locations - Latest GPS position for every vehicle (ALWAYS prioritizes active running/paused timers!)
 router.get(
   '/map-locations',
   authenticate,
   authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
-    const docs = await TimerSession.find({
-      $or: [
-        { startLat: { $ne: null }, startLng: { $ne: null } },
-        { endLat: { $ne: null }, endLng: { $ne: null } },
-      ],
-    })
-      .populate('vehicleId', 'name registrationNo type')
-      .populate('driverId', 'name mobile')
-      .populate('partyId', 'name village')
-      .sort({ createdAt: -1 })
-      .limit(100);
+    const [activeDocs, gpsDocs] = await Promise.all([
+      TimerSession.find({ status: { $in: ['running', 'paused'] } })
+        .populate('vehicleId', 'name registrationNo type')
+        .populate('driverId', 'name mobile')
+        .populate('partyId', 'name village')
+        .sort({ createdAt: -1 }),
+      TimerSession.find({
+        $or: [
+          { startLat: { $ne: null }, startLng: { $ne: null } },
+          { endLat: { $ne: null }, endLng: { $ne: null } },
+        ],
+      })
+        .populate('vehicleId', 'name registrationNo type')
+        .populate('driverId', 'name mobile')
+        .populate('partyId', 'name village')
+        .sort({ createdAt: -1 })
+        .limit(100),
+    ]);
+
+    const lastCoordsByVehicle = new Map();
+    for (const doc of gpsDocs) {
+      const vId = String(doc.vehicleId?._id || doc.vehicleId || '');
+      if (vId && !lastCoordsByVehicle.has(vId)) {
+        const lat = doc.endLat ?? doc.startLat;
+        const lng = doc.endLng ?? doc.startLng;
+        if (lat != null && lng != null) lastCoordsByVehicle.set(vId, { lat, lng });
+      }
+    }
 
     const latestByVehicle = new Map();
-    for (const doc of docs) {
+    // 1. Active running/paused timers ALWAYS win for their vehicle (fallback to last known vehicle coords if first ping pending)
+    for (const doc of activeDocs) {
+      const t = formatTimer(doc);
+      if (!latestByVehicle.has(t.vehicleId)) {
+        const fallback = lastCoordsByVehicle.get(String(t.vehicleId));
+        const lat = t.endLat ?? t.startLat ?? fallback?.lat ?? null;
+        const lng = t.endLng ?? t.startLng ?? fallback?.lng ?? null;
+        if (lat != null && lng != null) {
+          latestByVehicle.set(t.vehicleId, {
+            timerId: t.id,
+            vehicleId: t.vehicleId,
+            vehicleName: t.vehicleName,
+            registrationNo: t.registrationNo,
+            driverName: t.driverName,
+            driverMobile: doc.driverId?.mobile || null,
+            partyName: t.customerName || t.partyName,
+            status: t.status,
+            startTime: t.startTime,
+            lastPingAt: t.lastPingAt || t.startTime,
+            pointsCount: Array.isArray(doc.locationHistory) ? doc.locationHistory.length : 0,
+            lat,
+            lng,
+            waitingForGps: t.endLat == null && t.startLat == null,
+          });
+        }
+      }
+    }
+    // 2. Idle vehicles: show most recent GPS-tagged completed session
+    for (const doc of gpsDocs) {
       const t = formatTimer(doc);
       if (!latestByVehicle.has(t.vehicleId)) {
         const lat = t.endLat ?? t.startLat;
@@ -436,13 +481,14 @@ router.get(
           registrationNo: t.registrationNo,
           driverName: t.driverName,
           driverMobile: doc.driverId?.mobile || null,
-          partyName: t.partyName,
+          partyName: t.customerName || t.partyName,
           status: t.status,
           startTime: t.startTime,
           lastPingAt: t.lastPingAt || t.endTime || t.startTime,
           pointsCount: Array.isArray(doc.locationHistory) ? doc.locationHistory.length : 0,
           lat,
           lng,
+          waitingForGps: false,
         });
       }
     }
