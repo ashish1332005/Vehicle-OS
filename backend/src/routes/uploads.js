@@ -79,13 +79,17 @@ Rules:
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      // Support BOTH Google AI Studio keys (AIza...) AND Vertex AI Express keys (AQ....)
+      const url = apiKey.startsWith('AQ.')
+        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`
+        : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
       const resp = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [
             {
+              role: 'user',
               parts: [
                 { text: prompt },
                 { inline_data: { mime_type: mimeType, data: b64 } },
@@ -96,7 +100,7 @@ Rules:
         }),
       });
       if (!resp.ok) {
-        return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null, status: resp.status });
       }
       const json = await resp.json();
       const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
