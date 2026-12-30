@@ -49,8 +49,9 @@ router.post(
     }
     const mode = String(req.body.mode || 'auto').trim(); // diesel | parts | meter | auto
     const mimeType = inferMimeType(req.file);
-    const groqKey = process.env.GROQ_API_KEY || '';
-    const apiKey = process.env.GEMINI_API_KEY || '';
+    const rawGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const groqKey = (process.env.GROQ_API_KEY || (rawGeminiKey.startsWith('gsk_') ? rawGeminiKey : '')).trim();
+    const apiKey = rawGeminiKey.startsWith('gsk_') ? '' : rawGeminiKey;
 
     try {
       if (!groqKey && !apiKey) {
@@ -80,42 +81,53 @@ Rules:
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
 
-      // 1. Try 100% Free Groq Vision (Llama 4 Scout — zero billing card needed, super fast!)
+      // 1. Try 100% Free Groq Vision (Llama 4 Scout / Maverick — zero billing card needed, super fast!)
+      let groqErr = null;
       if (groqKey) {
-        try {
-          const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${groqKey}`,
-            },
-            body: JSON.stringify({
-              model: 'meta-llama/llama-4-scout-17b-16e-instruct',
-              temperature: 0.1,
-              response_format: { type: 'json_object' },
-              messages: [
-                {
-                  role: 'user',
-                  content: [
-                    { type: 'text', text: prompt },
-                    { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
-                  ],
-                },
-              ],
-            }),
-          });
-          if (groqResp.ok) {
-            const gJson = await groqResp.json();
-            const rawText = gJson?.choices?.[0]?.message?.content || '';
-            const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-            const parsed = JSON.parse(cleaned);
-            return res.json({ success: true, source: 'gemini_vision', provider: 'groq', data: parsed });
+        const groqModels = [
+          'meta-llama/llama-4-scout-17b-16e-instruct',
+          'meta-llama/llama-4-maverick-17b-128e-instruct',
+        ];
+        for (const model of groqModels) {
+          try {
+            const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${groqKey}`,
+              },
+              body: JSON.stringify({
+                model,
+                temperature: 0.1,
+                response_format: { type: 'json_object' },
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      { type: 'text', text: prompt },
+                      { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
+                    ],
+                  },
+                ],
+              }),
+            });
+            if (groqResp.ok) {
+              const gJson = await groqResp.json();
+              const rawText = gJson?.choices?.[0]?.message?.content || '';
+              const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+              const parsed = JSON.parse(cleaned);
+              return res.json({ success: true, source: 'gemini_vision', provider: 'groq', model, data: parsed });
+            }
+            const errTxt = await groqResp.text();
+            groqErr = `${groqResp.status}: ${errTxt.slice(0, 180)}`;
+          } catch (e) {
+            groqErr = e.message;
           }
-        } catch (_) {}
+        }
       }
 
       if (!apiKey) {
-        return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null, reason: groqErr });
       }
 
       // Always use official x-goog-api-key header (works for BOTH new AQ. and classic AIza keys!)
