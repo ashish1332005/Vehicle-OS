@@ -498,32 +498,8 @@ router.post(
       createdBy: req.user.id,
     });
 
-    // Smart Auto-Split across linked due TimerSessions (oldest first — handles Partial + Full payments!)
-    if (Array.isArray(data.linkedTimerIds) && data.linkedTimerIds.length > 0) {
-      const targetStatus = data.paymentMode === 'cash' ? 'paid_cash' : 'paid_online';
-      const linkedDocs = await TimerSession.find({ _id: { $in: data.linkedTimerIds } }).sort({ startTime: 1 });
-      let remaining = Number(data.amount || 0);
-      for (const ts of linkedDocs) {
-        if (remaining <= 0) break;
-        const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;
-        const rate = Number(ts.rate || 0);
-        const totalBill = ts.billingMode === 'per_trip'
-          ? Math.round((ts.tripsCount || 1) * rate)
-          : Math.round((mins * rate) / 60);
-        const prevPaid = Number(ts.paidAmount || 0);
-        const need = totalBill > 0 ? Math.max(0, totalBill - prevPaid) : remaining;
-        const apply = Math.min(remaining, need > 0 ? need : remaining);
-        ts.paidAmount = Math.round(prevPaid + apply);
-        ts.paidMode = data.paymentMode;
-        ts.paidDate = data.date;
-        ts.paymentStatus = totalBill > 0 && ts.paidAmount < totalBill ? 'partial' : targetStatus;
-        ts.settledAt = new Date().toISOString();
-        await ts.save();
-        remaining = Math.max(0, remaining - apply);
-      }
-    } else {
-      await reconcilePartyTimers(party._id);
-    }
+    // Always reconcile Opening Balance FIRST, then oldest-to-newest bills (FIFO) so every party's bill badges match dueAmount 100%!
+    await reconcilePartyTimers(party._id);
 
     const totals = await computePartyTotals(party);
     const [bizDoc, drvDoc] = await Promise.all([
