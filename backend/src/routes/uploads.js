@@ -79,28 +79,44 @@ Rules:
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
 
-      // Support BOTH Google AI Studio keys (AIza...) AND Vertex AI Express keys (AQ....)
-      const url = apiKey.startsWith('AQ.')
-        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`
-        : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: mimeType, data: b64 } },
-              ],
-            },
-          ],
-          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-        }),
-      });
-      if (!resp.ok) {
-        return res.json({ success: true, source: 'fallback_local_ocr', data: null, status: resp.status });
+      // Always use official x-goog-api-key header (works for BOTH new AQ. and classic AIza keys!)
+      const endpoints = [
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+        'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
+      ];
+      let resp = null;
+      let lastErr = null;
+      for (const url of endpoints) {
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: b64 } },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+          }),
+        });
+        if (resp.ok) break;
+        try {
+          const eJson = await resp.json();
+          lastErr = `${resp.status}: ${eJson?.error?.message || 'error'}`;
+        } catch (_) {
+          lastErr = String(resp.status);
+        }
+      }
+      if (!resp || !resp.ok) {
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null, reason: lastErr });
       }
       const json = await resp.json();
       const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
