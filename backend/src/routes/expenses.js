@@ -157,7 +157,7 @@ router.get(
     const [expAtts, linkedCps] = expIds.length > 0
       ? await Promise.all([
           Attachment.find({ entityType: 'expense', entityId: { $in: expIdStrs } })
-            .select('entityId fileUrl')
+            .select('entityId url')
             .sort({ createdAt: -1 })
             .lean(),
           CreditPart.find({ expenseId: { $in: expIds } })
@@ -168,8 +168,8 @@ router.get(
 
     const photoByExpId = new Map();
     for (const a of expAtts) {
-      if (a.fileUrl && !photoByExpId.has(String(a.entityId))) {
-        photoByExpId.set(String(a.entityId), a.fileUrl);
+      if (a.url && !photoByExpId.has(String(a.entityId))) {
+        photoByExpId.set(String(a.entityId), a.url);
       }
     }
     const cpIdsNeedAtt = [];
@@ -185,13 +185,13 @@ router.get(
     }
     if (cpIdsNeedAtt.length > 0) {
       const cpAtts = await Attachment.find({ entityType: 'credit_part', entityId: { $in: cpIdsNeedAtt } })
-        .select('entityId fileUrl')
+        .select('entityId url')
         .sort({ createdAt: -1 })
         .lean();
       for (const a of cpAtts) {
         const eId = cpToExp.get(String(a.entityId));
-        if (eId && a.fileUrl && !photoByExpId.has(eId)) {
-          photoByExpId.set(eId, a.fileUrl);
+        if (eId && a.url && !photoByExpId.has(eId)) {
+          photoByExpId.set(eId, a.url);
         }
       }
     }

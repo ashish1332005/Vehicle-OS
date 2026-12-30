@@ -603,7 +603,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                       minimumSize: const Size(0, 50),
                     ),
                     icon: const Icon(Icons.picture_as_pdf, size: 18),
-                    label: const Text('1 बिल पर्ची', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    label: const Text('1 बिल (A5)', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
                     onPressed: () => _downloadJcbBillPdf(timerId),
                   ),
                 ),

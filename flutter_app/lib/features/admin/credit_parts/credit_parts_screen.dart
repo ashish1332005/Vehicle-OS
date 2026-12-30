@@ -139,178 +139,257 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
     String? vehId = data.vehicles.isNotEmpty ? data.vehicles.first.id : null;
     final itemCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
+    final litresCtrl = TextEditingController();
+    final rateCtrl = TextEditingController();
+    final billNoCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     bool isCash = false;
     String payMode = 'cash';
     File? billPhoto;
     bool scanning = false;
+    String? ocrStatusMsg;
     final picker = ImagePicker();
     final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
-    final ok = await showDialog<bool>(
+    Future<void> pickAndScan(ImageSource src, StateSetter setD) async {
+      final x = await picker.pickImage(source: src, imageQuality: 75, maxWidth: 1400);
+      if (x == null) return;
+      final f = File(x.path);
+      setD(() {
+        billPhoto = f;
+        scanning = true;
+        ocrStatusMsg = null;
+      });
+      final ocr = await FuelSlipOcrService.scanSmart(f);
+      setD(() {
+        scanning = false;
+        if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+        if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
+        if (ocr.rate != null) rateCtrl.text = ocr.rate!.toString();
+        if (ocr.billNo?.isNotEmpty == true) billNoCtrl.text = ocr.billNo!;
+        if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
+        if (ocr.vehicleHint?.isNotEmpty == true) {
+          final vh = ocr.vehicleHint!.toLowerCase();
+          final m = data.vehicles.where((v) =>
+              v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+          if (m.isNotEmpty) vehId = m.first.id;
+        }
+        if (ocr.shopOrPumpName?.isNotEmpty == true) {
+          final sn = ocr.shopOrPumpName!.toLowerCase();
+          final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
+          if (sm.isNotEmpty) {
+            supplierId = sm.first['id'].toString();
+          } else if (notesCtrl.text.trim().isEmpty) {
+            notesCtrl.text = 'पंप/दुकान: ${ocr.shopOrPumpName!}';
+          }
+        }
+        ocrStatusMsg = ocr.hasAnyData
+            ? '✨ पर्ची से डिटेल भर गई (${ocr.shopOrPumpName ?? 'OK'}) — ज़रूरत हो तो सुधारें'
+            : 'फोटो जुड़ गई है — कृपया राशि व विवरण जांचें';
+      });
+    }
+
+    final ok = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: const Text('+ नया बिल / खरीदी (एडमिन)', style: TextStyle(fontWeight: FontWeight.w900)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.camera_alt, size: 18),
-                        label: const Text('📷 फोटो लें', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        onPressed: () async {
-                          final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1400);
-                          if (x == null) return;
-                          final f = File(x.path);
-                          setD(() {
-                            billPhoto = f;
-                            scanning = true;
-                          });
-                          final ocr = await FuelSlipOcrService.scanSmart(f);
-                          setD(() {
-                            scanning = false;
-                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
-                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
-                            }
-                            if (ocr.vehicleHint?.isNotEmpty == true) {
-                              final vh = ocr.vehicleHint!.toLowerCase();
-                              final m = data.vehicles.where((v) =>
-                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
-                              if (m.isNotEmpty) vehId = m.first.id;
-                            }
-                            if (ocr.shopOrPumpName?.isNotEmpty == true) {
-                              final sn = ocr.shopOrPumpName!.toLowerCase();
-                              final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
-                              if (sm.isNotEmpty) supplierId = sm.first['id'].toString();
-                            }
-                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
-                              itemCtrl.text = ocr.itemsSummary!;
-                            }
-                          });
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.photo_library_outlined, size: 18),
-                        label: const Text('🖼️ गैलरी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        onPressed: () async {
-                          final x = await picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1400);
-                          if (x == null) return;
-                          final f = File(x.path);
-                          setD(() {
-                            billPhoto = f;
-                            scanning = true;
-                          });
-                          final ocr = await FuelSlipOcrService.scanSmart(f);
-                          setD(() {
-                            scanning = false;
-                            if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
-                              amountCtrl.text = ocr.amount!.toStringAsFixed(0);
-                            }
-                            if (ocr.vehicleHint?.isNotEmpty == true) {
-                              final vh = ocr.vehicleHint!.toLowerCase();
-                              final m = data.vehicles.where((v) =>
-                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
-                              if (m.isNotEmpty) vehId = m.first.id;
-                            }
-                            if (ocr.shopOrPumpName?.isNotEmpty == true) {
-                              final sn = ocr.shopOrPumpName!.toLowerCase();
-                              final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
-                              if (sm.isNotEmpty) supplierId = sm.first['id'].toString();
-                            }
-                            if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
-                              itemCtrl.text = ocr.itemsSummary!;
-                            }
-                          });
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                if (scanning) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 3)),
-                if (billPhoto != null) ...[
+        builder: (ctx, setD) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 14,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('🧾 नया बिल / खरीदी (एडमिन)',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                      IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx, false)),
+                    ],
+                  ),
                   const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.file(billPhoto!, height: 90, width: double.infinity, fit: BoxFit.cover),
+                  // 1. Clean Photo Capture + Live Preview Card
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryLight,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.primaryDark),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.darkNavy,
+                                  foregroundColor: AppColors.primary,
+                                  minimumSize: const Size(0, 44),
+                                ),
+                                icon: const Icon(Icons.camera_alt, size: 18),
+                                label: const Text('📷 कैमरा', style: TextStyle(fontWeight: FontWeight.w900)),
+                                onPressed: scanning ? null : () => pickAndScan(ImageSource.camera, setD),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  side: const BorderSide(color: AppColors.darkNavy),
+                                ),
+                                icon: const Icon(Icons.photo_library_outlined, size: 18, color: AppColors.darkNavy),
+                                label: const Text('🖼️ गैलरी', style: TextStyle(fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                                onPressed: scanning ? null : () => pickAndScan(ImageSource.gallery, setD),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (scanning) ...[
+                          const SizedBox(height: 8),
+                          const LinearProgressIndicator(minHeight: 3),
+                          const SizedBox(height: 4),
+                          const Text('AI पर्ची पढ़ रहा है...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ],
+                        if (billPhoto != null) ...[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.file(billPhoto!, height: 120, width: double.infinity, fit: BoxFit.cover),
+                          ),
+                        ],
+                        if (ocrStatusMsg != null) ...[
+                          const SizedBox(height: 6),
+                          Text(ocrStatusMsg!,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.success)),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: supplierId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'पंप / दुकान चुनें *'),
+                    items: _suppliers
+                        .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? '-')))
+                        .toList(),
+                    onChanged: (v) => setD(() => supplierId = v ?? supplierId),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      if (data.vehicles.isNotEmpty)
+                        Expanded(
+                          child: DropdownButtonFormField<String?>(
+                            value: vehId,
+                            isExpanded: true,
+                            decoration: const InputDecoration(labelText: 'गाड़ी / मशीन'),
+                            items: [
+                              const DropdownMenuItem(value: null, child: Text('सामान्य')),
+                              ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name, overflow: TextOverflow.ellipsis))),
+                            ],
+                            onChanged: (v) => setD(() => vehId = v),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: billNoCtrl,
+                          decoration: const InputDecoration(labelText: 'बिल / पर्ची नं.'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: litresCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'लीटर (L)'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: rateCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'रेट (₹/L)'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: amountCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: 'कुल राशि ₹ *'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  VoiceSearchField(
+                    controller: itemCtrl,
+                    language: 'hi',
+                    hintText: 'क्या सामान / डीज़ल लिया? (बोलकर लिखें) *',
+                    onChanged: (_) {},
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('नकद / UPI दे दिया?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                    subtitle: Text(isCash ? 'कैशबुक से घटेगा' : 'उधार खाते में जुड़ेगा', style: const TextStyle(fontSize: 11)),
+                    value: isCash,
+                    onChanged: (v) => setD(() => isCash = v),
+                  ),
+                  if (isCash) ...[
+                    DropdownButtonFormField<String>(
+                      value: payMode,
+                      decoration: const InputDecoration(labelText: 'भुगतान माध्यम'),
+                      items: const [
+                        DropdownMenuItem(value: 'cash', child: Text('नकद (Cash)')),
+                        DropdownMenuItem(value: 'upi', child: Text('ऑनलाइन (UPI)')),
+                        DropdownMenuItem(value: 'bank', child: Text('बैंक (Bank)')),
+                      ],
+                      onChanged: (v) => setD(() => payMode = v ?? 'cash'),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  VoiceSearchField(
+                    controller: notesCtrl,
+                    language: 'hi',
+                    hintText: 'अन्य विवरण / Narration (वैकल्पिक)...',
+                    onChanged: (_) {},
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.darkNavy,
+                      minimumSize: const Size(double.infinity, 52),
+                    ),
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('बिल व फोटो सेव करें ✓', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                    onPressed: () => Navigator.pop(ctx, true),
                   ),
                 ],
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: supplierId,
-                  decoration: const InputDecoration(labelText: 'पंप / दुकान चुनें *'),
-                  items: _suppliers
-                      .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? '-')))
-                      .toList(),
-                  onChanged: (v) => setD(() => supplierId = v ?? supplierId),
-                ),
-                const SizedBox(height: 8),
-                if (data.vehicles.isNotEmpty)
-                  DropdownButtonFormField<String?>(
-                    value: vehId,
-                    decoration: const InputDecoration(labelText: 'गाड़ी / मशीन'),
-                    items: [
-                      const DropdownMenuItem(value: null, child: Text('सामान्य / कोई नहीं')),
-                      ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
-                    ],
-                    onChanged: (v) => setD(() => vehId = v),
-                  ),
-                const SizedBox(height: 8),
-                VoiceSearchField(
-                  controller: itemCtrl,
-                  language: 'hi',
-                  hintText: 'क्या सामान / डीज़ल लिया? (बोलकर लिखें) *',
-                  onChanged: (_) {},
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'कुल बिल राशि (₹) *'),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('नकद / UPI दे दिया?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  subtitle: Text(isCash ? 'कैशबुक से घटेगा' : 'उधार खाते में जुड़ेगा', style: const TextStyle(fontSize: 11)),
-                  value: isCash,
-                  onChanged: (v) => setD(() => isCash = v),
-                ),
-                if (isCash)
-                  DropdownButtonFormField<String>(
-                    value: payMode,
-                    decoration: const InputDecoration(labelText: 'माध्यम'),
-                    items: const [
-                      DropdownMenuItem(value: 'cash', child: Text('नकद (Cash)')),
-                      DropdownMenuItem(value: 'upi', child: Text('ऑनलाइन (UPI)')),
-                      DropdownMenuItem(value: 'bank', child: Text('बैंक (Bank)')),
-                    ],
-                    onChanged: (v) => setD(() => payMode = v ?? 'cash'),
-                  ),
-                const SizedBox(height: 6),
-                VoiceSearchField(
-                  controller: notesCtrl,
-                  language: 'hi',
-                  hintText: 'अन्य विवरण / Narration (वैकल्पिक)...',
-                  onChanged: (_) {},
-                ),
-              ],
+              ),
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('बिल सेव करें ✓'),
-            ),
-          ],
         ),
       ),
     );
@@ -325,7 +404,7 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
             entityType: 'credit_part',
             entityId: supplierId,
           );
-          uploadedPhotoUrl = (up['data'] as Map?)?['fileUrl']?.toString();
+          uploadedPhotoUrl = ((up['data'] as Map?)?['url'] ?? (up['data'] as Map?)?['fileUrl'])?.toString();
         } catch (_) {}
       }
       await ApiClient.post('/suppliers/$supplierId/purchase', body: {
@@ -333,6 +412,8 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
         'vehicleId': vehId,
         'itemDescription': itemCtrl.text.trim(),
         'billedAmount': amt,
+        if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
+        if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
         if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
         'isCashPurchase': isCash,
         'paymentMode': payMode,
@@ -341,7 +422,7 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
       await _loadAllTabs();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('बिल / खरीदी सफलतापूर्वक जुड़ गई ✅'), backgroundColor: AppColors.success),
+          const SnackBar(content: Text('बिल और फोटो सफलतापूर्वक सेव हो गए ✅'), backgroundColor: AppColors.success),
         );
       }
     }
