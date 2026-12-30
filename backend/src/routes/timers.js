@@ -329,7 +329,7 @@ router.patch(
     });
     const { lat, lng } = schema.parse(req.body);
     const ts = new Date().toISOString();
-    const existing = await TimerSession.findById(req.params.id).select('driverId');
+    const existing = await TimerSession.findById(req.params.id).select('driverId endLat endLng lastPingAt locationHistory');
     if (!existing) return res.status(404).json({ success: false, error: 'Timer session not found' });
     if (!isDriverOwner(req, existing)) {
       return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
@@ -337,18 +337,30 @@ router.patch(
     const query = req.user.role === 'driver'
       ? { _id: req.params.id, driverId: req.user.driverId }
       : { _id: req.params.id };
-    const updated = await TimerSession.findOneAndUpdate(
-      query,
-      {
-        endLat: lat,
-        endLng: lng,
-        lastPingAt: ts,
-        $push: { locationHistory: { lat, lng, ts } },
-      },
-      { new: true }
-    );
+
+    // Filter out indoor GPS jitter/drift (< 25 meters from last recorded point) so stationary phone shows 0 km & no fake zigzag line!
+    const lastHist = Array.isArray(existing.locationHistory) && existing.locationHistory.length > 0
+      ? existing.locationHistory[existing.locationHistory.length - 1]
+      : null;
+    const prevLat = lastHist?.lat ?? existing.endLat;
+    const prevLng = lastHist?.lng ?? existing.endLng;
+    const movedMeters = (prevLat != null && prevLng != null)
+      ? haversineMeters(prevLat, prevLng, lat, lng)
+      : 9999;
+    const shouldAppend = !lastHist || movedMeters >= 25;
+
+    const updateDoc = shouldAppend
+      ? {
+          endLat: lat,
+          endLng: lng,
+          lastPingAt: ts,
+          $push: { locationHistory: { lat, lng, ts } },
+        }
+      : { lastPingAt: ts };
+
+    const updated = await TimerSession.findOneAndUpdate(query, updateDoc, { new: true });
     if (!updated) return res.status(404).json({ success: false, error: 'Timer session not found' });
-    res.json({ success: true, lat, lng, ts, pointsCount: updated.locationHistory?.length || 0 });
+    res.json({ success: true, lat, lng, ts, appended: shouldAppend, pointsCount: updated.locationHistory?.length || 0 });
   })
 );
 
@@ -369,18 +381,31 @@ router.get(
       return res.status(403).json({ success: false, error: FORBIDDEN_MSG });
     }
 
-    const points = [...(doc.locationHistory || [])].map((p) => ({
+    const rawPoints = [...(doc.locationHistory || [])].map((p) => ({
       lat: p.lat,
       lng: p.lng,
       ts: p.ts,
     }));
-    if (points.length === 0 && doc.startLat != null && doc.startLng != null) {
-      points.push({ lat: doc.startLat, lng: doc.startLng, ts: doc.startTime });
+    if (rawPoints.length === 0 && doc.startLat != null && doc.startLng != null) {
+      rawPoints.push({ lat: doc.startLat, lng: doc.startLng, ts: doc.startTime });
     }
     if (doc.endLat != null && doc.endLng != null) {
-      const last = points[points.length - 1];
-      if (!last || haversineMeters(last.lat, last.lng, doc.endLat, doc.endLng) > 5) {
-        points.push({ lat: doc.endLat, lng: doc.endLng, ts: doc.lastPingAt || doc.endTime || doc.startTime });
+      const last = rawPoints[rawPoints.length - 1];
+      if (!last || haversineMeters(last.lat, last.lng, doc.endLat, doc.endLng) >= 25) {
+        rawPoints.push({ lat: doc.endLat, lng: doc.endLng, ts: doc.lastPingAt || doc.endTime || doc.startTime });
+      }
+    }
+
+    // Filter out stationary indoor GPS drift (< 25m jitter) so route line & km stay clean and accurate!
+    const points = [];
+    for (const p of rawPoints) {
+      if (points.length === 0) {
+        points.push(p);
+      } else {
+        const prev = points[points.length - 1];
+        if (haversineMeters(prev.lat, prev.lng, p.lat, p.lng) >= 25) {
+          points.push(p);
+        }
       }
     }
 
@@ -388,7 +413,7 @@ router.get(
     for (let i = 1; i < points.length; i++) {
       distanceMeters += haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng);
     }
-    const stops = detectStops(points);
+    const stops = detectStops(rawPoints);
 
     res.json({
       success: true,
