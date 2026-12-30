@@ -317,15 +317,18 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.card,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.88,
-        maxChildSize: 0.96,
-        builder: (_, scrollCtrl) => ListView(
-          controller: scrollCtrl,
-          padding: const EdgeInsets.all(16),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.88,
+          maxChildSize: 0.96,
+          builder: (_, scrollCtrl) => ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -619,7 +622,9 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 16),
           ],
+        ),
         ),
       ),
     );
@@ -661,10 +666,12 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
             ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.all(14),
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 56),
           children: [
             // Month switcher + compact calendar
             AppCard(
@@ -883,6 +890,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: DataTable(
+                      showCheckboxColumn: false,
                       headingRowColor: WidgetStateProperty.all(AppColors.primaryLight),
                       columnSpacing: 14,
                       horizontalMargin: 10,
@@ -1001,6 +1009,7 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
               ],
             ],
           ],
+        ),
         ),
       ),
     );
