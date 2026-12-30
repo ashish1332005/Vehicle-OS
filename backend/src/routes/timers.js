@@ -954,7 +954,13 @@ router.post(
       });
     }
     const rate = data.agreedRate ?? data.rate ?? session.rate ?? 0;
-    const nextHours = data.endReadingHours ?? round2((session.startReadingHours || 0) + durationHours);
+    // Exact JCB 10-point hour-meter math: 10 points = 1 hour (60 min), 1 point (0.1) = 6 minutes!
+    const startTenths = Math.round(Number(session.startReadingHours || 0) * 10);
+    const deltaPoints = Math.round(durationMinutes / 6);
+    const computedEndReading = Number(((startTenths + deltaPoints) / 10).toFixed(1));
+    const nextHours = data.endReadingHours != null
+      ? Number(Number(data.endReadingHours).toFixed(1))
+      : computedEndReading;
     session.workSlots = slots;
     session.totalWorkMinutes = durationMinutes;
     session.totalBreakMinutes = breakSlotMinutes;
@@ -1404,8 +1410,12 @@ router.patch(
     if (data.customerVillage !== undefined) session.customerVillage = data.customerVillage || undefined;
     if (data.customerMobile !== undefined) session.customerMobile = data.customerMobile || undefined;
     if (data.workName !== undefined) session.workName = data.workName || undefined;
-    if (data.startReadingHours !== undefined) session.startReadingHours = data.startReadingHours ?? undefined;
-    if (data.endReadingHours !== undefined) session.endReadingHours = data.endReadingHours ?? undefined;
+    if (data.startReadingHours !== undefined) {
+      session.startReadingHours = data.startReadingHours != null ? Number(Number(data.startReadingHours).toFixed(1)) : undefined;
+    }
+    if (data.endReadingHours !== undefined) {
+      session.endReadingHours = data.endReadingHours != null ? Number(Number(data.endReadingHours).toFixed(1)) : undefined;
+    }
     if (data.notes !== undefined) session.notes = data.notes || undefined;
 
     if (data.mergeAllBreaksToWork && Array.isArray(session.workSlots) && session.workSlots.length > 0) {
@@ -1444,6 +1454,11 @@ router.patch(
     session.totalBreakMinutes = breakMins;
     session.durationMinutes = workMins;
     session.durationHours = round2(workMins / 60);
+    // Keep 10-point JCB meter reading (0.1 = 6 min) in sync when startReadingHours exists and endReadingHours was not manually overridden
+    if (session.startReadingHours != null && data.endReadingHours === undefined) {
+      const sT = Math.round(Number(session.startReadingHours) * 10);
+      session.endReadingHours = Number(((sT + Math.round(workMins / 6)) / 10).toFixed(1));
+    }
 
     // Dynamic maxRate from vehicle (NEVER hardcoded!)
     const v = session.vehicleId;

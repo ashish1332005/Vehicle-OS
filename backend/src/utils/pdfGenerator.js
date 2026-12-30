@@ -395,7 +395,8 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   const village = timer.customerVillage || timer.partyVillage || '-';
   const mobile = timer.customerMobile || timer.partyMobile || '-';
   const workName = timer.workName || (timer.billingMode === 'per_trip' ? 'फेरा / ट्रिप' : 'JCB कार्य');
-  const reading = `${timer.startReadingHours ?? '-'} -> ${timer.endReadingHours ?? '-'}`;
+  const fmtReading = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : '-');
+  const reading = `${fmtReading(timer.startReadingHours)} -> ${fmtReading(timer.endReadingHours)}`;
 
   const drawField = (label, val) => {
     doc.font(fonts.bold).fontSize(8.8).fillColor('#111827').text(`${label}: `, x0, y, { continued: true });
@@ -603,7 +604,8 @@ function drawJcbSlipInBox(doc, fonts, { businessName, timer, copyTag, x, y, w, h
   const village = timer.customerVillage || timer.partyVillage || '-';
   const mobile = timer.customerMobile || timer.partyMobile || '-';
   const workName = timer.workName || (timer.billingMode === 'per_trip' ? 'फेरा / ट्रिप' : 'JCB कार्य');
-  const reading = `${timer.startReadingHours ?? '-'} -> ${timer.endReadingHours ?? '-'}`;
+  const fmtReading = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : '-');
+  const reading = `${fmtReading(timer.startReadingHours)} -> ${fmtReading(timer.endReadingHours)}`;
 
   doc.font(fonts.bold).fontSize(fsBody).text('नाम: ', x0, cy, { continued: true });
   doc.font(fonts.regular).text(`${custName}${village !== '-' ? ` (${village})` : ''}`, { width: iw });
