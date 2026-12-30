@@ -163,21 +163,42 @@ router.get(
       if (to) dateFilter.date.$lte = to;
     }
 
-    const [rentDocs, payDocs] = await Promise.all([
+    const [rentDocs, payDocs, partyTimers] = await Promise.all([
       RentEntry.find({ partyId: party._id, ...dateFilter }).populate('vehicleId', 'name registrationNo'),
       Payment.find({ partyId: party._id, ...dateFilter }),
+      TimerSession.find({ partyId: party._id, rentEntryId: { $ne: null } })
+        .select('rentEntryId paymentStatus paidAmount paidDate finalAmount totalWorkMinutes durationMinutes rate billingMode tripsCount'),
     ]);
+
+    const timerByRentId = new Map();
+    for (const ts of partyTimers) {
+      if (ts.rentEntryId) timerByRentId.set(String(ts.rentEntryId), ts);
+    }
 
     const rents = rentDocs.map((doc) => {
       const r = doc.toJSON();
       const vName = r.vehicleId?.name || 'Vehicle';
+      const ts = timerByRentId.get(String(r.id));
+      let statusTag = '';
+      if (ts) {
+        const billAmt = Math.round(Number(r.totalAmount || 0));
+        const paid = Math.round(Number(ts.paidAmount || 0));
+        const due = Math.max(0, billAmt - paid);
+        if (ts.paymentStatus === 'paid_cash' || ts.paymentStatus === 'paid_online' || (billAmt > 0 && due === 0)) {
+          statusTag = ` • 🟢 पूरा वसूल ✓${ts.paidDate ? ` (${ts.paidDate})` : ''}`;
+        } else if (ts.paymentStatus === 'partial' || paid > 0) {
+          statusTag = ` • 🟡 ₹${paid} जमा, ₹${due} बाकी`;
+        } else {
+          statusTag = ` • 🔴 ₹${billAmt} बाकी (DUE)`;
+        }
+      }
       return {
         entryType: 'rent',
         id: r.id,
         date: r.date,
         debit: round2(r.totalAmount),
         credit: 0,
-        description: `${vName} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}${r.location ? ` (${r.location})` : ''}`,
+        description: `${vName} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}${r.location ? ` (${r.location})` : ''}${statusTag}`,
         meta: r,
       };
     });
@@ -225,7 +246,8 @@ router.get(
       const t = doc.toJSON();
       const mins = t.totalWorkMinutes || t.durationMinutes || 0;
       const r = Number(t.rate || 0);
-      const total = t.billingMode === 'per_trip' ? Math.round((t.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const calc = t.billingMode === 'per_trip' ? Math.round((t.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const total = t.finalAmount != null ? Math.round(Number(t.finalAmount)) : calc;
       const paid = Math.round(Number(t.paidAmount || 0));
       return {
         id: t.id,
