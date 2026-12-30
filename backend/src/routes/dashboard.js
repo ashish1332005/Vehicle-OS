@@ -50,13 +50,12 @@ router.get(
     const netProfit = round2(totalIncome - totalExpenses);
 
     const isOnlineMode = (m) => m === 'upi' || m === 'bank';
+    // Count ONLY customer Payments in cashReceived/onlineReceived (NEVER add Driver Handovers — internal transfer, already in totalHandovers!)
     const cashReceived = Math.round(
-      payments.filter((p) => !isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0) +
-        handovers.filter((h) => !isOnlineMode(h.paymentMode)).reduce((s, h) => s + Number(h.amount || 0), 0)
+      payments.filter((p) => !isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0)
     );
     const onlineReceived = Math.round(
-      payments.filter((p) => isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0) +
-        handovers.filter((h) => isOnlineMode(h.paymentMode)).reduce((s, h) => s + Number(h.amount || 0), 0)
+      payments.filter((p) => isOnlineMode(p.paymentMode)).reduce((s, p) => s + Number(p.amount || 0), 0)
     );
     const cashExpenses = Math.round(
       expenses.filter((e) => e.paymentMode !== 'credit' && !isOnlineMode(e.paymentMode)).reduce((s, e) => s + Number(e.amount || 0), 0)
