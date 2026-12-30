@@ -331,16 +331,15 @@ export function streamPartyStatementPdf(res, data) {
 export function streamJcbBillPdf(res, { businessName, timer }) {
   const serial = timer.billCode || timer.serialNo || String(timer.id || '').slice(-4);
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="jcb-bill-${String(serial).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf"`);
+  res.setHeader('Content-Disposition', `attachment; filename="jcb-bill-${String(serial).replace(/[^a-zA-Z0-9_-]/g, '_')}-A5.pdf"`);
 
   const slots = Array.isArray(timer.workSlots) && timer.workSlots.length > 0
     ? timer.workSlots
     : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
-  const rowCount = Math.max(3, slots.length);
-  const slipHeight = Math.min(540, Math.max(390, 315 + rowCount * 17));
+  const rowCount = Math.max(5, Math.min(12, slots.length));
 
-  // Compact Indian Bill-Book Slip size (360pt wide, exact content height — zero wasted A4 whitespace!)
-  const doc = new PDFDocument({ margin: 16, size: [360, slipHeight] });
+  // Exact ISO A5 Paper Size: 148 x 210 mm (419.53 x 595.28 pt) — exact half of A4!
+  const doc = new PDFDocument({ margin: 18, size: 'A5' });
   doc.pipe(res);
   const fonts = registerFonts(doc);
 
