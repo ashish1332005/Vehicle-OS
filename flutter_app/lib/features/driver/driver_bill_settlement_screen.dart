@@ -44,6 +44,31 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
   bool _loadingPreview = false;
   bool _submitting = false;
   bool _settled = false;
+  String? _listeningField; // 'name' | 'village' | 'mobile'
+  String? _selectedPartyId;
+
+  Future<void> _listenForField(String field, TextEditingController ctrl, {bool digitsOnly = false}) async {
+    final lang = context.read<AuthProvider>().language;
+    if (_listeningField == field) {
+      await VoiceService.stopListening();
+      if (mounted) setState(() => _listeningField = null);
+      return;
+    }
+    setState(() => _listeningField = field);
+    await VoiceService.listenOnce(
+      language: lang,
+      onResult: (text) {
+        final cleaned = digitsOnly ? text.replaceAll(RegExp(r'[^0-9]'), '') : text.trim();
+        if (cleaned.isNotEmpty) {
+          ctrl.text = digitsOnly && cleaned.length > 10 ? cleaned.substring(0, 10) : cleaned;
+        }
+        if (mounted) setState(() => _listeningField = null);
+      },
+      onError: (_) {
+        if (mounted) setState(() => _listeningField = null);
+      },
+    );
+  }
   double? _settledPaidAmount;
   double? _settledDueAmount;
 
@@ -317,6 +342,7 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
         'paymentStatus': _paymentStatus,
         'paidAmount': _effectivePaid,
         if (_paymentStatus == 'partial') 'paymentMode': _partialMode,
+        if (_selectedPartyId != null) 'partyId': _selectedPartyId,
         if (_custNameCtrl.text.trim().isNotEmpty) 'customerName': _custNameCtrl.text.trim(),
         if (_custMobileCtrl.text.trim().isNotEmpty) 'customerMobile': _custMobileCtrl.text.trim(),
         if (_custVillageCtrl.text.trim().isNotEmpty) 'customerVillage': _custVillageCtrl.text.trim(),
@@ -568,51 +594,166 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
             ),
             const SizedBox(height: 12),
 
-            // 2. Customer Details Card
+            // 2. Customer Details Card (Village Dropdown -> Party Dropdown -> Name+Mic -> 10-Digit Mobile+Mic)
             if (!_settled) ...[
-              AppCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('ग्राहक विवरण (WhatsApp बिल के लिए)',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _custNameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'ग्राहक का नाम',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _custMobileCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(
-                              labelText: 'मोबाइल (10 अंक)',
-                              prefixIcon: Icon(Icons.phone_outlined),
-                            ),
+              Builder(builder: (_) {
+                final allParties = context.watch<AppDataProvider>().parties;
+                final villages = allParties
+                    .map((p) => (p.village ?? '').trim())
+                    .where((v) => v.isNotEmpty)
+                    .toSet()
+                    .toList()
+                  ..sort();
+                final curVillage = _custVillageCtrl.text.trim();
+                final villageDropdownVal = villages.contains(curVillage) ? curVillage : '__NEW__';
+                final villageParties = curVillage.isEmpty
+                    ? allParties
+                    : allParties.where((p) => (p.village ?? '').trim() == curVillage).toList();
+                final mobDigits = _custMobileCtrl.text.replaceAll(RegExp(r'[^0-9]'), '').length;
+
+                return AppCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('ग्राहक विवरण (बोलकर या चुनकर भरें)',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 10),
+                      // 1. Village Dropdown
+                      if (villages.isNotEmpty) ...[
+                        DropdownButtonFormField<String>(
+                          value: villageDropdownVal,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: '1. गाँव चुनें (Dropdown)',
+                            prefixIcon: Icon(Icons.location_city_outlined),
                           ),
+                          items: [
+                            ...villages.map((v) => DropdownMenuItem(value: v, child: Text('📍 $v'))),
+                            const DropdownMenuItem(value: '__NEW__', child: Text('➕ नया गाँव लिखें / बोलें')),
+                          ],
+                          onChanged: (v) {
+                            setState(() {
+                              if (v != null && v != '__NEW__') {
+                                _custVillageCtrl.text = v;
+                              } else if (v == '__NEW__' && villages.contains(_custVillageCtrl.text.trim())) {
+                                _custVillageCtrl.clear();
+                              }
+                              _selectedPartyId = null;
+                            });
+                          },
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _custVillageCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'गाँव',
-                              prefixIcon: Icon(Icons.location_on_outlined),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: 10),
                       ],
-                    ),
-                  ],
-                ),
-              ),
+                      // New/Custom Village input with Mic
+                      if (villageDropdownVal == '__NEW__' || villages.isEmpty) ...[
+                        TextField(
+                          controller: _custVillageCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'गाँव का नाम (बोलकर या लिखें)',
+                            prefixIcon: const Icon(Icons.location_on_outlined),
+                            suffixIcon: IconButton(
+                              tooltip: 'बोलकर गाँव भरें',
+                              icon: Icon(
+                                _listeningField == 'village' ? Icons.mic : Icons.mic_none,
+                                color: _listeningField == 'village' ? AppColors.danger : AppColors.primaryDark,
+                              ),
+                              onPressed: () => _listenForField('village', _custVillageCtrl),
+                            ),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      // 2. Existing Customer Dropdown (auto-fills Name + Village + Mobile!)
+                      if (villageParties.isNotEmpty) ...[
+                        DropdownButtonFormField<String>(
+                          value: villageParties.any((p) => p.id == _selectedPartyId) ? _selectedPartyId : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: '2. पुराना ग्राहक चुनें (ऑटो-भर जाएगा)',
+                            prefixIcon: Icon(Icons.people_outline),
+                          ),
+                          items: [
+                            const DropdownMenuItem<String>(value: null, child: Text('➕ नया ग्राहक नीचे लिखें/बोलें')),
+                            ...villageParties.map((p) => DropdownMenuItem<String>(
+                                  value: p.id,
+                                  child: Text(
+                                    '${p.name}${p.village != null && p.village!.isNotEmpty ? ' (${p.village})' : ''}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                )),
+                          ],
+                          onChanged: (pid) {
+                            setState(() {
+                              _selectedPartyId = pid;
+                              if (pid != null) {
+                                final match = villageParties.firstWhere((p) => p.id == pid);
+                                _custNameCtrl.text = match.name;
+                                if (match.village != null && match.village!.isNotEmpty) {
+                                  _custVillageCtrl.text = match.village!;
+                                }
+                                if (match.mobile != null && match.mobile!.isNotEmpty) {
+                                  _custMobileCtrl.text = match.mobile!;
+                                }
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      // 3. Customer Name with Mic button right next to it!
+                      TextField(
+                        controller: _custNameCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'ग्राहक का नाम (बोलकर या लिखें)',
+                          prefixIcon: const Icon(Icons.person_outline),
+                          suffixIcon: IconButton(
+                            tooltip: 'बोलकर नाम भरें',
+                            icon: Icon(
+                              _listeningField == 'name' ? Icons.mic : Icons.mic_none,
+                              color: _listeningField == 'name' ? AppColors.danger : AppColors.primaryDark,
+                            ),
+                            onPressed: () => _listenForField('name', _custNameCtrl),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      // 4. Easy 10-Digit Mobile Number with Mic + Live 10-digit Badge
+                      TextField(
+                        controller: _custMobileCtrl,
+                        keyboardType: TextInputType.phone,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(10),
+                        ],
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                        decoration: InputDecoration(
+                          labelText: 'मोबाइल नंबर (10 अंक)',
+                          hintText: '98XXXXXXXX',
+                          prefixIcon: const Icon(Icons.phone_outlined),
+                          helperText: mobDigits == 10
+                              ? '✅ 10 अंक पूरे हो गए'
+                              : (mobDigits > 0 ? '$mobDigits / 10 अंक' : 'माइक दबाकर बोलें या टाइप करें'),
+                          helperStyle: TextStyle(
+                            color: mobDigits == 10 ? AppColors.success : AppColors.textSecondary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          suffixIcon: IconButton(
+                            tooltip: 'बोलकर मोबाइल नंबर भरें',
+                            icon: Icon(
+                              _listeningField == 'mobile' ? Icons.mic : Icons.mic_none,
+                              color: _listeningField == 'mobile' ? AppColors.danger : AppColors.primaryDark,
+                            ),
+                            onPressed: () => _listenForField('mobile', _custMobileCtrl, digitsOnly: true),
+                          ),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ],
+                  ),
+                );
+              }),
               const SizedBox(height: 12),
 
               // 3. Optional Discount Card
