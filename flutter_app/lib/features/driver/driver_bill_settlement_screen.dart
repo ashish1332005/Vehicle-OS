@@ -156,6 +156,26 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
         'upiName': _upiName,
       });
     } catch (_) {}
+    // Fallback: if bill-preview failed or timer is offline, fetch /settings directly so Owner UPI QR NEVER says missing!
+    if (_upiId.isEmpty) {
+      try {
+        final sRes = await ApiClient.get('/settings');
+        final sData = (sRes['data'] as Map?) ?? {};
+        final uId = sData['upi_id']?.toString().trim() ?? '';
+        final uName = sData['upi_name']?.toString().trim() ?? '';
+        final bName = sData['business_name']?.toString().trim() ?? '';
+        if (uId.isNotEmpty) {
+          _upiId = uId;
+          if (uName.isNotEmpty) _upiName = uName;
+          if (bName.isNotEmpty) _businessName = bName;
+          await StorageService.saveBusinessCache({
+            'businessName': _businessName,
+            'upiId': _upiId,
+            'upiName': _upiName,
+          });
+        }
+      } catch (_) {}
+    }
     if (mounted) setState(() => _loadingPreview = false);
   }
 

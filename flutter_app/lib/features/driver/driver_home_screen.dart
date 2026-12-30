@@ -61,6 +61,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       await context.read<AppDataProvider>().restoreCachedActiveTimer();
       // Auto-request Location permission right after driver logs in (no red tracking banner!)
       await LocationService.checkStatus(requestIfDenied: true);
+      // Silently cache Owner UPI ID & Business Name at login so QR works 100% even offline!
+      ApiClient.get('/settings').then((sRes) async {
+        final d = (sRes['data'] as Map?) ?? {};
+        final uId = d['upi_id']?.toString().trim() ?? '';
+        if (uId.isNotEmpty) {
+          await StorageService.saveBusinessCache({
+            'businessName': d['business_name']?.toString().trim() ?? 'Shree Ganesh Earthmovers',
+            'upiId': uId,
+            'upiName': d['upi_name']?.toString().trim() ?? d['business_name']?.toString().trim() ?? '',
+          });
+        }
+      }).catchError((_) {});
       await _checkGpsStatus();
       await _syncBackgroundGpsAndBanner();
       await _sendLiveGpsPing();
