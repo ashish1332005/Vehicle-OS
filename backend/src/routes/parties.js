@@ -499,6 +499,8 @@ router.post(
         await ts.save();
         remaining = Math.max(0, remaining - apply);
       }
+    } else {
+      await reconcilePartyTimers(party._id);
     }
 
     const totals = await computePartyTotals(party);
@@ -562,13 +564,17 @@ router.get(
   })
 );
 
-// Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO oldest-first)
+// Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO: Opening Balance FIRST, then oldest bills!)
 async function reconcilePartyTimers(partyId) {
-  const [timers, payments] = await Promise.all([
+  const [party, timers, payments] = await Promise.all([
+    Party.findById(partyId).select('openingBalance'),
     TimerSession.find({ partyId, status: { $in: ['completed', 'billed'] } }).sort({ startTime: 1 }),
     Payment.find({ partyId }).sort({ date: 1, createdAt: 1 }),
   ]);
-  let pool = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  // Clear oldest Opening Balance FIRST before applying remaining payment pool to TimerSession bills!
+  const openingBal = Math.max(0, Number(party?.openingBalance || 0));
+  let pool = Math.max(0, totalPaid - openingBal);
   const lastPay = payments[payments.length - 1] || null;
   for (const ts of timers) {
     const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;
