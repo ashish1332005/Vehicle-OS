@@ -27,6 +27,13 @@ const partySchema = z.object({
   notes: z.string().nullable().optional(),
 });
 
+function fullPartyName(party) {
+  const n = String(party?.name || '').trim();
+  const c = String(party?.caste || '').trim();
+  if (!n) return '';
+  return c && !n.toLowerCase().includes(c.toLowerCase()) ? `${n} ${c}` : n;
+}
+
 async function computePartyTotals(partyDoc) {
   const party = typeof partyDoc.toJSON === 'function' ? partyDoc.toJSON() : { ...partyDoc };
   const [rents, pays] = await Promise.all([
@@ -38,14 +45,16 @@ async function computePartyTotals(partyDoc) {
   const totalWork = round2((party.openingBalance || 0) + rentSum);
   const totalPaid = round2(paySum);
   const dueAmount = round2(totalWork - totalPaid);
+  const fName = fullPartyName(party);
   return {
     ...party,
+    fullName: fName,
     totalWork,
     totalPaid,
     dueAmount,
     workCount: rents.length,
     paymentCount: pays.length,
-    displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.caste ? ` [${party.caste}]` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
+    displayLabel: `${fName}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
   };
 }
 
@@ -110,14 +119,16 @@ async function computePartiesTotalsBatch(partyDocs) {
     const totalWork = round2((party.openingBalance || 0) + Number(r?.sum || 0));
     const totalPaid = round2(Number(p?.sum || 0));
     const dueAmount = round2(totalWork - totalPaid);
+    const fName = fullPartyName(party);
     return {
       ...party,
+      fullName: fName,
       totalWork,
       totalPaid,
       dueAmount,
       workCount: r?.count || 0,
       paymentCount: p?.count || 0,
-      displayLabel: `${party.name}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.caste ? ` [${party.caste}]` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
+      displayLabel: `${fName}${party.fatherName ? ` S/O ${party.fatherName}` : ''}${party.village ? ` (${party.village})` : ''}${party.mobile ? ` - ${party.mobile}` : ''}`,
     };
   });
 }
@@ -551,7 +562,86 @@ router.get(
   })
 );
 
-// DELETE /api/parties/:id/payments/:paymentId (Soft delete individual payment -> Trash Backup)
+// Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO oldest-first)
+async function reconcilePartyTimers(partyId) {
+  const [timers, payments] = await Promise.all([
+    TimerSession.find({ partyId, status: { $in: ['completed', 'billed'] } }).sort({ startTime: 1 }),
+    Payment.find({ partyId }).sort({ date: 1, createdAt: 1 }),
+  ]);
+  let pool = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const lastPay = payments[payments.length - 1] || null;
+  for (const ts of timers) {
+    const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;
+    const rate = Number(ts.rate || 0);
+    const calc = ts.billingMode === 'per_trip' ? Math.round((ts.tripsCount || 1) * rate) : Math.round((mins * rate) / 60);
+    const billAmt = ts.finalAmount != null ? Math.round(Number(ts.finalAmount)) : calc;
+    const apply = Math.min(pool, Math.max(0, billAmt));
+    ts.paidAmount = Math.round(apply);
+    if (billAmt > 0 && apply >= billAmt) {
+      ts.paymentStatus = lastPay?.paymentMode === 'cash' ? 'paid_cash' : 'paid_online';
+      ts.paidDate = lastPay?.date || ts.paidDate;
+      ts.paidMode = lastPay?.paymentMode || ts.paidMode;
+    } else if (apply > 0) {
+      ts.paymentStatus = 'partial';
+      ts.paidDate = lastPay?.date || ts.paidDate;
+      ts.paidMode = lastPay?.paymentMode || ts.paidMode;
+    } else {
+      ts.paymentStatus = 'due';
+      ts.paidDate = undefined;
+      ts.paidMode = null;
+    }
+    await ts.save();
+    pool = Math.max(0, pool - apply);
+  }
+}
+
+// PUT /api/parties/:id/payments/:paymentId (Edit receipt amount/mode/date/narration + auto-reconcile linked timers!)
+router.put(
+  '/:id/payments/:paymentId',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await Payment.findOne({ _id: req.params.paymentId, partyId: req.params.id });
+    if (!existing) return res.status(404).json({ success: false, error: 'Payment not found' });
+    const schema = z.object({
+      date: z.string().optional(),
+      amount: z.number().positive().optional(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).optional(),
+      referenceNo: z.string().nullable().optional(),
+      narration: z.string().nullable().optional(),
+      collectedByDriverId: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const oldData = existing.toJSON();
+    if (data.date !== undefined) existing.date = data.date;
+    if (data.amount !== undefined) existing.amount = round2(data.amount);
+    if (data.paymentMode !== undefined) existing.paymentMode = data.paymentMode;
+    if (data.referenceNo !== undefined) existing.referenceNo = data.referenceNo || undefined;
+    if (data.narration !== undefined) {
+      existing.narration = data.narration || undefined;
+      existing.notes = data.narration || undefined;
+    }
+    if (data.collectedByDriverId !== undefined) {
+      existing.collectedByDriverId = data.collectedByDriverId || null;
+    }
+    await existing.save();
+    await reconcilePartyTimers(existing.partyId);
+    const party = await Party.findById(existing.partyId);
+    const partyTotals = party ? await computePartyTotals(party) : null;
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'payment',
+      entityId: existing._id,
+      summary: `Updated receipt ${existing.receiptNo || ''}: Rs.${oldData.amount} -> Rs.${existing.amount}`,
+      oldData,
+      newData: existing.toJSON(),
+    });
+    res.json({ success: true, data: existing.toJSON(), partyTotals });
+  })
+);
+
+// DELETE /api/parties/:id/payments/:paymentId (Soft delete individual payment -> Trash Backup + auto-reconcile timers!)
 router.delete(
   '/:id/payments/:paymentId',
   authenticate,
@@ -570,6 +660,7 @@ router.delete(
       user: req.user,
     });
     await Payment.findByIdAndDelete(req.params.paymentId);
+    await reconcilePartyTimers(existing.partyId?._id || existing.partyId);
     await logAudit({
       user: req.user,
       action: 'DELETE',

@@ -589,6 +589,97 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                           ),
                           if (!isRent && rowId.isNotEmpty)
                             IconButton(
+                              tooltip: 'रसीद सुधारें',
+                              constraints: const BoxConstraints(),
+                              padding: const EdgeInsets.only(left: 6),
+                              icon: const Icon(Icons.edit_outlined, size: 19, color: AppColors.darkNavy),
+                              onPressed: () async {
+                                final meta = Map<String, dynamic>.from((row['meta'] as Map?) ?? {});
+                                final amtCtrl = TextEditingController(text: '${row['credit'] ?? ''}');
+                                final dateCtrl = TextEditingController(text: '${row['date'] ?? ''}');
+                                final narrCtrl = TextEditingController(text: '${meta['narration'] ?? meta['notes'] ?? ''}');
+                                String mode = (meta['paymentMode']?.toString() ?? 'cash');
+                                final saved = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => StatefulBuilder(
+                                    builder: (ctx, setD) => AlertDialog(
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      title: const Text('✏️ रसीद सुधारें', style: TextStyle(fontWeight: FontWeight.w900)),
+                                      content: SingleChildScrollView(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            TextField(
+                                              controller: amtCtrl,
+                                              keyboardType: TextInputType.number,
+                                              decoration: const InputDecoration(labelText: 'सही राशि (₹) *'),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            DropdownButtonFormField<String>(
+                                              value: mode,
+                                              decoration: const InputDecoration(labelText: 'भुगतान माध्यम'),
+                                              items: const [
+                                                DropdownMenuItem(value: 'cash', child: Text('नकद (Cash)')),
+                                                DropdownMenuItem(value: 'upi', child: Text('UPI / ऑनलाइन')),
+                                                DropdownMenuItem(value: 'bank', child: Text('बैंक')),
+                                              ],
+                                              onChanged: (v) => setD(() => mode = v ?? 'cash'),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            TextField(
+                                              controller: dateCtrl,
+                                              decoration: const InputDecoration(labelText: 'तारीख़ (YYYY-MM-DD)'),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            TextField(
+                                              controller: narrCtrl,
+                                              decoration: const InputDecoration(labelText: 'विवरण / नोट'),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+                                        ElevatedButton(
+                                          onPressed: () => Navigator.pop(ctx, true),
+                                          child: const Text('अपडेट करें ✓'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                                if (saved == true) {
+                                  final newAmt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                                  if (newAmt <= 0) return;
+                                  try {
+                                    await ApiClient.put('/parties/${_party.id}/payments/$rowId', body: {
+                                      'amount': newAmt,
+                                      'paymentMode': mode,
+                                      'date': dateCtrl.text.trim(),
+                                      'narration': narrCtrl.text.trim(),
+                                    });
+                                    await _loadLedger();
+                                    if (mounted) {
+                                      await context.read<AppDataProvider>().loadParties();
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('रसीद अपडेट हो गई और बकाया सही हो गया ✅'),
+                                          backgroundColor: AppColors.success,
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                                      );
+                                    }
+                                  }
+                                }
+                              },
+                            ),
+                          if (!isRent && rowId.isNotEmpty)
+                            IconButton(
                               tooltip: 'रसीद PDF',
                               constraints: const BoxConstraints(),
                               padding: const EdgeInsets.only(left: 6),

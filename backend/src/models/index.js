@@ -286,6 +286,7 @@ const timerSessionSchema = new Schema(
     maxRate: Number,
     isLowerRate: { type: Boolean, default: false },
     discountAmount: { type: Number, default: 0 },
+    finalAmount: Number,
     meterPhotoUrl: String,
     paymentStatus: {
       type: String,

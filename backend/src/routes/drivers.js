@@ -111,11 +111,21 @@ router.get(
     const startIso = new Date(`${start}T00:00:00+05:30`).toISOString();
     const endIso = new Date(`${end}T23:59:59.999+05:30`).toISOString();
 
-    const [timers, creditParts, directExpenses, handovers, driverPayments] = await Promise.all([
+    const [
+      timers,
+      creditParts,
+      directExpenses,
+      handovers,
+      driverPayments,
+      allDriverCashPayments,
+      allDriverHandovers,
+      allDriverCashExpenses,
+      allDriverCashPurchases,
+    ] = await Promise.all([
       TimerSession.find({ driverId, startTime: { $gte: startIso, $lte: endIso } })
         .select('-locationHistory')
         .populate('vehicleId', 'name registrationNo')
-        .populate('partyId', 'name village mobile')
+        .populate('partyId', 'name caste village mobile')
         .sort({ startTime: -1 }),
       CreditPart.find({ driverId, status: { $ne: 'cancelled' }, date: { $gte: start, $lte: end } })
         .populate('vehicleId', 'name registrationNo')
@@ -126,8 +136,12 @@ router.get(
         .sort({ date: -1, createdAt: -1 }),
       CashHandover.find({ driverId, date: { $gte: start, $lte: end } }).sort({ date: -1, createdAt: -1 }),
       Payment.find({ collectedByDriverId: driverId, date: { $gte: start, $lte: end } })
-        .populate('partyId', 'name village')
+        .populate('partyId', 'name caste village')
         .sort({ date: -1, createdAt: -1 }),
+      Payment.find({ collectedByDriverId: driverId, paymentMode: 'cash' }).select('amount'),
+      CashHandover.find({ driverId }).select('amount'),
+      Expense.find({ driverId, paymentMode: 'cash' }).select('amount'),
+      CreditPart.find({ driverId, status: { $ne: 'cancelled' }, isCashPurchase: true }).select('paidNowAmount billedAmount paymentMode'),
     ]);
 
     const photoMap = await attachFallbackBillPhotos(creditParts);
@@ -166,13 +180,24 @@ router.get(
     const totalHandedOver = Math.round(
       handovers.reduce((s, h) => s + Number(h.amount || 0), 0)
     );
-    const cashInHand = Math.round(totalCashCollected - totalCashExpenses - totalHandedOver);
+
+    // True running All-Time Driver Cash-in-Hand (never breaks across months & never erases total collected!)
+    const allTimeCashCollected = Math.round(allDriverCashPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
+    const allTimeHandedOver = Math.round(allDriverHandovers.reduce((s, h) => s + Number(h.amount || 0), 0));
+    const allTimeCashExpenses = Math.round(
+      allDriverCashExpenses.reduce((s, e) => s + Number(e.amount || 0), 0) +
+      allDriverCashPurchases
+        .filter((cp) => (cp.paymentMode || 'cash') === 'cash')
+        .reduce((s, cp) => s + Number(cp.paidNowAmount || cp.billedAmount || 0), 0)
+    );
+    const cashInHand = Math.round(allTimeCashCollected - allTimeCashExpenses - allTimeHandedOver);
 
     const serializedTimers = timers.map((t) => {
       const o = t.toJSON();
       const mins = o.totalWorkMinutes || o.durationMinutes || 0;
       const r = Number(o.rate || 0);
-      const billed = o.billingMode === 'per_trip' ? Math.round((o.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const calc = o.billingMode === 'per_trip' ? Math.round((o.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const billed = o.finalAmount != null ? Math.round(Number(o.finalAmount)) : calc;
       const paid = Math.round(Number(o.paidAmount || 0));
       const due = Math.max(0, billed - paid);
       return { ...o, billedAmount: billed, dueAmount: due };
@@ -189,6 +214,9 @@ router.get(
         totalOnlineCollected,
         totalCashExpenses,
         totalHandedOver,
+        allTimeCashCollected,
+        allTimeHandedOver,
+        allTimeCashExpenses,
         cashInHand,
         totalDueFromCustomers,
       },

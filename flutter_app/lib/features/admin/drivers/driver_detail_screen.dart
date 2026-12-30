@@ -144,8 +144,9 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     final discCtrl = TextEditingController(text: ((t['discountAmount'] as num?) ?? 0).toStringAsFixed(0));
     final notesCtrl = TextEditingController(text: t['notes']?.toString() ?? '');
     bool mergeBreaks = false;
+    final slots = (t['workSlots'] as List<dynamic>?) ?? [];
     final hasBreaks = ((t['totalBreakMinutes'] as num?) ?? 0) > 0 ||
-        ((t['workSlots'] as List<dynamic>?) ?? []).any((s) => (s as Map)['type'] == 'break');
+        slots.any((s) => (s as Map)['type'] == 'break');
 
     final ok = await showDialog<bool>(
       context: context,
@@ -157,22 +158,79 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (hasBreaks)
+                if (hasBreaks) ...[
                   Container(
                     margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
                       color: AppColors.warningLight,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: AppColors.warning),
                     ),
-                    child: CheckboxListTile(
-                      dense: true,
-                      value: mergeBreaks,
-                      title: const Text('गलती से लगा ब्रेक हटाएं (पूरे समय को काम मानें)',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                      onChanged: (v) => setD(() => mergeBreaks = v == true),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('⏸️ इस बिल के ब्रेक (सिर्फ़ गलत ब्रेक को 1-1 करके हटाएं):',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                        const SizedBox(height: 6),
+                        ...List.generate(slots.length, (idx) {
+                          final sl = Map<String, dynamic>.from(slots[idx] as Map);
+                          if (sl['type'] != 'break') return const SizedBox.shrink();
+                          final mins = sl['durationMinutes'] ?? 0;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text('ब्रेक #$idx • $mins मिनट',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                ),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.danger,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    minimumSize: const Size(0, 30),
+                                  ),
+                                  icon: const Icon(Icons.delete_outline, size: 16),
+                                  label: const Text('यह हटाएं', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900)),
+                                  onPressed: () async {
+                                    Navigator.pop(ctx, false);
+                                    try {
+                                      await ApiClient.patch('/timers/$timerId/edit-bill', body: {'removeBreakIndex': idx});
+                                      await _load();
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('सिर्फ़ चुना हुआ गलत ब्रेक हट गया ✅ (बाकी ब्रेक सुरक्षित)'),
+                                            backgroundColor: AppColors.success,
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                                        );
+                                      }
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                        CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: mergeBreaks,
+                          title: const Text('सभी ब्रेक एक साथ हटाएं (पूरे समय को काम मानें)',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onChanged: (v) => setD(() => mergeBreaks = v == true),
+                        ),
+                      ],
                     ),
                   ),
+                ],
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'ग्राहक नाम')),
                 const SizedBox(height: 8),
                 TextField(controller: villageCtrl, decoration: const InputDecoration(labelText: 'गाँव')),

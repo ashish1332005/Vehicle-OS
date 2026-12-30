@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking } from '../models/index.js';
+import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking, TimerSession, Attachment } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -233,6 +233,139 @@ router.post(
       newData: created.toJSON(),
     });
     res.status(201).json({ success: true, data: created.toJSON() });
+  })
+);
+
+// GET /api/vehicles/:id/meter-log - Real Machine Hour-Meter Running vs Billed Working Audit + All Meter Photos
+router.get(
+  '/:id/meter-log',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    const [readings, timers, fuelExpenses] = await Promise.all([
+      VehicleReading.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(60),
+      TimerSession.find({ vehicleId: vehicle._id })
+        .select('startTime endTime startReadingHours endReadingHours meterPhotoUrl totalWorkMinutes durationMinutes driverId partyId')
+        .populate('driverId', 'name')
+        .sort({ startTime: -1 })
+        .limit(80),
+      Expense.find({ vehicleId: vehicle._id, meterReadingHours: { $ne: null } })
+        .populate('driverId', 'name')
+        .sort({ date: -1, createdAt: -1 })
+        .limit(60),
+    ]);
+
+    const expIds = fuelExpenses.map((e) => e._id);
+    const expAtts = expIds.length
+      ? await Attachment.find({ entityType: 'expense', entityId: { $in: expIds } }).select('entityId url')
+      : [];
+    const expPhotoMap = new Map();
+    for (const a of expAtts) {
+      if (a.url && !expPhotoMap.has(String(a.entityId))) expPhotoMap.set(String(a.entityId), a.url);
+    }
+
+    const entries = [];
+    for (const r of readings) {
+      if (r.hoursReading != null) {
+        entries.push({
+          id: `rd_${r._id}`,
+          date: r.date,
+          timestamp: r.createdAt,
+          source: r.readingType === 'service' ? 'सर्विस रीडिंग' : 'एडमिन मीटर सेट',
+          readingHours: Number(Number(r.hoursReading).toFixed(1)),
+          photoUrl: null,
+          driverName: 'Admin',
+          notes: r.notes || null,
+        });
+      }
+    }
+    for (const t of timers) {
+      if (t.meterPhotoUrl || (t.startReadingHours != null && t.startReadingHours > 0)) {
+        const dt = String(t.startTime || '').slice(0, 10);
+        entries.push({
+          id: `tm_${t._id}`,
+          date: dt,
+          timestamp: t.startTime,
+          source: 'काम शुरू (मीटर फोटो)',
+          readingHours: t.startReadingHours != null ? Number(Number(t.startReadingHours).toFixed(1)) : null,
+          photoUrl: t.meterPhotoUrl || null,
+          driverName: t.driverId?.name || 'Driver',
+          notes: null,
+        });
+      }
+    }
+    for (const e of fuelExpenses) {
+      entries.push({
+        id: `ex_${e._id}`,
+        date: e.date,
+        timestamp: e.createdAt,
+        source: 'डीज़ल / फ्यूल',
+        readingHours: e.meterReadingHours != null ? Number(Number(e.meterReadingHours).toFixed(1)) : null,
+        photoUrl: expPhotoMap.get(String(e._id)) || null,
+        driverName: e.driverId?.name || 'Driver',
+        notes: e.fuelLitres ? `${e.fuelLitres} Ltr` : null,
+      });
+    }
+
+    entries.sort((a, b) => new Date(b.timestamp || b.date || 0) - new Date(a.timestamp || a.date || 0));
+
+    // Real meter running hours = max real reading - min real reading across logged readings (or 0 if <2)
+    const validReadings = entries
+      .filter((x) => x.readingHours != null && x.readingHours > 0)
+      .map((x) => x.readingHours);
+    const latestRealMeter = validReadings.length > 0 ? Math.max(...validReadings) : Number(vehicle.currentHours || 0);
+    const earliestRealMeter = validReadings.length > 1 ? Math.min(...validReadings) : latestRealMeter;
+    const realMeterRunHours = Number(Math.max(0, latestRealMeter - earliestRealMeter).toFixed(1));
+    const totalBilledMinutes = timers.reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
+    const billedWorkHours = Number((totalBilledMinutes / 60).toFixed(1));
+    const extraRoadHours = Number(Math.max(0, realMeterRunHours - billedWorkHours).toFixed(1));
+
+    res.json({
+      success: true,
+      data: {
+        vehicle: enrichVehicle(vehicle),
+        audit: {
+          currentRealMeter: Number(Number(vehicle.currentHours || latestRealMeter || 0).toFixed(1)),
+          earliestRealMeter,
+          latestRealMeter,
+          realMeterRunHours,
+          billedWorkHours,
+          extraRoadHours,
+        },
+        entries,
+      },
+    });
+  })
+);
+
+// PATCH /api/vehicles/:id/meter - Admin 1-tap set exact real machine hour-meter reading
+router.patch(
+  '/:id/meter',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    const schema = z.object({
+      hoursReading: z.number().min(0),
+      date: z.string().default(todayStr()),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const exactHours = Number(Number(data.hoursReading).toFixed(1));
+    vehicle.currentHours = exactHours;
+    await vehicle.save();
+    await VehicleReading.create({
+      vehicleId: vehicle._id,
+      date: data.date,
+      month: data.date.slice(0, 7),
+      readingType: 'daily',
+      hoursReading: exactHours,
+      notes: data.notes || 'Admin real meter update',
+    });
+    res.json({ success: true, data: enrichVehicle(vehicle) });
   })
 );
 

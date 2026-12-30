@@ -6,6 +6,7 @@ import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/delete_helper.dart';
+import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../models/vehicle_model.dart';
 import '../service/service_form_screen.dart';
@@ -21,6 +22,8 @@ class VehicleDetailScreen extends StatefulWidget {
 
 class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   Map<String, dynamic>? _monthlyUsage;
+  Map<String, dynamic>? _meterAudit;
+  List<Map<String, dynamic>> _meterEntries = [];
   List<dynamic> _bookings = [];
   bool _loadingUsage = false;
 
@@ -28,7 +31,59 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   void initState() {
     super.initState();
     _loadMonthlyUsage();
+    _loadMeterLog();
     _loadBookings();
+  }
+
+  Future<void> _loadMeterLog() async {
+    try {
+      final res = await ApiClient.get('/vehicles/${widget.vehicle.id}/meter-log');
+      final d = res['data'] as Map<String, dynamic>? ?? {};
+      if (mounted) {
+        setState(() {
+          _meterAudit = d['audit'] is Map ? Map<String, dynamic>.from(d['audit'] as Map) : null;
+          _meterEntries = (d['entries'] as List<dynamic>? ?? [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setRealMeter() async {
+    final ctrl = TextEditingController(
+      text: '${_meterAudit?['currentRealMeter'] ?? widget.vehicle.currentHours}',
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('⏱️ असली मीटर रीडिंग सेट करें', style: TextStyle(fontWeight: FontWeight.w900)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+          decoration: const InputDecoration(labelText: 'मशीन की असली रीडिंग (जैसे: 5671.7)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('सेव करें ✓')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final val = double.tryParse(ctrl.text.trim());
+      if (val == null || val < 0) return;
+      await ApiClient.patch('/vehicles/${widget.vehicle.id}/meter', body: {'hoursReading': val});
+      await _loadMeterLog();
+      if (mounted) {
+        await context.read<AppDataProvider>().loadVehicles();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('असली मीटर $val hrs अपडेट हो गया ✅'), backgroundColor: AppColors.success),
+        );
+      }
+    }
   }
 
   Future<void> _loadBookings() async {
@@ -265,6 +320,117 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                 ),
                 const SizedBox(height: 12),
 
+                // Real Machine Meter Running vs Billed Working Audit + Meter Photo Log
+                AppCard(
+                  color: AppColors.primaryLight,
+                  borderColor: AppColors.primaryDark,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text('⏱️ असली मीटर बनाम काम मिलान',
+                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppColors.darkNavy)),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.darkNavy,
+                              foregroundColor: AppColors.primary,
+                              minimumSize: const Size(0, 34),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            onPressed: _setRealMeter,
+                            child: const Text('मीटर सेट करें', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _auditBox(
+                              'असली मीटर चला',
+                              '${_meterAudit?['realMeterRunHours'] ?? 0} घं',
+                              AppColors.darkNavy,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _auditBox(
+                              'बिल हुआ काम',
+                              '${_meterAudit?['billedWorkHours'] ?? 0} घं',
+                              AppColors.success,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _auditBox(
+                              'रोड / अन्य चला',
+                              '${_meterAudit?['extraRoadHours'] ?? 0} घं',
+                              AppColors.danger,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_meterEntries.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: Text('📸 मीटर फोटो व रीडिंग इतिहास (${_meterEntries.length})',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                          children: _meterEntries.take(20).map((m) {
+                            final photo = m['photoUrl']?.toString() ?? '';
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  if (photo.isNotEmpty)
+                                    GestureDetector(
+                                      onTap: () => showFullPhotoDialog(
+                                        context,
+                                        photo,
+                                        title: '${m['date']} • ${m['readingHours'] ?? '-'} hrs',
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(6),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: AppColors.primaryDark),
+                                        ),
+                                        child: const Icon(Icons.photo_camera, size: 18, color: AppColors.darkNavy),
+                                      ),
+                                    )
+                                  else
+                                    const Icon(Icons.speed, size: 20, color: AppColors.textSecondary),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${m['date']} • ${m['source']}',
+                                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                        Text('${m['driverName'] ?? ''}${m['notes'] != null ? ' • ${m['notes']}' : ''}',
+                                            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    m['readingHours'] != null ? '${m['readingHours']} hrs' : 'फोटो देखें',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
                 // Monthly Opening vs Closing Reading Card
                 AppCard(
                   child: Column(
@@ -468,6 +634,28 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _auditBox(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: color)),
+          ),
+        ],
       ),
     );
   }

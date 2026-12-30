@@ -261,7 +261,13 @@ function formatTimer(doc) {
     vehicleId: t.vehicleId?.id || t.vehicleId,
     driverName: t.driverId?.name || null,
     driverId: t.driverId?.id || t.driverId,
-    partyName: t.partyId?.name || null,
+    partyCaste: t.partyId?.caste || null,
+    partyName: (() => {
+      const n = String(t.partyId?.name || '').trim();
+      const c = String(t.partyId?.caste || '').trim();
+      if (!n) return null;
+      return c && !n.toLowerCase().includes(c.toLowerCase()) ? `${n} ${c}` : n;
+    })(),
     partyVillage: t.partyId?.village || null,
     partyMobile: t.partyId?.mobile || null,
     partyId: t.partyId?.id || t.partyId || null,
@@ -966,9 +972,17 @@ router.post(
     session.totalBreakMinutes = breakSlotMinutes;
     if (data.agreedRate != null) session.agreedRate = data.agreedRate;
 
-    const maxUpdate = { currentHours: nextHours };
-    if (data.endReadingKm != null) maxUpdate.currentKm = data.endReadingKm;
-    await Vehicle.findByIdAndUpdate(session.vehicleId, { $max: maxUpdate });
+    // ONLY update Vehicle.currentHours from REAL meter readings (OCR photo or manual entry) — NEVER overwrite real hour-meter with billed working hours!
+    const maxUpdate = {};
+    if (data.endReadingHours != null && Number(data.endReadingHours) > 0) {
+      maxUpdate.currentHours = Number(Number(data.endReadingHours).toFixed(1));
+    }
+    if (data.endReadingKm != null && Number(data.endReadingKm) > 0) {
+      maxUpdate.currentKm = Number(data.endReadingKm);
+    }
+    if (Object.keys(maxUpdate).length > 0) {
+      await Vehicle.findByIdAndUpdate(session.vehicleId, { $max: maxUpdate });
+    }
 
     let rentEntry = null;
     let newStatus = 'completed';
@@ -1245,7 +1259,7 @@ router.post(
         paymentMode: summary.paidMode || 'cash',
         collectedByDriverId:
           summary.paidMode === 'cash'
-            ? (req.user.role === 'driver' ? req.user.driverId : session.driverId)
+            ? (req.user.role === 'driver' ? req.user.driverId : (data.collectedByDriverId || null))
             : null,
         referenceNo: data.referenceNo || undefined,
         narration: narrationText,
@@ -1263,6 +1277,7 @@ router.post(
     if (data.agreedRate != null) session.agreedRate = data.agreedRate;
     session.isLowerRate = summary.totalDiscount > 0;
     session.discountAmount = summary.totalDiscount;
+    session.finalAmount = summary.finalAmount;
     session.status = 'billed';
     session.paymentStatus = data.paymentStatus;
     session.paidAmount = summary.effectivePaid;
@@ -1394,6 +1409,7 @@ router.patch(
       discountAmount: z.number().min(0).nullable().optional(),
       notes: z.string().nullable().optional(),
       mergeAllBreaksToWork: z.boolean().optional(),
+      removeBreakIndex: z.number().int().min(0).optional(),
       workSlots: z
         .array(
           z.object({
@@ -1418,7 +1434,32 @@ router.patch(
     }
     if (data.notes !== undefined) session.notes = data.notes || undefined;
 
-    if (data.mergeAllBreaksToWork && Array.isArray(session.workSlots) && session.workSlots.length > 0) {
+    if (data.removeBreakIndex != null && Array.isArray(session.workSlots) && data.removeBreakIndex < session.workSlots.length) {
+      // Remove ONLY the selected accidental break slot and merge adjacent work slots cleanly (keep all other real breaks intact!)
+      const rawSlots = session.workSlots.map((sl) => ({
+        type: sl.type === 'break' ? 'break' : 'work',
+        startTime: sl.startTime,
+        endTime: sl.endTime || undefined,
+      }));
+      if (rawSlots[data.removeBreakIndex]?.type === 'break') {
+        rawSlots[data.removeBreakIndex].type = 'work';
+      }
+      const merged = [];
+      for (const sl of rawSlots) {
+        const prev = merged[merged.length - 1];
+        if (prev && prev.type === 'work' && sl.type === 'work') {
+          prev.endTime = sl.endTime || prev.endTime;
+        } else {
+          merged.push({ ...sl });
+        }
+      }
+      session.workSlots = merged.map((sl) => {
+        const mins = sl.endTime
+          ? Math.max(0, Math.round((new Date(sl.endTime).getTime() - new Date(sl.startTime).getTime()) / 60000))
+          : 0;
+        return { ...sl, durationMinutes: mins };
+      });
+    } else if (data.mergeAllBreaksToWork && Array.isArray(session.workSlots) && session.workSlots.length > 0) {
       const firstStart = session.workSlots[0].startTime || session.startTime;
       const lastEnd = session.workSlots[session.workSlots.length - 1].endTime || session.endTime || null;
       const mins = lastEnd
@@ -1482,6 +1523,7 @@ router.patch(
     const finalAmt = Math.max(0, round2(rateBill - (data.discountAmount != null ? data.discountAmount : 0)));
     session.discountAmount = explicitDisc;
     session.isLowerRate = explicitDisc > 0;
+    session.finalAmount = finalAmt;
     await session.save();
 
     if (session.rentEntryId) {

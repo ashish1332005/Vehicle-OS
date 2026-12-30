@@ -324,6 +324,63 @@ router.get(
 
     const filtered = modeFilter === 'all' ? allEntries : allEntries.filter((x) => x.channel === modeFilter);
 
+    // Build All-Time Driver Cash Settlement Summary (Collected vs Handed Over vs Pending with Driver) + Party Due Total
+    const [activeDrivers, allCashDriverPayments, allHandoversAllTime, allDriverCashExps, allPartiesBal, allRentsBal, allPaysBal] =
+      await Promise.all([
+        Driver.find({ isActive: true }).select('name mobile').sort({ name: 1 }),
+        Payment.find({ collectedByDriverId: { $ne: null }, paymentMode: 'cash' }).select('collectedByDriverId amount date'),
+        CashHandover.find().select('driverId amount date receiverName verifiedByBiometric verificationMethod').sort({ date: -1, createdAt: -1 }),
+        Expense.find({ driverId: { $ne: null }, paymentMode: 'cash' }).select('driverId amount'),
+        Party.find().select('openingBalance'),
+        RentEntry.find().select('totalAmount'),
+        Payment.find().select('amount'),
+      ]);
+
+    const driverSettlements = activeDrivers.map((d) => {
+      const did = String(d._id);
+      const collected = Math.round(
+        allCashDriverPayments
+          .filter((p) => String(p.collectedByDriverId) === did)
+          .reduce((s, p) => s + Number(p.amount || 0), 0)
+      );
+      const cashExp = Math.round(
+        allDriverCashExps
+          .filter((e) => String(e.driverId) === did)
+          .reduce((s, e) => s + Number(e.amount || 0), 0)
+      );
+      const drvHandovers = allHandoversAllTime.filter((h) => String(h.driverId) === did);
+      const handedOver = Math.round(drvHandovers.reduce((s, h) => s + Number(h.amount || 0), 0));
+      const pendingToHandover = Math.round(collected - cashExp - handedOver);
+      return {
+        driverId: did,
+        driverName: d.name,
+        mobile: d.mobile || null,
+        totalCashCollected: collected,
+        totalCashExpenses: cashExp,
+        totalHandedOver: handedOver,
+        pendingToHandover,
+        recentHandovers: drvHandovers.slice(0, 10).map((h) => ({
+          id: String(h._id),
+          date: h.date,
+          amount: Math.round(Number(h.amount || 0)),
+          receiverName: h.receiverName,
+          verified: Boolean(h.verifiedByBiometric),
+        })),
+      };
+    });
+
+    const totalPendingFromDrivers = Math.round(
+      driverSettlements.reduce((s, d) => s + Math.max(0, d.pendingToHandover), 0)
+    );
+    const totalDueFromParties = Math.round(
+      Math.max(
+        0,
+        allPartiesBal.reduce((s, p) => s + Number(p.openingBalance || 0), 0) +
+          allRentsBal.reduce((s, r) => s + Number(r.totalAmount || 0), 0) -
+          allPaysBal.reduce((s, p) => s + Number(p.amount || 0), 0)
+      )
+    );
+
     res.json({
       success: true,
       from,
@@ -339,7 +396,10 @@ router.get(
         onlineBalance: openingOnline + onlineIn - onlineOut,
         totalIn: cashIn + onlineIn,
         totalOut: cashOut + onlineOut,
+        totalPendingFromDrivers,
+        totalDueFromParties,
       },
+      driverSettlements,
       count: filtered.length,
       entries: filtered,
     });

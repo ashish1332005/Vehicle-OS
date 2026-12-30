@@ -323,13 +323,15 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
         .where((t) => driverId == null || t.driverId == driverId)
         .toList();
     final dt = DateTime.parse('$_month-01');
+    final allCollected = ((_cashSummary['allTimeCashCollected'] ?? _cashSummary['totalCashCollected'] ?? 0) as num).toDouble();
+    final allHanded = ((_cashSummary['allTimeHandedOver'] ?? _cashSummary['totalHandedOver'] ?? 0) as num).toDouble();
     final cashInHand = ((_cashSummary['cashInHand'] as num?)?.toDouble() ?? 0);
 
     return DefaultTabController(
       length: 3,
       child: Column(
         children: [
-          // Month Switcher + Cash-in-Hand Strip
+          // Month Switcher + Ultra-Simple 3-Box Cash Strip (Zero Confusion!)
           Container(
             color: AppColors.darkNavy,
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
@@ -352,30 +354,77 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                     ),
                   ],
                 ),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: Colors.white10,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'कैश मिला: ₹${_fmt(_cashSummary['totalCashCollected'])} • जमा: ₹${_fmt(_cashSummary['totalHandedOver'])}',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        'हाथ में: ₹${_fmt(cashInHand)}',
-                        style: TextStyle(
-                          color: cashInHand > 0 ? AppColors.primary : AppColors.successLight,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w900,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white10,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          children: [
+                            const Text('💵 मिला कैश',
+                                style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w700)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('₹${_fmt(allCollected)}',
+                                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900)),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white10,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          children: [
+                            const Text('✅ मालिक को दिया',
+                                style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w700)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('₹${_fmt(allHanded)}',
+                                  style: const TextStyle(color: AppColors.successLight, fontSize: 14, fontWeight: FontWeight.w900)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: cashInHand > 0 ? AppColors.primary : Colors.white10,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          children: [
+                            Text('🖐️ मेरे पास',
+                                style: TextStyle(
+                                    color: cashInHand > 0 ? AppColors.darkNavy : Colors.white70,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('₹${_fmt(cashInHand)}',
+                                  style: TextStyle(
+                                      color: cashInHand > 0 ? AppColors.darkNavy : AppColors.successLight,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 const TabBar(
