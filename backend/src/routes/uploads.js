@@ -81,42 +81,60 @@ Rules:
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
 
-      // 1. Try 100% Free Groq Vision (Llama 4 Scout — zero billing card needed, super fast!)
+      // 1. Try 100% Free Groq Vision (qwen/qwen3.8-27b + dynamic model discovery fallback!)
       let groqErr = null;
       if (groqKey) {
+        const candidateModels = ['qwen/qwen3.8-27b'];
         try {
-          const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${groqKey}`,
-            },
-            body: JSON.stringify({
-              model: 'meta-llama/llama-4-scout-17b-16e-instruct',
-              temperature: 0.1,
-              max_tokens: 512,
-              messages: [
-                {
-                  role: 'user',
-                  content: [
-                    { type: 'text', text: prompt },
-                    { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
-                  ],
-                },
-              ],
-            }),
+          const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+            headers: { Authorization: `Bearer ${groqKey}` },
           });
-          if (groqResp.ok) {
-            const gJson = await groqResp.json();
-            const rawText = gJson?.choices?.[0]?.message?.content || '';
-            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-            const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
-            return res.json({ success: true, source: 'gemini_vision', provider: 'groq', data: parsed });
+          if (mRes.ok) {
+            const mJson = await mRes.json();
+            const liveIds = (mJson?.data || []).map((m) => m.id).filter(Boolean);
+            for (const id of liveIds) {
+              if (/(vision|qwen.*27b|qwen.*vl|llama-4|muse|multimodal)/i.test(id) && !candidateModels.includes(id)) {
+                candidateModels.push(id);
+              }
+            }
           }
-          const errTxt = await groqResp.text();
-          groqErr = `${groqResp.status}: ${errTxt.slice(0, 260)}`;
-        } catch (e) {
-          groqErr = e.message;
+        } catch (_) {}
+
+        for (const model of candidateModels) {
+          try {
+            const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${groqKey}`,
+              },
+              body: JSON.stringify({
+                model,
+                temperature: 0.1,
+                max_completion_tokens: 512,
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      { type: 'text', text: prompt },
+                      { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
+                    ],
+                  },
+                ],
+              }),
+            });
+            if (groqResp.ok) {
+              const gJson = await groqResp.json();
+              const rawText = gJson?.choices?.[0]?.message?.content || '';
+              const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+              const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
+              return res.json({ success: true, source: 'gemini_vision', provider: 'groq', model, data: parsed });
+            }
+            const errTxt = await groqResp.text();
+            groqErr = `${model} -> ${groqResp.status}: ${errTxt.slice(0, 220)}`;
+          } catch (e) {
+            groqErr = `${model} -> ${e.message}`;
+          }
         }
       }
 
