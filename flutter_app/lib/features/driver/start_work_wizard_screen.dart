@@ -38,6 +38,8 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
   int _step = 0; // 0, 1, 2
   late VehicleModel _selectedVehicle;
   String? _selectedPartyId;
+  String? _selectedVillageFilter;
+  bool _isWalkInCash = false;
   String _selectedMode = 'per_hour';
   String _workName = 'JCB खुदाई';
   final _custNameCtrl = TextEditingController();
@@ -68,6 +70,20 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
     final match = RegExp(r'(\d{4})\s*$').firstMatch(reg);
     if (match != null) return match.group(1)!;
     return v.name;
+  }
+
+  List<VehicleModel> _sortedVehicles(List<VehicleModel> list) {
+    final copy = List<VehicleModel>.from(list);
+    copy.sort((a, b) {
+      final la = _shortVehicleLabel(a);
+      final lb = _shortVehicleLabel(b);
+      if (la == '2011' && lb != '2011') return -1;
+      if (lb == '2011' && la != '2011') return 1;
+      if (la == '1410' && lb != '1410') return -1;
+      if (lb == '1410' && la != '1410') return 1;
+      return a.name.compareTo(b.name);
+    });
+    return copy;
   }
 
   @override
@@ -169,7 +185,8 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
       final res = await ApiClient.post('/timers/start', body: {
         'vehicleId': _selectedVehicle.id,
         'driverId': widget.driverId,
-        'partyId': _selectedPartyId,
+        'partyId': _isWalkInCash ? null : _selectedPartyId,
+        'isWalkInCash': _isWalkInCash,
         'billingMode': _selectedMode,
         'workName': _workName,
         if (startReading != null && startReading > 0) 'startReadingHours': startReading,
@@ -303,7 +320,7 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: data.vehicles.map((v) {
+                        children: _sortedVehicles(data.vehicles).map((v) {
                           final selected = _selectedVehicle.id == v.id;
                           final isBusy = data.runningTimers.any((t) => t.vehicleId == v.id);
                           return InkWell(
@@ -409,13 +426,130 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                     ),
                     const SizedBox(height: 16),
 
+                    // Giant 1-Tap Account Type Switch: Regular Party vs Walk-in Cash (Rokdi)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            selected: !_isWalkInCash,
+                            selectedColor: AppColors.primary,
+                            label: const Center(
+                              child: Text('👤 पक्का खाता',
+                                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy)),
+                            ),
+                            onSelected: (_) => setState(() => _isWalkInCash = false),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            selected: _isWalkInCash,
+                            selectedColor: AppColors.darkNavy,
+                            label: Center(
+                              child: Text('💵 रोकड़ी (नकद)',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                      color: _isWalkInCash ? AppColors.primary : AppColors.darkNavy)),
+                            ),
+                            onSelected: (_) => setState(() {
+                              _isWalkInCash = true;
+                              _selectedPartyId = null;
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 1. VILLAGE-FIRST DROPDOWN + VOICE (Zero typing for drivers!)
+                    Builder(builder: (_) {
+                      final villages = data.parties
+                          .map((p) => (p.village ?? '').trim())
+                          .where((v) => v.isNotEmpty)
+                          .toSet()
+                          .toList()
+                        ..sort();
+                      final villageParties = _selectedVillageFilter == null
+                          ? data.parties.where((p) => !p.isWalkIn).toList()
+                          : data.parties
+                              .where((p) => !p.isWalkIn && (p.village ?? '').trim() == _selectedVillageFilter)
+                              .toList();
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (villages.isNotEmpty) ...[
+                            DropdownButtonFormField<String?>(
+                              value: _selectedVillageFilter,
+                              decoration: const InputDecoration(
+                                labelText: '1. पहले गाँव चुनें (Dropdown)',
+                                prefixIcon: Icon(Icons.location_city_outlined),
+                              ),
+                              items: [
+                                const DropdownMenuItem(value: null, child: Text('सभी गाँव / नया गाँव लिखें')),
+                                ...villages.map((v) => DropdownMenuItem(value: v, child: Text(v))),
+                              ],
+                              onChanged: (v) {
+                                setState(() {
+                                  _selectedVillageFilter = v;
+                                  _selectedPartyId = null;
+                                  if (v != null) _custVillageCtrl.text = v;
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          VoiceSearchField(
+                            controller: _custVillageCtrl,
+                            language: lang,
+                            hintText: 'या नया गाँव बोलें / लिखें...',
+                            onChanged: (_) {},
+                          ),
+                          const SizedBox(height: 10),
+                          if (!_isWalkInCash && villageParties.isNotEmpty) ...[
+                            DropdownButtonFormField<String?>(
+                              value: villageParties.any((p) => p.id == _selectedPartyId) ? _selectedPartyId : null,
+                              decoration: const InputDecoration(
+                                labelText: '2. पुराना ग्राहक चुनें (Dropdown)',
+                                prefixIcon: Icon(Icons.people_outline),
+                              ),
+                              items: [
+                                const DropdownMenuItem(value: null, child: Text('-- नया ग्राहक जोड़ें --')),
+                                ...villageParties.map((p) => DropdownMenuItem(
+                                      value: p.id,
+                                      child: Text(p.displayLabel, overflow: TextOverflow.ellipsis),
+                                    )),
+                              ],
+                              onChanged: (v) {
+                                setState(() {
+                                  _selectedPartyId = v;
+                                  if (v != null) {
+                                    final picked = villageParties.firstWhere((p) => p.id == v);
+                                    _custNameCtrl.text = picked.name;
+                                    if (picked.mobile != null && picked.mobile!.isNotEmpty) {
+                                      _custMobileCtrl.text = picked.mobile!;
+                                    }
+                                    if (picked.village != null && picked.village!.isNotEmpty) {
+                                      _custVillageCtrl.text = picked.village!;
+                                    }
+                                  }
+                                });
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                        ],
+                      );
+                    }),
+
                     VoiceSearchField(
                       controller: _custNameCtrl,
                       language: lang,
-                      hintText: 'ग्राहक का नाम बोलें या लिखें...',
+                      hintText: _isWalkInCash ? 'रोकड़ी ग्राहक का नाम बोलें...' : 'या नए ग्राहक का नाम बोलें...',
                       onChanged: (_) {},
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
 
                     TextField(
                       controller: _custMobileCtrl,
@@ -426,24 +560,6 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                         prefixIcon: Icon(Icons.phone_outlined),
                       ),
                     ),
-                    if (data.parties.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String?>(
-                        value: _selectedPartyId,
-                        decoration: const InputDecoration(
-                          labelText: 'या पुरानी पार्टी चुनें (optional)',
-                          prefixIcon: Icon(Icons.people_outline),
-                        ),
-                        items: [
-                          const DropdownMenuItem(value: null, child: Text('-- नई / सामान्य --')),
-                          ...data.parties.map((p) => DropdownMenuItem(
-                                value: p.id,
-                                child: Text(p.displayLabel, overflow: TextOverflow.ellipsis),
-                              )),
-                        ],
-                        onChanged: (v) => setState(() => _selectedPartyId = v),
-                      ),
-                    ],
                   ] else if (_step == 1) ...[
                     const Text('2. काम का प्रकार और गाँव',
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),

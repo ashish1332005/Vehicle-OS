@@ -167,6 +167,15 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                             if (ocr.litres != null && litresCtrl.text.trim().isEmpty) {
                               litresCtrl.text = ocr.litres!.toString();
                             }
+                            if (ocr.billNo?.isNotEmpty == true && billCtrl.text.trim().isEmpty) {
+                              billCtrl.text = ocr.billNo!;
+                            }
+                            if (ocr.vehicleHint?.isNotEmpty == true) {
+                              final vh = ocr.vehicleHint!.toLowerCase();
+                              final m = data.vehicles.where((v) =>
+                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+                              if (m.isNotEmpty) vehId = m.first.id;
+                            }
                             if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
                               itemCtrl.text = ocr.itemsSummary!;
                             }
@@ -195,6 +204,15 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                             }
                             if (ocr.litres != null && litresCtrl.text.trim().isEmpty) {
                               litresCtrl.text = ocr.litres!.toString();
+                            }
+                            if (ocr.billNo?.isNotEmpty == true && billCtrl.text.trim().isEmpty) {
+                              billCtrl.text = ocr.billNo!;
+                            }
+                            if (ocr.vehicleHint?.isNotEmpty == true) {
+                              final vh = ocr.vehicleHint!.toLowerCase();
+                              final m = data.vehicles.where((v) =>
+                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+                              if (m.isNotEmpty) vehId = m.first.id;
                             }
                             if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
                               itemCtrl.text = ocr.itemsSummary!;

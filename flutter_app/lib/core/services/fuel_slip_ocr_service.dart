@@ -4,6 +4,7 @@ import 'api_client.dart';
 
 class FuelSlipOcrResult {
   final String? shopOrPumpName;
+  final String? vehicleHint;
   final double? amount;
   final double? litres;
   final double? rate;
@@ -15,6 +16,7 @@ class FuelSlipOcrResult {
 
   const FuelSlipOcrResult({
     this.shopOrPumpName,
+    this.vehicleHint,
     this.amount,
     this.litres,
     this.rate,
@@ -88,6 +90,7 @@ class FuelSlipOcrService {
         final d = Map<String, dynamic>.from(res['data'] as Map);
         final parsed = FuelSlipOcrResult(
           shopOrPumpName: d['shopOrPumpName']?.toString().trim(),
+          vehicleHint: d['vehicleHint']?.toString().trim(),
           amount: (d['amount'] as num?)?.toDouble(),
           litres: (d['litres'] as num?)?.toDouble(),
           rate: (d['rate'] as num?)?.toDouble(),

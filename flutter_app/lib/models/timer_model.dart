@@ -33,6 +33,7 @@ class TimerModel {
   final String paymentStatus;
   final double paidAmount;
   final String? paidMode;
+  final String? paidDate;
   final String status; // running, paused, completed, billed, cancelled
   final String? location;
   final double? startLat;
@@ -77,6 +78,7 @@ class TimerModel {
     this.paymentStatus = 'unpaid',
     this.paidAmount = 0,
     this.paidMode,
+    this.paidDate,
     required this.status,
     this.location,
     this.startLat,
@@ -205,6 +207,7 @@ class TimerModel {
       paymentStatus: json['paymentStatus']?.toString() ?? 'unpaid',
       paidAmount: (json['paidAmount'] as num?)?.toDouble() ?? 0,
       paidMode: json['paidMode']?.toString(),
+      paidDate: json['paidDate']?.toString(),
       status: json['status']?.toString() ?? 'running',
       location: json['location']?.toString(),
       startLat: (json['startLat'] as num?)?.toDouble(),

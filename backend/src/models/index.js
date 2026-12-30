@@ -85,6 +85,7 @@ const partySchema = new Schema(
     openingBalance: { type: Number, default: 0 },
     followUpDate: String,
     followUpNote: String,
+    isWalkIn: { type: Boolean, default: false, index: true },
     notes: String,
   },
   { timestamps: true }
@@ -293,6 +294,8 @@ const timerSessionSchema = new Schema(
     },
     paidAmount: { type: Number, default: 0 },
     paidMode: { type: String, enum: ['cash', 'upi', 'bank', null], default: null },
+    paidDate: String,
+    isWalkInCash: { type: Boolean, default: false },
     settledAt: String,
     rentEntryId: { type: Schema.Types.ObjectId, ref: 'RentEntry', default: null },
     startLat: Number,

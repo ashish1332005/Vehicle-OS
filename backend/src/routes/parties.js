@@ -23,6 +23,7 @@ const partySchema = z.object({
   openingBalance: z.number().default(0),
   followUpDate: z.string().nullable().optional(),
   followUpNote: z.string().nullable().optional(),
+  isWalkIn: z.boolean().optional(),
   notes: z.string().nullable().optional(),
 });
 
@@ -198,9 +199,39 @@ router.get(
       return { ...item, runningBalance };
     });
 
+    // Fetch unpaid/due/partial TimerSessions for this party (oldest first) for Receipt Voucher checklist!
+    const dueTimerDocs = await TimerSession.find({
+      partyId: party._id,
+      status: { $in: ['completed', 'billed'] },
+      paymentStatus: { $in: ['unpaid', 'due', 'partial'] },
+    })
+      .select('-locationHistory')
+      .populate('vehicleId', 'name')
+      .populate('driverId', 'name')
+      .sort({ startTime: 1 });
+
+    const dueTimers = dueTimerDocs.map((doc) => {
+      const t = doc.toJSON();
+      const mins = t.totalWorkMinutes || t.durationMinutes || 0;
+      const r = Number(t.rate || 0);
+      const total = t.billingMode === 'per_trip' ? Math.round((t.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const paid = Math.round(Number(t.paidAmount || 0));
+      return {
+        id: t.id,
+        billCode: t.billCode || (t.serialNo ? `#${t.serialNo}` : ''),
+        date: String(t.startTime || '').slice(0, 10),
+        vehicleName: t.vehicleId?.name || 'JCB',
+        driverName: t.driverId?.name || '',
+        totalAmount: total,
+        paidAmount: paid,
+        dueAmount: Math.max(0, total - paid),
+      };
+    });
+
     res.json({
       success: true,
       party: await computePartyTotals(party),
+      dueTimers,
       timeline: enrichedTimeline.reverse(),
     });
   })
@@ -434,24 +465,28 @@ router.post(
       createdBy: req.user.id,
     });
 
-    // Mark linked due TimerSessions as PAID (Red -> Green)!
+    // Smart Auto-Split across linked due TimerSessions (oldest first — handles Partial + Full payments!)
     if (Array.isArray(data.linkedTimerIds) && data.linkedTimerIds.length > 0) {
       const targetStatus = data.paymentMode === 'cash' ? 'paid_cash' : 'paid_online';
-      for (const tid of data.linkedTimerIds) {
-        const ts = await TimerSession.findById(tid);
-        if (!ts) continue;
+      const linkedDocs = await TimerSession.find({ _id: { $in: data.linkedTimerIds } }).sort({ startTime: 1 });
+      let remaining = Number(data.amount || 0);
+      for (const ts of linkedDocs) {
+        if (remaining <= 0) break;
         const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;
         const rate = Number(ts.rate || 0);
         const totalBill = ts.billingMode === 'per_trip'
           ? Math.round((ts.tripsCount || 1) * rate)
           : Math.round((mins * rate) / 60);
         const prevPaid = Number(ts.paidAmount || 0);
-        const newPaid = Math.min(totalBill > 0 ? totalBill : prevPaid + data.amount, prevPaid + data.amount);
-        ts.paidAmount = newPaid;
+        const need = totalBill > 0 ? Math.max(0, totalBill - prevPaid) : remaining;
+        const apply = Math.min(remaining, need > 0 ? need : remaining);
+        ts.paidAmount = Math.round(prevPaid + apply);
         ts.paidMode = data.paymentMode;
-        ts.paymentStatus = totalBill > 0 && newPaid < totalBill ? 'partial' : targetStatus;
+        ts.paidDate = data.date;
+        ts.paymentStatus = totalBill > 0 && ts.paidAmount < totalBill ? 'partial' : targetStatus;
         ts.settledAt = new Date().toISOString();
         await ts.save();
+        remaining = Math.max(0, remaining - apply);
       }
     }
 

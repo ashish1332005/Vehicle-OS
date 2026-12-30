@@ -547,6 +547,216 @@ export function streamReceiptVoucherPdf(res, { businessName, receipt, party, col
   doc.end();
 }
 
+/**
+ * Draws one JCB Bill Slip inside an arbitrary bounding box (boxX, boxY, boxW, boxH)
+ * so we can pack 2 bills per A4 (2up / 2copy) or 4 bills per A4 (4up 2x2) with ZERO wasted paper!
+ */
+function drawJcbSlipInBox(doc, fonts, { businessName, timer, copyTag, x, y, w, h, compact = false }) {
+  const fmtIstTime = (iso) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    const hh = ist.getUTCHours();
+    const mm = String(ist.getUTCMinutes()).padStart(2, '0');
+    const ampm = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${String(h12).padStart(2, '0')}:${mm} ${ampm}`;
+  };
+  const fmtIstDate = (iso) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+    const ist = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    return `${String(ist.getUTCDate()).padStart(2, '0')}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${ist.getUTCFullYear()}`;
+  };
+  const fmtHHMM = (mins) => {
+    const m = Math.max(0, Math.round(Number(mins || 0)));
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  };
+
+  doc.lineWidth(1).rect(x, y, w, h).stroke('#111827');
+  const pad = compact ? 7 : 10;
+  const x0 = x + pad;
+  const iw = w - pad * 2;
+  let cy = y + (compact ? 6 : 8);
+
+  const fsTitle = compact ? 10 : 12.5;
+  const fsSub = compact ? 7 : 8.5;
+  const fsBody = compact ? 7.2 : 8.5;
+  const rowH = compact ? 12.5 : 15;
+
+  const serial = timer.billCode || timer.serialNo || String(timer.id || '').slice(-4);
+  const vehLabel = `${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`;
+  doc.fillColor('#111827').font(fonts.bold).fontSize(fsTitle).text(vehLabel, x0, cy, { width: iw, align: 'center' });
+  cy += fsTitle + 2;
+  doc.font(fonts.regular).fontSize(fsSub).text(`${businessName || ''}${copyTag ? ` • ${copyTag}` : ''}`, x0, cy, { width: iw, align: 'center' });
+  cy += fsSub + 3;
+
+  doc.font(fonts.bold).fontSize(fsBody).fillColor('#111827').text('क्रमांक: ', x0, cy, { continued: true });
+  doc.fillColor('#DC2626').text(String(serial));
+  doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + iw - 95, cy, { width: 95, align: 'right' });
+  cy += fsBody + 4;
+  doc.moveTo(x0, cy).lineTo(x0 + iw, cy).lineWidth(0.5).stroke('#111827');
+  cy += 3;
+
+  const custName = timer.customerName || timer.partyName || '-';
+  const village = timer.customerVillage || timer.partyVillage || '-';
+  const mobile = timer.customerMobile || timer.partyMobile || '-';
+  const workName = timer.workName || (timer.billingMode === 'per_trip' ? 'फेरा / ट्रिप' : 'JCB कार्य');
+  const reading = `${timer.startReadingHours ?? '-'} -> ${timer.endReadingHours ?? '-'}`;
+
+  doc.font(fonts.bold).fontSize(fsBody).text('नाम: ', x0, cy, { continued: true });
+  doc.font(fonts.regular).text(`${custName}${village !== '-' ? ` (${village})` : ''}`, { width: iw });
+  cy += fsBody + 4;
+  doc.font(fonts.bold).text('कार्य: ', x0, cy, { continued: true });
+  doc.font(fonts.regular).text(`${workName}  •  मो: ${mobile}`, { width: iw });
+  cy += fsBody + 4;
+  doc.font(fonts.bold).text('रिडिंग: ', x0, cy, { continued: true });
+  doc.font(fonts.regular).text(reading, { width: iw });
+  cy += fsBody + 5;
+
+  const cols = [iw * 0.27, iw * 0.27, iw * 0.20, iw * 0.26];
+  const headers = ['चालू', 'बन्द', 'कुल', 'विवरण'];
+  doc.rect(x0, cy, iw, rowH).fillAndStroke('#F3F4F6', '#111827');
+  let cx = x0;
+  headers.forEach((hdr, i) => {
+    doc.fillColor('#111827').font(fonts.bold).fontSize(fsBody - 0.5).text(hdr, cx + 2, cy + 3, { width: cols[i] - 4, align: 'center' });
+    cx += cols[i];
+  });
+  cy += rowH;
+
+  const rawSlots = Array.isArray(timer.workSlots) && timer.workSlots.length > 0
+    ? timer.workSlots
+    : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
+  const maxRows = compact ? 5 : 7;
+  const slots = rawSlots.slice(0, maxRows);
+
+  for (const sl of slots) {
+    doc.rect(x0, cy, iw, rowH).stroke('#111827');
+    let rx = x0;
+    const vals = [
+      fmtIstTime(sl.startTime),
+      sl.endTime ? fmtIstTime(sl.endTime) : 'चालू',
+      fmtHHMM(sl.durationMinutes),
+      sl.type === 'break' ? 'ब्रेक' : 'काम',
+    ];
+    vals.forEach((val, idx) => {
+      if (idx > 0) doc.moveTo(rx, cy).lineTo(rx, cy + rowH).stroke('#111827');
+      doc.fillColor(sl.type === 'break' ? '#B45309' : '#111827')
+        .font(fonts.regular)
+        .fontSize(fsBody - 0.7)
+        .text(val, rx + 1, cy + 3, { width: cols[idx] - 2, align: 'center' });
+      rx += cols[idx];
+    });
+    cy += rowH;
+  }
+
+  const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
+  const rate = Number(timer.rate || 0);
+  const billed = timer.billingMode === 'per_trip'
+    ? round2((timer.tripsCount || 1) * rate)
+    : round2((workMins * rate) / 60);
+
+  doc.rect(x0, cy, iw, rowH + 2).fillAndStroke('#F3F4F6', '#111827');
+  doc.fillColor('#111827').font(fonts.bold).fontSize(fsBody).text('कुल काम', x0 + 3, cy + 3.5, { width: cols[0] + cols[1] - 6, align: 'right' });
+  doc.text(timer.billingMode === 'per_trip' ? `${timer.tripsCount || 1} फेरे` : fmtHHMM(workMins), x0 + cols[0] + cols[1] + 2, cy + 3.5, { width: cols[2] - 4, align: 'center' });
+  doc.text(`₹${billed.toFixed(0)}`, x0 + cols[0] + cols[1] + cols[2] + 2, cy + 3.5, { width: cols[3] - 4, align: 'center' });
+  cy += rowH + 6;
+
+  const disc = Number(timer.discountAmount || 0);
+  const isPaid = timer.paymentStatus === 'paid_cash' || timer.paymentStatus === 'paid_online';
+  const payText = isPaid
+    ? `भुगतान: जमा ✓${timer.paidDate ? ` (${timer.paidDate})` : ''}`
+    : timer.paymentStatus === 'partial'
+      ? `भुगतान: आंशिक (₹${Math.round(Number(timer.paidAmount || 0))} मिला)`
+      : 'भुगतान: उधार / बाकी (DUE)';
+  doc.font(fonts.regular).fontSize(fsBody - 0.5).fillColor('#111827')
+    .text(`रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'}${disc > 0 ? ` • छूट: ₹${disc.toFixed(0)}` : ''}`, x0, cy, { width: iw });
+  cy += fsBody + 3;
+  doc.font(fonts.bold).fontSize(fsBody - 0.3).fillColor(isPaid ? '#15803D' : '#DC2626')
+    .text(payText, x0, cy, { width: iw });
+
+  const sigY = y + h - (compact ? 16 : 20);
+  doc.font(fonts.bold).fontSize(fsBody - 0.7).fillColor('#111827');
+  doc.text(`ड्राईवर (${timer.driverName || ''})`, x0, sigY, { width: iw / 2 });
+  doc.text('पार्टी हस्ताक्षर', x0 + iw / 2, sigY, { width: iw / 2, align: 'right' });
+}
+
+/**
+ * Smart A4 Multi-Bill Print PDF (Zero Paper Waste!):
+ * - layout = '2up'   -> 2 bills per A4 page (Top + Bottom with dashed scissor cut line)
+ * - layout = '4up'   -> 4 bills per A4 page (2x2 grid with dashed cut lines)
+ * - layout = '2copy' -> 1 bill printed TWICE on 1 A4 (Top: ग्राहक कॉपी, Bottom: ऑफिस कॉपी)
+ */
+export function streamMultiJcbBillPdf(res, { businessName, timers = [], layout = '2up' }) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="jcb-bills-${layout}.pdf"`);
+
+  const doc = new PDFDocument({ margin: 18, size: 'A4' });
+  doc.pipe(res);
+  const fonts = registerFonts(doc);
+
+  const pw = doc.page.width; // 595.28
+  const ph = doc.page.height; // 841.89
+  const m = 18;
+
+  if (layout === '2copy' && timers.length > 0) {
+    const t = timers[0];
+    const halfH = (ph - m * 2 - 20) / 2;
+    drawJcbSlipInBox(doc, fonts, { businessName, timer: t, copyTag: 'ग्राहक कॉपी', x: m, y: m, w: pw - m * 2, h: halfH });
+    doc.save().dash(5, { space: 4 }).moveTo(m, m + halfH + 10).lineTo(pw - m, m + halfH + 10).stroke('#9CA3AF').undash().restore();
+    drawJcbSlipInBox(doc, fonts, { businessName, timer: t, copyTag: 'ऑफिस कॉपी', x: m, y: m + halfH + 20, w: pw - m * 2, h: halfH });
+    doc.end();
+    return;
+  }
+
+  if (layout === '4up') {
+    const cellW = (pw - m * 2 - 14) / 2;
+    const cellH = (ph - m * 2 - 14) / 2;
+    for (let i = 0; i < timers.length; i += 4) {
+      if (i > 0) doc.addPage({ margin: 18, size: 'A4' });
+      const slice = timers.slice(i, i + 4);
+      // Cut guides
+      doc.save().dash(4, { space: 4 })
+        .moveTo(m + cellW + 7, m).lineTo(m + cellW + 7, ph - m)
+        .moveTo(m, m + cellH + 7).lineTo(pw - m, m + cellH + 7)
+        .stroke('#9CA3AF').undash().restore();
+      const coords = [
+        [m, m],
+        [m + cellW + 14, m],
+        [m, m + cellH + 14],
+        [m + cellW + 14, m + cellH + 14],
+      ];
+      slice.forEach((t, idx) => {
+        drawJcbSlipInBox(doc, fonts, {
+          businessName,
+          timer: t,
+          x: coords[idx][0],
+          y: coords[idx][1],
+          w: cellW,
+          h: cellH,
+          compact: true,
+        });
+      });
+    }
+    doc.end();
+    return;
+  }
+
+  // Default: '2up' (2 bills per A4 page, top + bottom with scissor cut line)
+  const halfH = (ph - m * 2 - 20) / 2;
+  for (let i = 0; i < timers.length; i += 2) {
+    if (i > 0) doc.addPage({ margin: 18, size: 'A4' });
+    drawJcbSlipInBox(doc, fonts, { businessName, timer: timers[i], x: m, y: m, w: pw - m * 2, h: halfH });
+    if (timers[i + 1]) {
+      doc.save().dash(5, { space: 4 }).moveTo(m, m + halfH + 10).lineTo(pw - m, m + halfH + 10).stroke('#9CA3AF').undash().restore();
+      drawJcbSlipInBox(doc, fonts, { businessName, timer: timers[i + 1], x: m, y: m + halfH + 20, w: pw - m * 2, h: halfH });
+    }
+  }
+  doc.end();
+}
+
 export function streamSupplierStatementPdf(res, data) {
   const { businessName, supplier, summary, timeline, from, to } = data;
   const periodLabel = from || to ? ` • अवधि: ${from || 'शुरू'} से ${to || 'आज'}` : '';

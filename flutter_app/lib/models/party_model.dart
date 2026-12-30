@@ -10,6 +10,7 @@ class PartyModel {
   final double totalWork;
   final double totalPaid;
   final double dueAmount;
+  final bool isWalkIn;
   final String displayLabel;
 
   PartyModel({
@@ -24,6 +25,7 @@ class PartyModel {
     this.totalWork = 0,
     this.totalPaid = 0,
     this.dueAmount = 0,
+    this.isWalkIn = false,
     required this.displayLabel,
   });
 
@@ -44,6 +46,7 @@ class PartyModel {
       totalWork: (json['totalWork'] as num?)?.toDouble() ?? 0,
       totalPaid: (json['totalPaid'] as num?)?.toDouble() ?? 0,
       dueAmount: (json['dueAmount'] as num?)?.toDouble() ?? 0,
+      isWalkIn: json['isWalkIn'] == true,
       displayLabel: json['displayLabel']?.toString() ??
           '$name${father != null && father.isNotEmpty ? ' S/O $father' : ''}${caste != null && caste.isNotEmpty ? ' [$caste]' : ''}${village != null && village.isNotEmpty ? ' ($village)' : ''}',
     );

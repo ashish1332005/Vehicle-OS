@@ -263,20 +263,82 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     return v.name;
   }
 
+  List<VehicleModel> _sortedVehicles(List<VehicleModel> list) {
+    final copy = List<VehicleModel>.from(list);
+    copy.sort((a, b) {
+      final la = _shortVehicleLabel(a);
+      final lb = _shortVehicleLabel(b);
+      if (la == '2011' && lb != '2011') return -1;
+      if (lb == '2011' && la != '2011') return 1;
+      if (la == '1410' && lb != '1410') return -1;
+      if (lb == '1410' && la != '1410') return 1;
+      return a.name.compareTo(b.name);
+    });
+    return copy;
+  }
+
+  Future<bool> _confirmPocketAction({
+    required String title,
+    required String voicePrompt,
+    required String confirmText,
+    required Color confirmColor,
+  }) async {
+    final lang = context.read<AuthProvider>().language;
+    VoiceService.speak(voicePrompt, language: lang);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+        content: const Text(
+          'जेब में गलती से बटन दबने से बचाने के लिए कृपया कन्फ़र्म करें।',
+          style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('❌ नहीं', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: confirmColor,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 52),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text('✅ $confirmText', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   VehicleModel? _resolveAssignedVehicle(AppDataProvider data, String? driverId) {
-    if (data.vehicles.isEmpty) return null;
+    final ordered = _sortedVehicles(data.vehicles);
+    if (ordered.isEmpty) return null;
     if (_selectedVehicleId != null) {
-      final sel = data.vehicles.where((v) => v.id == _selectedVehicleId);
+      final sel = ordered.where((v) => v.id == _selectedVehicleId);
       if (sel.isNotEmpty) return sel.first;
     }
     if (driverId != null && driverId.isNotEmpty) {
       final dMatches = data.drivers.where((d) => d.id == driverId);
       if (dMatches.isNotEmpty && dMatches.first.assignedVehicleId != null) {
-        final vMatches = data.vehicles.where((v) => v.id == dMatches.first.assignedVehicleId);
+        final vMatches = ordered.where((v) => v.id == dMatches.first.assignedVehicleId);
         if (vMatches.isNotEmpty) return vMatches.first;
       }
     }
-    return data.vehicles.first;
+    return ordered.first;
   }
 
   Future<void> _speakHelp(TimerModel? active) async {
@@ -623,12 +685,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             const SizedBox(height: 10),
           ],
 
-          // 1-Tap Vehicle Switcher Bar (Always visible when idle so driver can switch 1410 / 2011 in 1 tap!)
+          // 1-Tap Vehicle Switcher Bar (2011 FIRST, then 1410 — always visible when idle!)
           if (!isActive && data.vehicles.isNotEmpty) ...[
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: data.vehicles.map((v) {
+                children: _sortedVehicles(data.vehicles).map((v) {
                   final sel = assignedVehicle?.id == v.id;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -935,7 +997,21 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                         isPaused ? 'फिर शुरू' : 'ब्रेक लें',
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                       ),
-                      onPressed: _busy ? null : () => isPaused ? _handleResume(activeTimer) : _handlePause(activeTimer),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              if (isPaused) {
+                                _handleResume(activeTimer);
+                              } else {
+                                final ok = await _confirmPocketAction(
+                                  title: 'ब्रेक लेना है?',
+                                  voicePrompt: 'क्या आप ब्रेक लेना चाहते हैं?',
+                                  confirmText: 'हाँ, ब्रेक',
+                                  confirmColor: AppColors.warning,
+                                );
+                                if (ok) _handlePause(activeTimer);
+                              }
+                            },
                     ),
                   ),
                 ),
@@ -954,7 +1030,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                         'काम बंद & बिल',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
                       ),
-                      onPressed: _busy ? null : () => _handleStop(activeTimer),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final ok = await _confirmPocketAction(
+                                title: 'काम बंद करके बिल बनाएं?',
+                                voicePrompt: 'क्या आप काम बंद करके बिल बनाना चाहते हैं?',
+                                confirmText: 'हाँ, बंद करें',
+                                confirmColor: AppColors.danger,
+                              );
+                              if (ok) _handleStop(activeTimer);
+                            },
                     ),
                   ),
                 ),

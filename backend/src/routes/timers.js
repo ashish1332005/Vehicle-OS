@@ -15,7 +15,7 @@ import {
   round2,
   todayStr,
 } from '../utils/helpers.js';
-import { streamJcbBillPdf } from '../utils/pdfGenerator.js';
+import { streamJcbBillPdf, streamMultiJcbBillPdf } from '../utils/pdfGenerator.js';
 
 const router = Router();
 
@@ -535,6 +535,7 @@ router.post(
       agreedRate: z.number().min(0).nullable().optional(),
       startLat: z.number().nullable().optional(),
       startLng: z.number().nullable().optional(),
+      isWalkInCash: z.boolean().optional().default(false),
       notes: z.string().nullable().optional(),
     });
     const data = schema.parse(req.body);
@@ -567,12 +568,15 @@ router.post(
     const { billYear, serialNo: nextSerial, billCode } = await allocateBillNumberForYear(startTime);
 
     // Auto-create/link Party immediately when driver enters a customer name/mobile!
-    const resolvedPartyId = await resolveOrCreateParty({
+    let resolvedPartyId = await resolveOrCreateParty({
       partyId: data.partyId || null,
       customerName: data.customerName,
       customerMobile: data.customerMobile,
       customerVillage: data.customerVillage,
     });
+    if (data.isWalkInCash && resolvedPartyId && !data.partyId) {
+      await Party.findByIdAndUpdate(resolvedPartyId, { isWalkIn: true });
+    }
 
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
@@ -605,6 +609,7 @@ router.post(
         data.startLat != null && data.startLng != null
           ? [{ lat: data.startLat, lng: data.startLng, ts: startTime }]
           : [],
+      isWalkInCash: data.isWalkInCash === true,
       notes: data.notes || undefined,
     });
 
@@ -1210,6 +1215,9 @@ router.post(
     session.paymentStatus = data.paymentStatus;
     session.paidAmount = summary.effectivePaid;
     session.paidMode = summary.paidMode;
+    if (summary.effectivePaid > 0) {
+      session.paidDate = data.notes && /^\d{4}-\d{2}-\d{2}$/.test(data.notes) ? data.notes : todayStr();
+    }
     session.settledAt = new Date().toISOString();
     if (data.notes) session.notes = data.notes;
     await session.save();
@@ -1275,6 +1283,165 @@ router.post(
       whatsappMessage,
       whatsappUrl,
     });
+  })
+);
+
+// GET /api/timers/batch-bill-pdf?ids=id1,id2&layout=2up|4up|2copy
+router.get(
+  '/batch-bill-pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const rawIds = String(req.query.ids || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => mongoose.Types.ObjectId.isValid(s));
+    if (rawIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'At least one valid timer id required' });
+    }
+    const layout = ['2up', '4up', '2copy'].includes(String(req.query.layout))
+      ? String(req.query.layout)
+      : '2up';
+    const [docs, bizDoc] = await Promise.all([
+      TimerSession.find({ _id: { $in: rawIds } })
+        .select('-locationHistory')
+        .populate('vehicleId', 'name registrationNo')
+        .populate('driverId', 'name mobile')
+        .populate('partyId', 'name village mobile'),
+      Setting.findOne({ key: 'business_name' }),
+    ]);
+    const mapById = new Map(docs.map((d) => [String(d._id), formatTimer(d)]));
+    const ordered = rawIds.map((id) => mapById.get(id)).filter(Boolean);
+    streamMultiJcbBillPdf(res, {
+      businessName: bizDoc?.value || 'Shree Ganesh Earthmovers',
+      timers: ordered,
+      layout,
+    });
+  })
+);
+
+// PATCH /api/timers/:id/edit-bill - Admin Pre-Print Direct Edit (Timing slots, merge accidental breaks, rate, discount, customer details)
+router.patch(
+  '/:id/edit-bill',
+  authenticate,
+  authorize('owner', 'manager', 'operator'),
+  asyncHandler(async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Invalid timer id' });
+    }
+    const session = await TimerSession.findById(req.params.id).populate('vehicleId');
+    if (!session) return res.status(404).json({ success: false, error: 'Timer session not found' });
+
+    const schema = z.object({
+      customerName: z.string().nullable().optional(),
+      customerVillage: z.string().nullable().optional(),
+      customerMobile: z.string().nullable().optional(),
+      workName: z.string().nullable().optional(),
+      startReadingHours: z.number().min(0).nullable().optional(),
+      endReadingHours: z.number().min(0).nullable().optional(),
+      rate: z.number().min(0).nullable().optional(),
+      discountAmount: z.number().min(0).nullable().optional(),
+      notes: z.string().nullable().optional(),
+      mergeAllBreaksToWork: z.boolean().optional(),
+      workSlots: z
+        .array(
+          z.object({
+            type: z.enum(['work', 'break']),
+            startTime: z.string(),
+            endTime: z.string().nullable().optional(),
+          })
+        )
+        .optional(),
+    });
+    const data = schema.parse(req.body);
+
+    if (data.customerName !== undefined) session.customerName = data.customerName || undefined;
+    if (data.customerVillage !== undefined) session.customerVillage = data.customerVillage || undefined;
+    if (data.customerMobile !== undefined) session.customerMobile = data.customerMobile || undefined;
+    if (data.workName !== undefined) session.workName = data.workName || undefined;
+    if (data.startReadingHours !== undefined) session.startReadingHours = data.startReadingHours ?? undefined;
+    if (data.endReadingHours !== undefined) session.endReadingHours = data.endReadingHours ?? undefined;
+    if (data.notes !== undefined) session.notes = data.notes || undefined;
+
+    if (data.mergeAllBreaksToWork && Array.isArray(session.workSlots) && session.workSlots.length > 0) {
+      const firstStart = session.workSlots[0].startTime || session.startTime;
+      const lastEnd = session.workSlots[session.workSlots.length - 1].endTime || session.endTime || null;
+      const mins = lastEnd
+        ? Math.max(0, Math.round((new Date(lastEnd).getTime() - new Date(firstStart).getTime()) / 60000))
+        : 0;
+      session.workSlots = [{ type: 'work', startTime: firstStart, endTime: lastEnd || undefined, durationMinutes: mins }];
+      if (session.status === 'paused') session.status = 'running';
+    } else if (Array.isArray(data.workSlots) && data.workSlots.length > 0) {
+      session.workSlots = data.workSlots.map((sl) => {
+        const mins = sl.endTime
+          ? Math.max(0, Math.round((new Date(sl.endTime).getTime() - new Date(sl.startTime).getTime()) / 60000))
+          : 0;
+        return { type: sl.type, startTime: sl.startTime, endTime: sl.endTime || undefined, durationMinutes: mins };
+      });
+      session.startTime = session.workSlots[0].startTime;
+      const last = session.workSlots[session.workSlots.length - 1];
+      if (last.endTime) session.endTime = last.endTime;
+    }
+
+    // Recompute work & break totals from workSlots
+    let workMins = 0;
+    let breakMins = 0;
+    for (const sl of session.workSlots || []) {
+      const d = sl.durationMinutes != null
+        ? Number(sl.durationMinutes)
+        : sl.endTime
+          ? Math.max(0, Math.round((new Date(sl.endTime).getTime() - new Date(sl.startTime).getTime()) / 60000))
+          : 0;
+      if (sl.type === 'break') breakMins += d;
+      else workMins += d;
+    }
+    session.totalWorkMinutes = workMins;
+    session.totalBreakMinutes = breakMins;
+    session.durationMinutes = workMins;
+    session.durationHours = round2(workMins / 60);
+
+    // Dynamic maxRate from vehicle (NEVER hardcoded!)
+    const v = session.vehicleId;
+    if (v && typeof v === 'object') {
+      session.maxRate =
+        session.billingMode === 'per_trip'
+          ? Number(v.defaultTripRate || 0)
+          : session.billingMode === 'breaker_hour' && Number(v.defaultBreakerRate || 0) > 0
+            ? Number(v.defaultBreakerRate)
+            : Number(v.defaultHourlyRate || 0);
+    }
+    if (data.rate != null) {
+      session.rate = data.rate;
+      session.agreedRate = data.rate;
+    }
+    const isTrip = session.billingMode === 'per_trip';
+    const qty = isTrip ? (session.tripsCount || 1) : workMins;
+    const gross = isTrip ? round2(qty * (session.maxRate || session.rate || 0)) : round2((workMins * (session.maxRate || session.rate || 0)) / 60);
+    const rateBill = isTrip ? round2(qty * (session.rate || 0)) : round2((workMins * (session.rate || 0)) / 60);
+    const explicitDisc = data.discountAmount != null ? Number(data.discountAmount) : Math.max(0, round2(gross - rateBill));
+    const finalAmt = Math.max(0, round2(rateBill - (data.discountAmount != null ? data.discountAmount : 0)));
+    session.discountAmount = explicitDisc;
+    session.isLowerRate = explicitDisc > 0;
+    await session.save();
+
+    if (session.rentEntryId) {
+      await RentEntry.findByIdAndUpdate(session.rentEntryId, {
+        quantity: qty,
+        rate: session.rate,
+        originalAmount: explicitDisc > 0 ? gross : undefined,
+        discountAmount: explicitDisc,
+        totalAmount: finalAmt,
+        startReading: session.startReadingHours,
+        endReading: session.endReadingHours,
+        notes: session.notes,
+      });
+    }
+
+    const populated = await TimerSession.findById(session._id)
+      .select('-locationHistory')
+      .populate('vehicleId', 'name registrationNo')
+      .populate('driverId', 'name mobile')
+      .populate('partyId', 'name village mobile');
+    res.json({ success: true, data: formatTimer(populated), finalAmount: finalAmt });
   })
 );
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/providers/app_data_provider.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/theme/app_colors.dart';
@@ -20,6 +21,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   final _searchCtrl = TextEditingController();
   String _query = '';
   String _filter = 'all';
+  String _accountTab = 'regular'; // regular | walkin
+  String _villageFilter = 'ALL';
 
   @override
   void dispose() {
@@ -32,7 +35,21 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final data = context.watch<AppDataProvider>();
     final lang = context.watch<AuthProvider>().language;
 
-    final filtered = data.parties.where((p) {
+    final regularCount = data.parties.where((p) => !p.isWalkIn).length;
+    final walkInCount = data.parties.where((p) => p.isWalkIn).length;
+    final villages = data.parties
+        .map((p) => (p.village ?? '').trim())
+        .where((v) => v.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    final tabParties = data.parties
+        .where((p) => _accountTab == 'walkin' ? p.isWalkIn : !p.isWalkIn)
+        .toList();
+
+    final filtered = tabParties.where((p) {
+      if (_villageFilter != 'ALL' && (p.village ?? '').trim() != _villageFilter) return false;
       if (_filter == 'due' && p.dueAmount <= 0) return false;
       if (_filter == 'high' && p.dueAmount < 10000) return false;
       final q = _query.trim().toLowerCase();
@@ -46,16 +63,55 @@ class _PartiesScreenState extends State<PartiesScreen> {
       ..sort((a, b) => _filter == 'all' ? 0 : b.dueAmount.compareTo(a.dueAmount));
 
     final chips = [
-      ('all', 'सभी (${data.parties.length})'),
-      ('due', 'बकाया (${data.parties.where((p) => p.dueAmount > 0).length})'),
-      ('high', '₹10,000+ बाकी (${data.parties.where((p) => p.dueAmount >= 10000).length})'),
+      ('all', 'सभी (${tabParties.length})'),
+      ('due', 'बकाया (${tabParties.where((p) => p.dueAmount > 0).length})'),
+      ('high', '₹10,000+ बाकी (${tabParties.where((p) => p.dueAmount >= 10000).length})'),
     ];
 
     return Scaffold(
       body: Column(
         children: [
+          // 2 Clean Top Tabs: Regular Parties vs Walk-In Cash (Rokdi) Customers
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    selected: _accountTab == 'regular',
+                    selectedColor: AppColors.primary,
+                    label: Center(
+                      child: Text(
+                        '👤 पक्की पार्टियाँ ($regularCount)',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy),
+                      ),
+                    ),
+                    onSelected: (_) => setState(() => _accountTab = 'regular'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    selected: _accountTab == 'walkin',
+                    selectedColor: AppColors.darkNavy,
+                    label: Center(
+                      child: Text(
+                        '💵 रोकड़ी ग्राहक ($walkInCount)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                          color: _accountTab == 'walkin' ? AppColors.primary : AppColors.darkNavy,
+                        ),
+                      ),
+                    ),
+                    onSelected: (_) => setState(() => _accountTab = 'walkin'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             child: Row(
               children: [
                 Expanded(
@@ -89,6 +145,24 @@ class _PartiesScreenState extends State<PartiesScreen> {
               ],
             ),
           ),
+          if (villages.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: DropdownButtonFormField<String>(
+                value: villages.contains(_villageFilter) ? _villageFilter : 'ALL',
+                isDense: true,
+                decoration: const InputDecoration(
+                  labelText: 'गाँव के हिसाब से छांटें (Dropdown)',
+                  prefixIcon: Icon(Icons.location_city_outlined, size: 18),
+                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+                items: [
+                  const DropdownMenuItem(value: 'ALL', child: Text('सभी गाँव')),
+                  ...villages.map((v) => DropdownMenuItem(value: v, child: Text(v))),
+                ],
+                onChanged: (v) => setState(() => _villageFilter = v ?? 'ALL'),
+              ),
+            ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -155,6 +229,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
                             ],
                           ),
                         ),
+                        if (p.mobile != null && p.mobile!.trim().isNotEmpty)
+                          IconButton(
+                            tooltip: 'कॉल करें (${p.mobile})',
+                            icon: const Icon(Icons.call, color: AppColors.success, size: 22),
+                            onPressed: () => launchUrl(Uri.parse('tel:${p.mobile!.trim()}')),
+                          ),
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [

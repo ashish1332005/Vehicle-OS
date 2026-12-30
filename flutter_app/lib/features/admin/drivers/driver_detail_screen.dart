@@ -113,6 +113,161 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
+  Future<void> _downloadBatchA4Pdf(List<String> ids, String layout) async {
+    if (ids.isEmpty) return;
+    final token = await StorageService.getToken() ?? '';
+    final url =
+        '${ApiConfig.apiRoot}/timers/batch-bill-pdf?ids=${ids.join(',')}&layout=$layout&token=${Uri.encodeComponent(token)}';
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _openEditBillSheet(Map<String, dynamic> t) async {
+    final timerId = (t['id'] ?? t['_id'] ?? '').toString();
+    if (timerId.isEmpty) return;
+    final party = t['partyId'] as Map?;
+    final nameCtrl = TextEditingController(
+        text: (t['customerName']?.toString().isNotEmpty == true)
+            ? t['customerName'].toString()
+            : (party?['name']?.toString() ?? ''));
+    final villageCtrl = TextEditingController(
+        text: (t['customerVillage']?.toString().isNotEmpty == true)
+            ? t['customerVillage'].toString()
+            : (party?['village']?.toString() ?? ''));
+    final mobCtrl = TextEditingController(
+        text: (t['customerMobile']?.toString().isNotEmpty == true)
+            ? t['customerMobile'].toString()
+            : (party?['mobile']?.toString() ?? ''));
+    final workCtrl = TextEditingController(text: t['workName']?.toString() ?? 'JCB कार्य');
+    final startReadCtrl = TextEditingController(text: t['startReadingHours']?.toString() ?? '');
+    final endReadCtrl = TextEditingController(text: t['endReadingHours']?.toString() ?? '');
+    final rateCtrl = TextEditingController(text: (t['agreedRate'] ?? t['rate'] ?? '').toString());
+    final discCtrl = TextEditingController(text: ((t['discountAmount'] as num?) ?? 0).toStringAsFixed(0));
+    final notesCtrl = TextEditingController(text: t['notes']?.toString() ?? '');
+    bool mergeBreaks = false;
+    final hasBreaks = ((t['totalBreakMinutes'] as num?) ?? 0) > 0 ||
+        ((t['workSlots'] as List<dynamic>?) ?? []).any((s) => (s as Map)['type'] == 'break');
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('✏️ बिल व समय सुधारें (Pre-Print Edit)', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasBreaks)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.warningLight,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.warning),
+                    ),
+                    child: CheckboxListTile(
+                      dense: true,
+                      value: mergeBreaks,
+                      title: const Text('गलती से लगा ब्रेक हटाएं (पूरे समय को काम मानें)',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                      onChanged: (v) => setD(() => mergeBreaks = v == true),
+                    ),
+                  ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'ग्राहक नाम')),
+                const SizedBox(height: 8),
+                TextField(controller: villageCtrl, decoration: const InputDecoration(labelText: 'गाँव')),
+                const SizedBox(height: 8),
+                TextField(controller: mobCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'मोबाइल')),
+                const SizedBox(height: 8),
+                TextField(controller: workCtrl, decoration: const InputDecoration(labelText: 'कार्य का नाम')),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: startReadCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'शुरू रीडिंग'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: endReadCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'बंद रीडिंग'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: rateCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'रेट (₹/घं)'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: discCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'छूट (₹)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'अन्य विवरण / नोट')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('सुधार सेव करें ✓'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true) {
+      try {
+        await ApiClient.patch('/timers/$timerId/edit-bill', body: {
+          'customerName': nameCtrl.text.trim(),
+          'customerVillage': villageCtrl.text.trim(),
+          'customerMobile': mobCtrl.text.trim(),
+          'workName': workCtrl.text.trim(),
+          if (double.tryParse(startReadCtrl.text.trim()) != null)
+            'startReadingHours': double.parse(startReadCtrl.text.trim()),
+          if (double.tryParse(endReadCtrl.text.trim()) != null)
+            'endReadingHours': double.parse(endReadCtrl.text.trim()),
+          if (double.tryParse(rateCtrl.text.trim()) != null) 'rate': double.parse(rateCtrl.text.trim()),
+          if (double.tryParse(discCtrl.text.trim()) != null) 'discountAmount': double.parse(discCtrl.text.trim()),
+          'notes': notesCtrl.text.trim(),
+          if (mergeBreaks) 'mergeAllBreaksToWork': true,
+        });
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('बिल व समय सफलतापूर्वक अपडेट हो गया ✅'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _openGoogleMaps(num? lat, num? lng) async {
     if (lat == null || lng == null) return;
     final url = 'https://www.google.com/maps/search/?api=1&query=$lat,$lng';
@@ -421,15 +576,48 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.darkNavy,
-                minimumSize: const Size(double.infinity, 52),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+                side: const BorderSide(color: AppColors.darkNavy, width: 1.4),
               ),
-              icon: const Icon(Icons.picture_as_pdf),
-              label: const Text('JCB पीला बिल PDF डाउनलोड करें', style: TextStyle(fontWeight: FontWeight.w900)),
-              onPressed: () => _downloadJcbBillPdf(timerId),
+              icon: const Icon(Icons.edit_note_rounded, color: AppColors.darkNavy),
+              label: const Text('✏️ प्रिंट से पहले बिल / समय सुधारें',
+                  style: TextStyle(fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _openEditBillSheet(t);
+              },
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.darkNavy,
+                      minimumSize: const Size(0, 50),
+                    ),
+                    icon: const Icon(Icons.picture_as_pdf, size: 18),
+                    label: const Text('1 बिल पर्ची', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    onPressed: () => _downloadJcbBillPdf(timerId),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.darkNavy,
+                      foregroundColor: AppColors.primary,
+                      minimumSize: const Size(0, 50),
+                    ),
+                    icon: const Icon(Icons.print, size: 18),
+                    label: const Text('2 कॉपी / A4', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    onPressed: () => _downloadBatchA4Pdf([timerId], '2copy'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -636,6 +824,42 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                 }).toList(),
               ),
               const SizedBox(height: 8),
+              if (timers.isNotEmpty) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
+                        icon: const Icon(Icons.print_outlined, size: 18, color: AppColors.darkNavy),
+                        label: const Text('📄 2 बिल / A4 प्रिंट', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        onPressed: () {
+                          final ids = timers
+                              .map((e) => ((e as Map)['id'] ?? e['_id'] ?? '').toString())
+                              .where((s) => s.isNotEmpty)
+                              .toList();
+                          _downloadBatchA4Pdf(ids, '2up');
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
+                        icon: const Icon(Icons.grid_view_rounded, size: 18, color: AppColors.darkNavy),
+                        label: const Text('📑 4 बिल / A4 प्रिंट', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        onPressed: () {
+                          final ids = timers
+                              .map((e) => ((e as Map)['id'] ?? e['_id'] ?? '').toString())
+                              .where((s) => s.isNotEmpty)
+                              .toList();
+                          _downloadBatchA4Pdf(ids, '4up');
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               Builder(builder: (_) {
                 final filteredTimers = timers.where((raw) {
                   final t = Map<String, dynamic>.from(raw as Map);

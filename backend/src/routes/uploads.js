@@ -59,11 +59,12 @@ router.post(
       const prompt =
         mode === 'meter'
           ? `Read the JCB/machinery hour-meter reading from this photo. Return ONLY valid JSON: {"meterReading": number|null}. Example: 5717.7 (1 decimal tenth). No markdown.`
-          : `You are an expert Indian accounting bill reader. Read this ${mode === 'diesel' ? 'petrol/diesel pump thermal receipt' : 'printed or handwritten Hindi/English spare-parts, service, or diesel bill'} accurately, even if handwriting is messy.
+          : `You are an expert Indian accounting & petrol pump bill reader. Read this ${mode === 'diesel' ? 'petrol/diesel pump printed or handwritten cash memo (like HP/IndianOil/BPCL pink/white slip)' : 'printed or handwritten Hindi/English spare-parts, service, or diesel bill'} accurately, even if handwriting is in blue pen inside grid boxes.
 Return ONLY valid JSON with these exact keys (use null if not visible):
 {
   "docType": "diesel" | "parts" | "service" | "other",
   "shopOrPumpName": string | null,
+  "vehicleHint": string | null,
   "amount": number | null,
   "litres": number | null,
   "rate": number | null,
@@ -71,7 +72,12 @@ Return ONLY valid JSON with these exact keys (use null if not visible):
   "date": "YYYY-MM-DD" | null,
   "itemsSummary": string | null
 }
-Rules: amount = final grand total / sale rupees (number only). If litres and rate are visible, cross-check litres*rate ~= amount. No markdown fences.`;
+Rules:
+- shopOrPumpName = petrol pump / shop name from top header (e.g. "SHANKAR PETROLEUM").
+- vehicleHint = 4-digit vehicle number if written anywhere (e.g. "2011", "1410", "1857").
+- amount = final grand total / TOTAL rupees (number only). Cross-check litres * rate ~= amount when both are visible.
+- billNo = memo/receipt serial number (e.g. "42955").
+- No markdown fences.`;
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
       const resp = await fetch(url, {

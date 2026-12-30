@@ -7,6 +7,7 @@ import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
 import '../../core/services/offline_sync_service.dart';
+import '../../core/services/voice_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/photo_viewer_dialog.dart';
@@ -210,6 +211,7 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
       final waUrl = res['whatsappUrl']?.toString();
       await Future.wait([data.loadTimers(), _loadMySummary()]);
       if (mounted) {
+        VoiceService.speak('रसीद नंबर $rNo कट गई है और बिल हरा हो गया है।', language: lang);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('रसीद $rNo जारी हुई — बिल हरा (वसूल ✓) हो गया!'),
@@ -341,6 +343,190 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
     );
   }
 
+  /// Clean 2-Level Customer-Grouped Receipt Book (Zero messy long lists!):
+  /// Level 1: Village Dropdown + Search + Optional Date -> 1-line Customer cards
+  /// Level 2: Tap 1 customer -> ONLY that customer's due bills with checkboxes + Smart Auto-Split Receipt!
+  Future<void> _openCustomerDueReceiptBook(List<TimerModel> myTimers, AppDataProvider data) async {
+    final allDue = myTimers.where((t) {
+      if (t.isActive) return false;
+      final isPaid = t.paymentStatus == 'paid_cash' || t.paymentStatus == 'paid_online';
+      return !isPaid && _calcBill(t) > t.paidAmount.round();
+    }).toList();
+
+    if (allDue.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('अभी कोई बकाया (Due) बिल नहीं है ✓'), backgroundColor: AppColors.success),
+      );
+      return;
+    }
+
+    String selectedVillage = 'ALL';
+    String searchQ = '';
+    String? filterDate;
+    final searchCtrl = TextEditingController();
+    final villages = allDue
+        .map((t) => (t.customerVillage ?? '').trim())
+        .where((v) => v.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final filtered = allDue.where((t) {
+            if (selectedVillage != 'ALL' && (t.customerVillage ?? '').trim() != selectedVillage) return false;
+            if (filterDate != null && _istDateOf(t.startTime) != filterDate) return false;
+            if (searchQ.trim().isNotEmpty) {
+              final q = searchQ.trim().toLowerCase();
+              final n = (t.customerName ?? t.partyName ?? '').toLowerCase();
+              final v = (t.customerVillage ?? '').toLowerCase();
+              if (!n.contains(q) && !v.contains(q)) return false;
+            }
+            return true;
+          }).toList();
+
+          // Group by customer key so list stays super compact!
+          final Map<String, List<TimerModel>> grouped = {};
+          for (final t in filtered) {
+            final key = t.partyId?.isNotEmpty == true ? t.partyId! : (t.customerName ?? t.partyName ?? t.id);
+            grouped.putIfAbsent(key, () => []).add(t);
+          }
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.82,
+            maxChildSize: 0.94,
+            builder: (_, scrollCtrl) => Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('🧾 बकाया वसूली (रसीद बुक)',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                      IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: VoiceSearchField(
+                          controller: searchCtrl,
+                          language: context.read<AuthProvider>().language,
+                          hintText: 'ग्राहक नाम या गाँव बोलें...',
+                          onChanged: (v) => setS(() => searchQ = v),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                        icon: const Icon(Icons.calendar_today, size: 16),
+                        label: Text(filterDate != null ? filterDate!.substring(5) : 'तारीख़',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        onPressed: () async {
+                          if (filterDate != null) {
+                            setS(() => filterDate = null);
+                            return;
+                          }
+                          final p = await showDatePicker(
+                            context: ctx,
+                            initialDate: DateTime.now(),
+                            firstDate: DateTime(2023),
+                            lastDate: DateTime.now(),
+                          );
+                          if (p != null) setS(() => filterDate = DateFormat('yyyy-MM-dd').format(p));
+                        },
+                      ),
+                    ],
+                  ),
+                  if (villages.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: selectedVillage,
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'गाँव चुनें (Dropdown)',
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: 'ALL', child: Text('सभी गाँव')),
+                        ...villages.map((v) => DropdownMenuItem(value: v, child: Text(v))),
+                      ],
+                      onChanged: (v) => setS(() => selectedVillage = v ?? 'ALL'),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: grouped.isEmpty
+                        ? const Center(child: Text('इस फ़िल्टर में कोई बकाया ग्राहक नहीं मिला।'))
+                        : ListView(
+                            controller: scrollCtrl,
+                            children: grouped.entries.map((entry) {
+                              final bills = entry.value;
+                              final first = bills.first;
+                              final name = (first.customerName?.isNotEmpty == true)
+                                  ? first.customerName!
+                                  : (first.partyName ?? 'ग्राहक');
+                              final village = first.customerVillage ?? '';
+                              final totalDue = bills.fold<int>(
+                                  0, (s, b) => s + (_calcBill(b) - b.paidAmount.round()).clamp(0, 9999999));
+
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: AppCard(
+                                  borderColor: AppColors.danger,
+                                  onTap: () {
+                                    Navigator.pop(ctx);
+                                    _openReceiptVoucherDialog(bills.first, data);
+                                  },
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        backgroundColor: AppColors.dangerLight,
+                                        child: Text(
+                                          name.isNotEmpty ? name[0].toUpperCase() : 'G',
+                                          style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w900),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                                            Text(
+                                              '${village.isNotEmpty ? "$village • " : ""}${bills.length} बिल बाकी',
+                                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Text('₹${_fmt(totalDue)}',
+                                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.danger)),
+                                      const SizedBox(width: 4),
+                                      const Icon(Icons.chevron_right, color: AppColors.danger),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildJobsAndPaymentsTab(List<TimerModel> myTimers, AppDataProvider data) {
     final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     final todayStr = DateFormat('yyyy-MM-dd').format(nowIst);
@@ -366,6 +552,19 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          // 1-Tap Dedicated Receipt Book Button (2-Level Customer Drill-Down!)
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.darkNavy,
+              minimumSize: const Size(double.infinity, 46),
+            ),
+            icon: const Icon(Icons.receipt_long_rounded, size: 20),
+            label: const Text('🧾 बकाया वसूली (रसीद बुक खोलें)',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+            onPressed: () => _openCustomerDueReceiptBook(myTimers, data),
+          ),
+          const SizedBox(height: 8),
           // Date-Wise Filter Bar
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -475,7 +674,7 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                                 ),
                                 if (t.paidAmount > 0)
                                   Text(
-                                    'पेमेंट मिला: ₹${_fmt(t.paidAmount)} (${t.paidMode == 'upi' ? 'ऑनलाइन UPI' : 'नकद'})',
+                                    'पेमेंट मिला: ₹${_fmt(t.paidAmount)} (${t.paidMode == 'upi' ? 'ऑनलाइन UPI' : 'नकद'})${t.paidDate != null && t.paidDate!.isNotEmpty ? ' • ${t.paidDate} को मिला' : ''}',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.success),
                                   ),
                                 if (!isPaid && !t.isActive && dueAmt > 0)

@@ -177,6 +177,17 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                             if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
                               amountCtrl.text = ocr.amount!.toStringAsFixed(0);
                             }
+                            if (ocr.vehicleHint?.isNotEmpty == true) {
+                              final vh = ocr.vehicleHint!.toLowerCase();
+                              final m = data.vehicles.where((v) =>
+                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+                              if (m.isNotEmpty) vehId = m.first.id;
+                            }
+                            if (ocr.shopOrPumpName?.isNotEmpty == true) {
+                              final sn = ocr.shopOrPumpName!.toLowerCase();
+                              final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
+                              if (sm.isNotEmpty) supplierId = sm.first['id'].toString();
+                            }
                             if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
                               itemCtrl.text = ocr.itemsSummary!;
                             }
@@ -202,6 +213,17 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                             scanning = false;
                             if (ocr.amount != null && amountCtrl.text.trim().isEmpty) {
                               amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+                            }
+                            if (ocr.vehicleHint?.isNotEmpty == true) {
+                              final vh = ocr.vehicleHint!.toLowerCase();
+                              final m = data.vehicles.where((v) =>
+                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+                              if (m.isNotEmpty) vehId = m.first.id;
+                            }
+                            if (ocr.shopOrPumpName?.isNotEmpty == true) {
+                              final sn = ocr.shopOrPumpName!.toLowerCase();
+                              final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
+                              if (sm.isNotEmpty) supplierId = sm.first['id'].toString();
                             }
                             if (ocr.itemsSummary?.isNotEmpty == true && itemCtrl.text.trim().isEmpty) {
                               itemCtrl.text = ocr.itemsSummary!;

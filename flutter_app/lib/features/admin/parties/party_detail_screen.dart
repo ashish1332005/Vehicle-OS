@@ -26,10 +26,19 @@ class PartyDetailScreen extends StatefulWidget {
 
 class _PartyDetailScreenState extends State<PartyDetailScreen> {
   List<dynamic> _timeline = [];
+  List<Map<String, dynamic>> _dueTimers = [];
   late PartyModel _party;
   String? _followUpDate;
   String? _followUpNote;
+  String _ledgerQuery = '';
+  final _ledgerSearchCtrl = TextEditingController();
   bool _loading = true;
+
+  @override
+  void dispose() {
+    _ledgerSearchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -47,6 +56,9 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
       _followUpDate = pMap['followUpDate']?.toString();
       _followUpNote = pMap['followUpNote']?.toString();
       _timeline = res['timeline'] as List<dynamic>? ?? [];
+      _dueTimers = (res['dueTimers'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -58,6 +70,7 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
     final narrCtrl = TextEditingController();
     String mode = 'cash';
     String? collectorDriverId;
+    final selectedTimerIds = _dueTimers.map((t) => t['id'].toString()).toSet();
     final drivers = context.read<AppDataProvider>().drivers;
     final lang = context.read<AuthProvider>().language;
 
@@ -70,7 +83,42 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_dueTimers.isNotEmpty) ...[
+                  const Text('बकाया बिल चुनें (ऑटो-एडजस्ट होंगे):',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.danger)),
+                  const SizedBox(height: 4),
+                  ..._dueTimers.map((dt) {
+                    final tid = dt['id'].toString();
+                    final checked = selectedTimerIds.contains(tid);
+                    return CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: checked,
+                      title: Text(
+                        '${dt['billCode'] ?? ''} • ${dt['date'] ?? ''}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                      subtitle: Text('बाकी: ₹${dt['dueAmount'] ?? 0}',
+                          style: const TextStyle(fontSize: 11, color: AppColors.danger)),
+                      onChanged: (v) {
+                        setD(() {
+                          if (v == true) {
+                            selectedTimerIds.add(tid);
+                          } else {
+                            selectedTimerIds.remove(tid);
+                          }
+                          final sum = _dueTimers
+                              .where((x) => selectedTimerIds.contains(x['id'].toString()))
+                              .fold<num>(0, (s, x) => s + ((x['dueAmount'] as num?) ?? 0));
+                          if (sum > 0) amountCtrl.text = sum.round().toString();
+                        });
+                      },
+                    );
+                  }),
+                  const Divider(height: 10),
+                ],
                 TextField(
                   controller: amountCtrl,
                   keyboardType: TextInputType.number,
@@ -131,6 +179,7 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
         'paymentMode': mode,
         if (narrCtrl.text.trim().isNotEmpty) 'narration': narrCtrl.text.trim(),
         if (collectorDriverId != null) 'collectedByDriverId': collectorDriverId,
+        if (selectedTimerIds.isNotEmpty) 'linkedTimerIds': selectedTimerIds.toList(),
       });
       final rNo = res['receiptNo']?.toString() ?? '';
       final waUrl = res['whatsappUrl']?.toString();
@@ -451,10 +500,45 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                if (_party.isWalkIn) ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 44)),
+                    icon: const Icon(Icons.person_add_alt_1, color: AppColors.darkNavy),
+                    label: const Text('👤 पक्की पार्टी (रेगुलर खाता) में बदलें',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    onPressed: () async {
+                      await ApiClient.put('/parties/${_party.id}', body: {'isWalkIn': false});
+                      await _loadLedger();
+                      if (mounted) {
+                        await context.read<AppDataProvider>().loadParties();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('पक्की पार्टी में बदल गया ✓'), backgroundColor: AppColors.success),
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 const Text('खाता-बही (Ledger Timeline)',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                ..._timeline.map((item) {
+                TextField(
+                  controller: _ledgerSearchCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'तारीख़, विवरण या रसीद नंबर से खोजें...',
+                    prefixIcon: Icon(Icons.search),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setState(() => _ledgerQuery = v),
+                ),
+                const SizedBox(height: 8),
+                ..._timeline.where((item) {
+                  final q = _ledgerQuery.trim().toLowerCase();
+                  if (q.isEmpty) return true;
+                  final r = Map<String, dynamic>.from(item as Map);
+                  return (r['description']?.toString().toLowerCase().contains(q) ?? false) ||
+                      (r['date']?.toString().toLowerCase().contains(q) ?? false);
+                }).map((item) {
                   final row = Map<String, dynamic>.from(item as Map);
                   final isRent = row['entryType'] == 'rent';
                   final rowId = (row['id'] ?? row['_id'] ?? '').toString();
