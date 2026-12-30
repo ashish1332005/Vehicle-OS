@@ -103,18 +103,45 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
     return ((mins * t.rate) / 60).round();
   }
 
-  Future<void> _openReceiptVoucherDialog(TimerModel t, AppDataProvider data) async {
-    final billTotal = _calcBill(t);
-    final dueAmt = (billTotal - t.paidAmount.round()).clamp(0, 9999999);
-    final amtCtrl = TextEditingController(text: dueAmt > 0 ? '$dueAmt' : '$billTotal');
-    final narrCtrl = TextEditingController(text: 'उधार वसूली (${t.billCode ?? '#${t.serialNo ?? ''}'} - ${_istDateOf(t.startTime)})');
+  Future<void> _openReceiptVoucherDialog(
+    TimerModel t,
+    AppDataProvider data, {
+    List<TimerModel>? allCustomerDueBills,
+  }) async {
+    final bills = (allCustomerDueBills != null && allCustomerDueBills.isNotEmpty)
+        ? (List<TimerModel>.from(allCustomerDueBills)..sort((a, b) => a.startTime.compareTo(b.startTime)))
+        : [t];
+    final totalDue = bills.fold<int>(
+        0, (s, b) => s + (_calcBill(b) - b.paidAmount.round()).clamp(0, 9999999));
+    final amtCtrl = TextEditingController();
+    final narrCtrl = TextEditingController(
+      text: bills.length > 1
+          ? 'उधार वसूली (${bills.length} बकाया बिल)'
+          : 'उधार वसूली (${t.billCode ?? '#${t.serialNo ?? ''}'} - ${_istDateOf(t.startTime)})',
+    );
     String mode = 'cash';
     final lang = context.read<AuthProvider>().language;
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
+        builder: (ctx, setD) {
+          final typed = double.tryParse(amtCtrl.text.trim()) ?? 0;
+          // Live FIFO preview: show driver exactly which oldest bills turn GREEN!
+          double rem = typed;
+          final previews = bills.map((b) {
+            final need = (_calcBill(b) - b.paidAmount.round()).clamp(0, 9999999).toDouble();
+            final apply = rem > 0 ? (rem >= need ? need : rem) : 0.0;
+            rem = (rem - apply).clamp(0, 99999999);
+            final st = apply >= need && need > 0
+                ? '🟢 पूरा वसूल'
+                : apply > 0
+                    ? '🟡 ₹${apply.round()} जमा'
+                    : '🔴 बाकी';
+            return ('${b.billCode ?? '#${b.serialNo ?? ''}'} (${_istDateOf(b.startTime)})', '₹${need.round()} → $st');
+          }).toList();
+
+          return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: const Text('🧾 कैश / UPI रसीद काटें', style: TextStyle(fontWeight: FontWeight.w900)),
           content: SingleChildScrollView(
@@ -123,15 +150,50 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'ग्राहक: ${t.customerName ?? t.partyName ?? '-'} • बाकी: ₹$dueAmt',
+                  'ग्राहक: ${t.customerName ?? t.partyName ?? '-'} • कुल बाकी: ₹$totalDue',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.danger),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: amtCtrl,
+                  autofocus: true,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'आज मिली राशि (₹) *'),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  decoration: const InputDecoration(
+                    labelText: 'आज मिली असली राशि (₹) *',
+                    hintText: 'जैसे: 15000',
+                  ),
+                  onChanged: (_) => setD(() {}),
                 ),
+                if (totalDue > 0) ...[
+                  const SizedBox(height: 6),
+                  ActionChip(
+                    backgroundColor: AppColors.primaryLight,
+                    label: Text('पूरा बाकी ₹$totalDue भरें',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppColors.darkNavy)),
+                    onPressed: () => setD(() => amtCtrl.text = '$totalDue'),
+                  ),
+                ],
+                if (bills.length > 1 && typed > 0) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('पुराने बिल अपने आप ऐसे कटेंगे:',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.darkNavy)),
+                        const SizedBox(height: 4),
+                        ...previews.map((p) => Text('${p.$1}: ${p.$2}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -174,11 +236,13 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.success, foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('रसीद जारी करें ✓', style: TextStyle(fontWeight: FontWeight.w900)),
+              onPressed: typed > 0 ? () => Navigator.pop(ctx, true) : null,
+              child: Text(typed > 0 ? '₹${typed.round()} रसीद काटें ✓' : 'राशि लिखें',
+                  style: const TextStyle(fontWeight: FontWeight.w900)),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
 
@@ -186,9 +250,9 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
     if (ok != true || amt <= 0) return;
 
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final linkedIds = bills.map((b) => b.id).toList();
     final partyId = t.partyId;
     if (partyId == null || partyId.isEmpty) {
-      // Fallback to settle screen if partyId not linked yet
       if (mounted) {
         await Navigator.push(
           context,
@@ -205,7 +269,7 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
         'amount': amt,
         'paymentMode': mode,
         'narration': narrCtrl.text.trim(),
-        'linkedTimerIds': [t.id],
+        'linkedTimerIds': linkedIds,
       });
       final rNo = res['receiptNo']?.toString() ?? 'जारी';
       final waUrl = res['whatsappUrl']?.toString();
@@ -483,7 +547,7 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                                   borderColor: AppColors.danger,
                                   onTap: () {
                                     Navigator.pop(ctx);
-                                    _openReceiptVoucherDialog(bills.first, data);
+                                    _openReceiptVoucherDialog(bills.first, data, allCustomerDueBills: bills);
                                   },
                                   child: Row(
                                     children: [

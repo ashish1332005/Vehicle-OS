@@ -64,9 +64,7 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
   }
 
   Future<void> _receivePayment() async {
-    final amountCtrl = TextEditingController(
-      text: _party.dueAmount > 0 ? _party.dueAmount.round().toString() : '',
-    );
+    final amountCtrl = TextEditingController();
     final narrCtrl = TextEditingController();
     String mode = 'cash';
     String? collectorDriverId;
@@ -77,7 +75,9 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
+        builder: (ctx, setD) {
+          final typedAmt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+          return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: const Text('🧾 पेमेंट लें व रसीद काटें'),
           content: SingleChildScrollView(
@@ -86,7 +86,7 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (_dueTimers.isNotEmpty) ...[
-                  const Text('बकाया बिल चुनें (ऑटो-एडजस्ट होंगे):',
+                  const Text('बकाया बिल चुनें (पुराने से नए ऑटो-एडजस्ट होंगे):',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.danger)),
                   const SizedBox(height: 4),
                   ..._dueTimers.map((dt) {
@@ -109,10 +109,6 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                           } else {
                             selectedTimerIds.remove(tid);
                           }
-                          final sum = _dueTimers
-                              .where((x) => selectedTimerIds.contains(x['id'].toString()))
-                              .fold<num>(0, (s, x) => s + ((x['dueAmount'] as num?) ?? 0));
-                          if (sum > 0) amountCtrl.text = sum.round().toString();
                         });
                       },
                     );
@@ -121,9 +117,27 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                 ],
                 TextField(
                   controller: amountCtrl,
+                  autofocus: true,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'राशि (₹) *'),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  decoration: InputDecoration(
+                    labelText: 'आज मिली असली राशि (₹) *',
+                    hintText: 'जैसे: 15000',
+                    helperText: 'कुल बाकी: ₹${_party.dueAmount.round()}',
+                  ),
+                  onChanged: (_) => setD(() {}),
                 ),
+                if (_party.dueAmount > 0) ...[
+                  const SizedBox(height: 6),
+                  ActionChip(
+                    backgroundColor: AppColors.primaryLight,
+                    label: Text(
+                      'पूरा बाकी ₹${_party.dueAmount.round()} भरें',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppColors.darkNavy),
+                    ),
+                    onPressed: () => setD(() => amountCtrl.text = _party.dueAmount.round().toString()),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: mode,
@@ -163,13 +177,14 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.success,
                 foregroundColor: Colors.white,
-                minimumSize: const Size(110, 44),
+                minimumSize: const Size(120, 44),
               ),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('रसीद काटें ✓'),
+              onPressed: typedAmt > 0 ? () => Navigator.pop(ctx, true) : null,
+              child: Text(typedAmt > 0 ? '₹${typedAmt.round()} रसीद काटें ✓' : 'राशि लिखें'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
     if (ok == true && (double.tryParse(amountCtrl.text.trim()) ?? 0) > 0) {
