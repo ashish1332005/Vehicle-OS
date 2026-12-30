@@ -49,10 +49,11 @@ router.post(
     }
     const mode = String(req.body.mode || 'auto').trim(); // diesel | parts | meter | auto
     const mimeType = inferMimeType(req.file);
+    const groqKey = process.env.GROQ_API_KEY || '';
     const apiKey = process.env.GEMINI_API_KEY || '';
 
     try {
-      if (!apiKey) {
+      if (!groqKey && !apiKey) {
         return res.json({ success: true, source: 'fallback_local_ocr', data: null });
       }
       const b64 = fs.readFileSync(req.file.path).toString('base64');
@@ -78,6 +79,44 @@ Rules:
 - amount = final grand total / TOTAL rupees (number only). Cross-check litres * rate ~= amount when both are visible.
 - billNo = memo/receipt serial number (e.g. "42955").
 - No markdown fences.`;
+
+      // 1. Try 100% Free Groq Vision (Llama 4 Scout — zero billing card needed, super fast!)
+      if (groqKey) {
+        try {
+          const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqKey}`,
+            },
+            body: JSON.stringify({
+              model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+              temperature: 0.1,
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: prompt },
+                    { type: 'image_url', image_url: { url: `data:${mimeType};base64,${b64}` } },
+                  ],
+                },
+              ],
+            }),
+          });
+          if (groqResp.ok) {
+            const gJson = await groqResp.json();
+            const rawText = gJson?.choices?.[0]?.message?.content || '';
+            const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+            const parsed = JSON.parse(cleaned);
+            return res.json({ success: true, source: 'gemini_vision', provider: 'groq', data: parsed });
+          }
+        } catch (_) {}
+      }
+
+      if (!apiKey) {
+        return res.json({ success: true, source: 'fallback_local_ocr', data: null });
+      }
 
       // Always use official x-goog-api-key header (works for BOTH new AQ. and classic AIza keys!)
       const endpoints = [
