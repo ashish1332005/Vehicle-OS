@@ -337,6 +337,9 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
   }
 
   int _calcBill(Map<String, dynamic> t) {
+    if (t['finalAmount'] != null) {
+      return (t['finalAmount'] as num).round();
+    }
     final workMins = ((t['totalWorkMinutes'] as num?) ?? (t['durationMinutes'] as num?) ?? 0).toDouble();
     final rate = ((t['agreedRate'] as num?) ?? (t['rate'] as num?) ?? 0).toDouble();
     if (t['billingMode'] == 'per_trip') {
@@ -589,6 +592,12 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                 ('ड्राइवर तय रेट', '₹${t['agreedRate'] ?? t['rate'] ?? 0}'),
                 ('छूट (Discount)', disc > 0 ? '- ₹${disc.toStringAsFixed(0)}' : '₹0'),
                 ('अंतिम बिल राशि', '₹$billed'),
+                if (((t['paidAmount'] as num?) ?? 0) > 0)
+                  ('जमा हुआ (Paid)', '₹${((t['paidAmount'] as num?) ?? 0).round()}'),
+                if (billed - ((t['paidAmount'] as num?) ?? 0).round() > 0)
+                  ('शेष बाकी (Due)', '₹${(billed - ((t['paidAmount'] as num?) ?? 0).round()).clamp(0, 99999999)}')
+                else if (billed > 0)
+                  ('स्थिति', '🟢 पूरा वसूल ✓'),
               ],
             ),
             const SizedBox(height: 12),
@@ -976,7 +985,10 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                         final rowTimerId = (t['id'] ?? t['_id'] ?? '').toString();
                         final rowBillCode = t['billCode']?.toString() ?? '';
                         final payStatus = t['paymentStatus']?.toString() ?? 'unpaid';
-                        final isPaid = payStatus == 'paid_cash' || payStatus == 'paid_online';
+                        final paidAmt = ((t['paidAmount'] as num?) ?? 0).round();
+                        final dueAmt = (bill - paidAmt).clamp(0, 99999999);
+                        final isPaid = payStatus == 'paid_cash' || payStatus == 'paid_online' || (bill > 0 && dueAmt == 0);
+                        final isPartial = !isPaid && (payStatus == 'partial' || paidAmt > 0);
 
                         return DataRow(
                           onSelectChanged: (_) => _showCustomerDetailSheet(t),
@@ -1011,13 +1023,27 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                             DataCell(
                               isPaid
                                   ? StatusBadge.success(payStatus == 'paid_online' ? 'UPI ✓' : 'कैश ✓')
-                                  : StatusBadge.danger('बाकी'),
+                                  : isPartial
+                                      ? StatusBadge.warning('आंशिक')
+                                      : StatusBadge.danger('बाकी'),
                             ),
-                            DataCell(Text('₹$bill',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 13,
-                                    color: isPaid ? AppColors.success : AppColors.danger))),
+                            DataCell(Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text('₹$bill',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 13,
+                                        color: isPaid ? AppColors.success : AppColors.danger)),
+                                if (isPartial)
+                                  Text(
+                                    'जमा ₹$paidAmt • बाकी ₹$dueAmt',
+                                    style: const TextStyle(
+                                        fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.darkNavy),
+                                  ),
+                              ],
+                            )),
                             DataCell(
                               rowTimerId.isEmpty
                                   ? const SizedBox.shrink()
