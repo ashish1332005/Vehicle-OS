@@ -121,6 +121,207 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
+  /// Multi-Bill Checkbox Picker: select ANY bills (today's or whole month's!) and print 2 or 4 per A4 page together!
+  Future<void> _openSelectiveBatchPrintSheet(List<dynamic> dayTimers) async {
+    List<Map<String, dynamic>> monthTimers = dayTimers
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    bool showAllMonth = false;
+    bool loadingMonth = false;
+    final selectedIds = monthTimers
+        .map((t) => (t['id'] ?? t['_id'] ?? '').toString())
+        .where((s) => s.isNotEmpty)
+        .toSet();
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final visible = showAllMonth
+              ? monthTimers
+              : dayTimers.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+          Future<void> loadWholeMonth() async {
+            if (monthTimers.length > dayTimers.length) {
+              setS(() => showAllMonth = true);
+              return;
+            }
+            setS(() {
+              showAllMonth = true;
+              loadingMonth = true;
+            });
+            try {
+              final res = await ApiClient.get('/timers', query: {'driverId': widget.driverId});
+              final raw = (res['data'] as List<dynamic>? ?? [])
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .where((t) => (t['startTime']?.toString() ?? '').startsWith(_month))
+                  .toList();
+              if (raw.isNotEmpty) monthTimers = raw;
+            } catch (_) {}
+            setS(() => loadingMonth = false);
+          }
+
+          return SafeArea(
+            child: DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.78,
+              maxChildSize: 0.94,
+              builder: (_, scrollCtrl) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('🖨️ बिल चुनकर एक साथ प्रिंट करें',
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                        ),
+                        IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        ChoiceChip(
+                          selected: !showAllMonth,
+                          selectedColor: AppColors.primary,
+                          label: Text('इस दिन के (${dayTimers.length})',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.darkNavy)),
+                          onSelected: (_) => setS(() => showAllMonth = false),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          selected: showAllMonth,
+                          selectedColor: AppColors.darkNavy,
+                          label: Text('पूरे महीने के बिल',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: showAllMonth ? AppColors.primary : AppColors.darkNavy)),
+                          onSelected: (_) => loadWholeMonth(),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => setS(() {
+                            final allVisIds = visible
+                                .map((t) => (t['id'] ?? t['_id'] ?? '').toString())
+                                .where((s) => s.isNotEmpty)
+                                .toList();
+                            final allSelected = allVisIds.isNotEmpty && allVisIds.every(selectedIds.contains);
+                            if (allSelected) {
+                              selectedIds.removeAll(allVisIds);
+                            } else {
+                              selectedIds.addAll(allVisIds);
+                            }
+                          }),
+                          child: const Text('सभी चुनें/हटाएं', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900)),
+                        ),
+                      ],
+                    ),
+                    if (loadingMonth) const LinearProgressIndicator(minHeight: 2),
+                    const SizedBox(height: 6),
+                    Expanded(
+                      child: visible.isEmpty
+                          ? const Center(child: Text('कोई बिल नहीं मिला।'))
+                          : ListView.builder(
+                              controller: scrollCtrl,
+                              itemCount: visible.length,
+                              itemBuilder: (_, i) {
+                                final t = visible[i];
+                                final tid = (t['id'] ?? t['_id'] ?? '').toString();
+                                final party = t['partyId'] as Map?;
+                                final name = (t['customerName']?.toString().isNotEmpty == true)
+                                    ? t['customerName'].toString()
+                                    : (party?['name']?.toString() ?? t['partyName']?.toString() ?? 'ग्राहक');
+                                final village = (t['customerVillage']?.toString().isNotEmpty == true)
+                                    ? t['customerVillage'].toString()
+                                    : (party?['village']?.toString() ?? t['partyVillage']?.toString() ?? '');
+                                final dtStr = (t['startTime']?.toString() ?? '').length >= 10
+                                    ? t['startTime'].toString().substring(0, 10)
+                                    : '';
+                                final code = t['billCode']?.toString() ?? '';
+                                final bill = _calcBill(t);
+                                final checked = selectedIds.contains(tid);
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: checked,
+                                  activeColor: AppColors.darkNavy,
+                                  title: Text(
+                                    '$name${village.isNotEmpty ? ' ($village)' : ''}',
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                  ),
+                                  subtitle: Text(
+                                    '$dtStr${code.isNotEmpty ? ' • #$code' : ''} • ₹$bill',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                  onChanged: (v) => setS(() {
+                                    if (v == true) {
+                                      selectedIds.add(tid);
+                                    } else {
+                                      selectedIds.remove(tid);
+                                    }
+                                  }),
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'चुने गए बिल: ${selectedIds.length}',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: AppColors.darkNavy,
+                              minimumSize: const Size(0, 46),
+                            ),
+                            icon: const Icon(Icons.print_outlined, size: 18),
+                            label: const Text('2 बिल / A4', style: TextStyle(fontWeight: FontWeight.w900)),
+                            onPressed: selectedIds.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(ctx);
+                                    _downloadBatchA4Pdf(selectedIds.toList(), '2up');
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.darkNavy,
+                              foregroundColor: AppColors.primary,
+                              minimumSize: const Size(0, 46),
+                            ),
+                            icon: const Icon(Icons.grid_view_rounded, size: 18),
+                            label: const Text('4 बिल / A4', style: TextStyle(fontWeight: FontWeight.w900)),
+                            onPressed: selectedIds.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(ctx);
+                                    _downloadBatchA4Pdf(selectedIds.toList(), '4up');
+                                  },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openEditBillSheet(Map<String, dynamic> t) async {
     final timerId = (t['id'] ?? t['_id'] ?? '').toString();
     if (timerId.isEmpty) return;
@@ -899,38 +1100,19 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
               ),
               const SizedBox(height: 8),
               if (timers.isNotEmpty) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
-                        icon: const Icon(Icons.print_outlined, size: 18, color: AppColors.darkNavy),
-                        label: const Text('📄 2 बिल / A4 प्रिंट', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                        onPressed: () {
-                          final ids = timers
-                              .map((e) => ((e as Map)['id'] ?? e['_id'] ?? '').toString())
-                              .where((s) => s.isNotEmpty)
-                              .toList();
-                          _downloadBatchA4Pdf(ids, '2up');
-                        },
-                      ),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.darkNavy,
+                      foregroundColor: AppColors.primary,
+                      minimumSize: const Size(0, 44),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
-                        icon: const Icon(Icons.grid_view_rounded, size: 18, color: AppColors.darkNavy),
-                        label: const Text('📑 4 बिल / A4 प्रिंट', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                        onPressed: () {
-                          final ids = timers
-                              .map((e) => ((e as Map)['id'] ?? e['_id'] ?? '').toString())
-                              .where((s) => s.isNotEmpty)
-                              .toList();
-                          _downloadBatchA4Pdf(ids, '4up');
-                        },
-                      ),
-                    ),
-                  ],
+                    icon: const Icon(Icons.checklist_rounded, size: 20),
+                    label: const Text('🖨️ बिल चुनकर एक साथ प्रिंट करें (2 या 4 / A4)',
+                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    onPressed: () => _openSelectiveBatchPrintSheet(timers),
+                  ),
                 ),
                 const SizedBox(height: 8),
               ],
