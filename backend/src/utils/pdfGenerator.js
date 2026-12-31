@@ -338,8 +338,8 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
   const rowCount = Math.max(5, Math.min(8, slots.length));
 
-  // Exact A5 Landscape (210 x 148 mm = 595.28 x 419.53 pt) — exact half of A4 with ZERO wasted bottom/side space!
-  const doc = new PDFDocument({ margin: 14, size: [595.28, 419.53] });
+  // Exact A5 Landscape (210 x 148 mm = 595.28 x 419.53 pt) — edge-to-edge half-A4 with ZERO wasted space!
+  const doc = new PDFDocument({ margin: 6, size: [595.28, 419.53] });
   doc.pipe(res);
   const fonts = registerFonts(doc);
 
@@ -368,16 +368,16 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     return `${h}:${String(r).padStart(2, '0')}`;
   };
 
-  // Clean White Print-Ready Exact Half-A4 (A5 Landscape 210 x 148 mm) — ZERO blank space!
+  // Clean White Print-Ready Exact Half-A4 (A5 Landscape 210 x 148 mm) — Edge-to-Edge ZERO blank space!
   const pw = doc.page.width;
   const ph = doc.page.height;
-  const boxTop = 14;
-  const boxH = ph - 28;
+  const boxTop = 6;
+  const boxH = ph - 12;
   doc.rect(0, 0, pw, ph).fill('#FFFFFF');
-  doc.lineWidth(1.2).rect(16, boxTop, pw - 32, boxH).stroke('#111827');
+  doc.lineWidth(1.2).rect(8, boxTop, pw - 16, boxH).stroke('#111827');
 
-  const x0 = 26;
-  const w = pw - 52;
+  const x0 = 18;
+  const w = pw - 36;
   let y = boxTop + 8;
 
   const vehLabel = `${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`;
@@ -426,9 +426,10 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   });
   y += 17;
 
+  const rowH = rowCount <= 6 ? 21 : 17;
   for (let i = 0; i < rowCount; i++) {
     const sl = slots[i];
-    doc.rect(x0, y, w, 16).stroke('#111827');
+    doc.rect(x0, y, w, rowH).stroke('#111827');
     let rx = x0;
     const rowVals = sl
       ? [
@@ -439,14 +440,14 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
         ]
       : ['', '', '', ''];
     rowVals.forEach((val, idx) => {
-      if (idx > 0) doc.moveTo(rx, y).lineTo(rx, y + 16).stroke('#111827');
+      if (idx > 0) doc.moveTo(rx, y).lineTo(rx, y + rowH).stroke('#111827');
       doc.fillColor(sl?.type === 'break' ? '#B45309' : '#111827')
         .font(fonts.regular)
-        .fontSize(8)
-        .text(val, rx + 2, y + 3.5, { width: cols[idx] - 4, align: 'center' });
+        .fontSize(9)
+        .text(val, rx + 2, y + (rowH - 10) / 2, { width: cols[idx] - 4, align: 'center' });
       rx += cols[idx];
     });
-    y += 16;
+    y += rowH;
   }
 
   const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
@@ -488,8 +489,8 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   });
 
   // Place Driver & Party signatures cleanly inside bottom of exact 210x148 mm A5 Landscape box!
-  const sigY = boxTop + boxH - 22;
-  doc.font(fonts.bold).fontSize(9.5).fillColor('#111827');
+  const sigY = boxTop + boxH - 20;
+  doc.font(fonts.bold).fontSize(10).fillColor('#111827');
   doc.text(`ड्राईवर (${timer.driverName || ''})`, x0, sigY, { width: w / 2 });
   doc.text('पार्टी हस्ताक्षर', x0 + w / 2, sigY, { width: w / 2, align: 'right' });
 

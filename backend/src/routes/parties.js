@@ -261,10 +261,38 @@ router.get(
       };
     });
 
+    // Also return all completed/billed timers for this party so Admin can multi-select & batch-print any bills!
+    const allPartyTimerDocs = await TimerSession.find({
+      partyId: party._id,
+      status: { $in: ['completed', 'billed'] },
+    })
+      .select('-locationHistory')
+      .populate('vehicleId', 'name')
+      .sort({ startTime: -1 })
+      .limit(60);
+
+    const printableTimers = allPartyTimerDocs.map((doc) => {
+      const t = doc.toJSON();
+      const mins = t.totalWorkMinutes || t.durationMinutes || 0;
+      const r = Number(t.rate || 0);
+      const calc = t.billingMode === 'per_trip' ? Math.round((t.tripsCount || 1) * r) : Math.round((mins * r) / 60);
+      const total = t.finalAmount != null ? Math.round(Number(t.finalAmount)) : calc;
+      return {
+        id: t.id,
+        billCode: t.billCode || (t.serialNo ? `#${t.serialNo}` : ''),
+        date: String(t.startTime || '').slice(0, 10),
+        vehicleName: t.vehicleId?.name || 'JCB',
+        totalAmount: total,
+        paidAmount: Math.round(Number(t.paidAmount || 0)),
+        paymentStatus: t.paymentStatus || 'due',
+      };
+    });
+
     res.json({
       success: true,
       party: await computePartyTotals(party),
       dueTimers,
+      printableTimers,
       timeline: enrichedTimeline.reverse(),
     });
   })
