@@ -336,10 +336,11 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   const slots = Array.isArray(timer.workSlots) && timer.workSlots.length > 0
     ? timer.workSlots
     : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
-  const rowCount = Math.max(5, Math.min(12, slots.length));
+  const rowCount = Math.max(5, Math.min(8, slots.length));
 
-  // Exact ISO A5 Paper Size: 148 x 210 mm (419.53 x 595.28 pt) — exact half of A4!
-  const doc = new PDFDocument({ margin: 18, size: 'A5' });
+  // A4 Portrait (210 x 297 mm) with the ENTIRE bill box + signatures strictly in the TOP HALF (above 148.5 mm fold line)!
+  // Works on EVERY printer automatically — print on full A4 & cut in half, OR feed pre-cut A4-half paper directly!
+  const doc = new PDFDocument({ margin: 16, size: 'A4' });
   doc.pipe(res);
   const fonts = registerFonts(doc);
 
@@ -368,15 +369,18 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     return `${h}:${String(r).padStart(2, '0')}`;
   };
 
-  // Clean White Print-Ready Compact JCB Slip + Crisp Black Border
+  // Clean White Print-Ready Half-A4 JCB Slip: Outer box & signatures fit strictly in TOP HALF of A4!
   const pw = doc.page.width;
   const ph = doc.page.height;
+  const halfH = Math.floor(ph / 2); // Exact 148.5 mm A4 middle fold line (~421 pt)
+  const boxTop = 14;
+  const boxH = halfH - 28; // Ends cleanly at ~143 mm (above the half-fold crease!)
   doc.rect(0, 0, pw, ph).fill('#FFFFFF');
-  doc.lineWidth(1.2).rect(12, 12, pw - 24, ph - 24).stroke('#111827');
+  doc.lineWidth(1.2).rect(16, boxTop, pw - 32, boxH).stroke('#111827');
 
-  const x0 = 20;
-  const w = pw - 40;
-  let y = 18;
+  const x0 = 26;
+  const w = pw - 52;
+  let y = boxTop + 8;
 
   const vehLabel = `${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`;
   doc.fillColor('#111827').font(fonts.bold).fontSize(13).text(vehLabel, x0, y, { width: w, align: 'center' });
@@ -452,9 +456,10 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   doc.fillColor('#111827').font(fonts.bold).fontSize(9).text('कुल काम', x0 + 4, y + 5, { width: cols[0] + cols[1] - 8, align: 'right' });
   doc.text(timer.billingMode === 'per_trip' ? `${timer.tripsCount || 1} फेरे` : fmtHHMM(workMins), x0 + cols[0] + cols[1] + 2, y + 5, { width: cols[2] - 4, align: 'center' });
   const rate = Number(timer.rate || 0);
-  const billed = timer.billingMode === 'per_trip'
+  const calcBilled = timer.billingMode === 'per_trip'
     ? round2((timer.tripsCount || 1) * rate)
     : round2((workMins * rate) / 60);
+  const billed = timer.finalAmount != null ? round2(Number(timer.finalAmount)) : calcBilled;
   doc.text(`₹${billed.toFixed(0)}`, x0 + cols[0] + cols[1] + cols[2] + 2, y + 5, { width: cols[3] - 4, align: 'center' });
   y += 23;
 
@@ -484,10 +489,17 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     y += 13;
   });
 
-  const sigY = ph - 34;
-  doc.font(fonts.bold).fontSize(8.5).fillColor('#111827');
+  // Place Driver & Party signatures cleanly INSIDE the bottom of the TOP-HALF box (strictly above A4 fold line!)
+  const sigY = boxTop + boxH - 22;
+  doc.font(fonts.bold).fontSize(9.5).fillColor('#111827');
   doc.text(`ड्राईवर (${timer.driverName || ''})`, x0, sigY, { width: w / 2 });
   doc.text('पार्टी हस्ताक्षर', x0 + w / 2, sigY, { width: w / 2, align: 'right' });
+
+  // Light dashed cut/fold guide right at the exact middle of A4 (148.5 mm)
+  doc.save();
+  doc.dash(5, { space: 4 }).lineWidth(0.7).moveTo(16, halfH).lineTo(pw - 16, halfH).stroke('#9CA3AF');
+  doc.undash();
+  doc.restore();
 
   doc.end();
 }
@@ -655,9 +667,10 @@ function drawJcbSlipInBox(doc, fonts, { businessName, timer, copyTag, x, y, w, h
 
   const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
   const rate = Number(timer.rate || 0);
-  const billed = timer.billingMode === 'per_trip'
+  const calcBilled = timer.billingMode === 'per_trip'
     ? round2((timer.tripsCount || 1) * rate)
     : round2((workMins * rate) / 60);
+  const billed = timer.finalAmount != null ? round2(Number(timer.finalAmount)) : calcBilled;
 
   doc.rect(x0, cy, iw, rowH + 2).fillAndStroke('#F3F4F6', '#111827');
   doc.fillColor('#111827').font(fonts.bold).fontSize(fsBody).text('कुल काम', x0 + 3, cy + 3.5, { width: cols[0] + cols[1] - 6, align: 'right' });
