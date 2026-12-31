@@ -338,9 +338,8 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     : [{ type: 'work', startTime: timer.startTime, endTime: timer.endTime, durationMinutes: timer.durationMinutes || 0 }];
   const rowCount = Math.max(5, Math.min(8, slots.length));
 
-  // A4 Portrait (210 x 297 mm) with the ENTIRE bill box + signatures strictly in the TOP HALF (above 148.5 mm fold line)!
-  // Works on EVERY printer automatically — print on full A4 & cut in half, OR feed pre-cut A4-half paper directly!
-  const doc = new PDFDocument({ margin: 16, size: 'A4' });
+  // Exact A5 Landscape (210 x 148 mm = 595.28 x 419.53 pt) — exact half of A4 with ZERO wasted bottom/side space!
+  const doc = new PDFDocument({ margin: 14, size: [595.28, 419.53] });
   doc.pipe(res);
   const fonts = registerFonts(doc);
 
@@ -369,12 +368,11 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     return `${h}:${String(r).padStart(2, '0')}`;
   };
 
-  // Clean White Print-Ready Half-A4 JCB Slip: Outer box & signatures fit strictly in TOP HALF of A4!
+  // Clean White Print-Ready Exact Half-A4 (A5 Landscape 210 x 148 mm) — ZERO blank space!
   const pw = doc.page.width;
   const ph = doc.page.height;
-  const halfH = Math.floor(ph / 2); // Exact 148.5 mm A4 middle fold line (~421 pt)
   const boxTop = 14;
-  const boxH = halfH - 28; // Ends cleanly at ~143 mm (above the half-fold crease!)
+  const boxH = ph - 28;
   doc.rect(0, 0, pw, ph).fill('#FFFFFF');
   doc.lineWidth(1.2).rect(16, boxTop, pw - 32, boxH).stroke('#111827');
 
@@ -489,17 +487,11 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     y += 13;
   });
 
-  // Place Driver & Party signatures cleanly INSIDE the bottom of the TOP-HALF box (strictly above A4 fold line!)
+  // Place Driver & Party signatures cleanly inside bottom of exact 210x148 mm A5 Landscape box!
   const sigY = boxTop + boxH - 22;
   doc.font(fonts.bold).fontSize(9.5).fillColor('#111827');
   doc.text(`ड्राईवर (${timer.driverName || ''})`, x0, sigY, { width: w / 2 });
   doc.text('पार्टी हस्ताक्षर', x0 + w / 2, sigY, { width: w / 2, align: 'right' });
-
-  // Light dashed cut/fold guide right at the exact middle of A4 (148.5 mm)
-  doc.save();
-  doc.dash(5, { space: 4 }).lineWidth(0.7).moveTo(16, halfH).lineTo(pw - 16, halfH).stroke('#9CA3AF');
-  doc.undash();
-  doc.restore();
 
   doc.end();
 }
