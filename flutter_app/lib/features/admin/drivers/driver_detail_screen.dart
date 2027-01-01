@@ -154,11 +154,18 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
             });
             try {
               final res = await ApiClient.get('/timers', query: {'driverId': widget.driverId});
-              final raw = (res['data'] as List<dynamic>? ?? [])
+              final allDriverTimers = (res['data'] as List<dynamic>? ?? [])
                   .map((e) => Map<String, dynamic>.from(e as Map))
-                  .where((t) => (t['startTime']?.toString() ?? '').startsWith(_month))
                   .toList();
-              if (raw.isNotEmpty) monthTimers = raw;
+              final inMonth = allDriverTimers.where((t) {
+                final iso = t['startTime']?.toString() ?? '';
+                final dt = DateTime.tryParse(iso);
+                if (dt == null) return iso.startsWith(_month);
+                final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+                return DateFormat('yyyy-MM').format(ist) == _month;
+              }).toList();
+              // If selected month (e.g. 1st Jan) has 0 bills yet, show all recent bills instead of empty screen!
+              monthTimers = inMonth.isNotEmpty ? inMonth : allDriverTimers;
             } catch (_) {}
             setS(() => loadingMonth = false);
           }
@@ -231,15 +238,16 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                               itemBuilder: (_, i) {
                                 final t = visible[i];
                                 final tid = (t['id'] ?? t['_id'] ?? '').toString();
-                                final party = t['partyId'] as Map?;
+                                final party = t['partyId'] is Map ? t['partyId'] as Map : null;
                                 final name = (t['customerName']?.toString().isNotEmpty == true)
                                     ? t['customerName'].toString()
                                     : (party?['name']?.toString() ?? t['partyName']?.toString() ?? 'ग्राहक');
                                 final village = (t['customerVillage']?.toString().isNotEmpty == true)
                                     ? t['customerVillage'].toString()
                                     : (party?['village']?.toString() ?? t['partyVillage']?.toString() ?? '');
-                                final dtStr = (t['startTime']?.toString() ?? '').length >= 10
-                                    ? t['startTime'].toString().substring(0, 10)
+                                final parsedDt = DateTime.tryParse(t['startTime']?.toString() ?? '');
+                                final dtStr = parsedDt != null
+                                    ? DateFormat('dd MMM yyyy').format(parsedDt.toUtc().add(const Duration(hours: 5, minutes: 30)))
                                     : '';
                                 final code = t['billCode']?.toString() ?? '';
                                 final bill = _calcBill(t);
