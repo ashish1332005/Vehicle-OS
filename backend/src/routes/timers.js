@@ -1390,7 +1390,7 @@ router.get(
     if (rawIds.length === 0) {
       return res.status(400).json({ success: false, error: 'At least one valid timer id required' });
     }
-    const layout = ['2up', '4up', '2copy'].includes(String(req.query.layout))
+    const layout = ['1up', '2up', '4up', '2copy'].includes(String(req.query.layout))
       ? String(req.query.layout)
       : '2up';
     const [docs, bizDoc] = await Promise.all([

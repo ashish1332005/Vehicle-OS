@@ -832,6 +832,26 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.success,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 44),
+                      ),
+                      icon: const Icon(Icons.description_outlined, size: 18),
+                      label: const Text('📄 हर बिल अलग पेज पर (1 बिल / A5)',
+                          style: TextStyle(fontWeight: FontWeight.w900)),
+                      onPressed: selectedIds.isEmpty
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              launchBatch('1up');
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Expanded(

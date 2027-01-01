@@ -700,6 +700,30 @@ export function streamMultiJcbBillPdf(res, { businessName, timers = [], layout =
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="jcb-bills-${layout}.pdf"`);
 
+  // '1up': Separate A5 Landscape (210x148 mm) page for EVERY selected bill (1 bill per half-A4 sheet!)
+  if (layout === '1up') {
+    const a5Doc = new PDFDocument({ margin: 6, size: [595.28, 419.53] });
+    a5Doc.pipe(res);
+    const a5Fonts = registerFonts(a5Doc);
+    const a5W = a5Doc.page.width;
+    const a5H = a5Doc.page.height;
+    timers.forEach((t, idx) => {
+      if (idx > 0) a5Doc.addPage({ margin: 6, size: [595.28, 419.53] });
+      a5Doc.rect(0, 0, a5W, a5H).fill('#FFFFFF');
+      drawJcbSlipInBox(a5Doc, a5Fonts, {
+        businessName,
+        timer: t,
+        x: 8,
+        y: 6,
+        w: a5W - 16,
+        h: a5H - 12,
+        compact: false,
+      });
+    });
+    a5Doc.end();
+    return;
+  }
+
   const doc = new PDFDocument({ margin: 18, size: 'A4' });
   doc.pipe(res);
   const fonts = registerFonts(doc);
