@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -155,7 +156,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     ];
 
     final sidebar = Container(
-      width: 260,
+      width: isDesktop ? 272 : 260,
       color: AppColors.darkNavy,
       child: SafeArea(
         child: Column(
@@ -166,19 +167,28 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 42,
+                    height: 42,
                     decoration: BoxDecoration(
                       color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(11),
                     ),
                     child: const Icon(Icons.construction, color: AppColors.darkNavy, size: 24),
                   ),
                   const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Vehicle OS',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 19),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Vehicle OS',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 19),
+                        ),
+                        Text(
+                          isDesktop ? 'Desktop Office Pro' : 'Admin Panel',
+                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700, fontSize: 11),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -264,6 +274,28 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (kIsWeb && isDesktop)
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white10,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.primary.withValues(alpha: 0.4)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.install_desktop, color: AppColors.primary, size: 20),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'ब्राउज़र के ऊपर ➕ Install दबाकर Desktop App बनाएं',
+                        style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             const Divider(color: Colors.white12, height: 1),
             ListTile(
               leading: const Icon(Icons.logout, color: Colors.white70),
@@ -287,6 +319,27 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
             )
           : null,
       actions: [
+        if (isDesktop) ...[
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: AppColors.darkNavy),
+            icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+            label: const Text('कैश हिसाब', style: TextStyle(fontWeight: FontWeight.w800)),
+            onPressed: () => _navigate(15),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: AppColors.darkNavy),
+            icon: const Icon(Icons.people_outline, size: 18),
+            label: const Text('पार्टी', style: TextStyle(fontWeight: FontWeight.w800)),
+            onPressed: () => _navigate(9),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: AppColors.darkNavy),
+            icon: const Icon(Icons.calendar_month_outlined, size: 18),
+            label: const Text('कैलेंडर', style: TextStyle(fontWeight: FontWeight.w800)),
+            onPressed: () => _navigate(1),
+          ),
+          const SizedBox(width: 6),
+        ],
         IconButton(
           tooltip: 'Notifications',
           onPressed: () => Navigator.push(
@@ -321,6 +374,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         },
         child: Scaffold(
           key: _scaffoldKey,
+          backgroundColor: AppColors.background,
           body: Row(
             children: [
               sidebar,
@@ -329,7 +383,14 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                   children: [
                     topBar,
                     const Divider(height: 1),
-                    Expanded(child: screens[_selectedIndex]),
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1320),
+                          child: screens[_selectedIndex],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

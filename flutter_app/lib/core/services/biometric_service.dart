@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,7 @@ class BiometricService {
   static Future<bool> isAvailable() => isSupported();
 
   static Future<bool> isSupported() async {
+    if (kIsWeb) return false;
     try {
       final canCheck = await _auth.canCheckBiometrics;
       final isSupported = await _auth.isDeviceSupported();
@@ -22,6 +24,7 @@ class BiometricService {
   }
 
   static Future<bool> authenticate({String reason = 'फिंगरप्रिंट से ऐप में प्रवेश करें'}) async {
+    if (kIsWeb) return false;
     try {
       return await _auth.authenticate(
         localizedReason: reason,

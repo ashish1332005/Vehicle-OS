@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 enum GpsStatus {
@@ -103,7 +104,7 @@ class LocationService {
     if (status != GpsStatus.ok) return;
 
     try {
-      final LocationSettings settings = Platform.isAndroid
+      final LocationSettings settings = (!kIsWeb && Platform.isAndroid)
           ? AndroidSettings(
               accuracy: LocationAccuracy.bestForNavigation,
               distanceFilter: 5,

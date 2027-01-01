@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +23,7 @@ class NotificationService {
   static void Function(String actionId, String? timerId)? onDriverAction;
 
   static Future<void> init() async {
-    if (_initialized) return;
+    if (kIsWeb || _initialized) return;
     try {
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidSettings);
@@ -52,6 +53,7 @@ class NotificationService {
 
   /// Persistent lock-screen banner for Driver while a job is running/paused.
   static Future<void> showDriverWorkBanner(TimerModel timer) async {
+    if (kIsWeb) return;
     await init();
     try {
       final isPaused = timer.isPaused;

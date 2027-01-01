@@ -1,0 +1,69 @@
+name: Deploy Desktop Web App (PWA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "flutter_app/**"
+      - ".github/workflows/deploy-web.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Web icons & PWA assets
+        working-directory: flutter_app
+        run: |
+          cp web/index.html /tmp/custom_index.html
+          cp web/manifest.json /tmp/custom_manifest.json
+          if [ ! -d "web/icons" ]; then
+            flutter create --platforms=web .
+          fi
+          cp /tmp/custom_index.html web/index.html
+          cp /tmp/custom_manifest.json web/manifest.json
+
+      - name: Install Flutter dependencies
+        working-directory: flutter_app
+        run: flutter pub get
+
+      - name: Build Flutter Web Release (Desktop PWA)
+        working-directory: flutter_app
+        run: |
+          flutter build web --release \
+            --base-href "/Vehicle-OS/" \
+            --dart-define=API_BASE_URL=https://vehicle-os.onrender.com
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Web build artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: flutter_app/build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

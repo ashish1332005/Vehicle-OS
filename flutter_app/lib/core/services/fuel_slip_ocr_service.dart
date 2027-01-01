@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'api_client.dart';
 
@@ -114,6 +115,7 @@ class FuelSlipOcrService {
   }
 
   static Future<FuelSlipOcrResult> scanFile(File file, {String mode = 'diesel'}) async {
+    if (kIsWeb) return const FuelSlipOcrResult();
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final inputImage = InputImage.fromFilePath(file.path);
