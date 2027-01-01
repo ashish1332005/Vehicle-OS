@@ -331,9 +331,9 @@ router.get(
         Payment.find({ collectedByDriverId: { $ne: null }, paymentMode: 'cash' }).select('collectedByDriverId amount date'),
         CashHandover.find().select('driverId amount date receiverName verifiedByBiometric verificationMethod').sort({ date: -1, createdAt: -1 }),
         Expense.find({ driverId: { $ne: null }, paymentMode: 'cash' }).select('driverId amount'),
-        Party.find().select('openingBalance'),
-        RentEntry.find().select('totalAmount'),
-        Payment.find().select('amount'),
+        Party.find().select('_id openingBalance'),
+        RentEntry.find().select('partyId totalAmount'),
+        Payment.find().select('partyId amount'),
       ]);
 
     const driverSettlements = activeDrivers.map((d) => {
@@ -372,13 +372,23 @@ router.get(
     const totalPendingFromDrivers = Math.round(
       driverSettlements.reduce((s, d) => s + Math.max(0, d.pendingToHandover), 0)
     );
+    // Compute party-by-party positive dues (ignores orphan deleted-party records & prevents one party's advance from subtracting another's due!)
+    const rentByPartyCb = new Map();
+    for (const r of allRentsBal) {
+      const pid = String(r.partyId || '');
+      if (pid) rentByPartyCb.set(pid, (rentByPartyCb.get(pid) || 0) + Number(r.totalAmount || 0));
+    }
+    const payByPartyCb = new Map();
+    for (const p of allPaysBal) {
+      const pid = String(p.partyId || '');
+      if (pid) payByPartyCb.set(pid, (payByPartyCb.get(pid) || 0) + Number(p.amount || 0));
+    }
     const totalDueFromParties = Math.round(
-      Math.max(
-        0,
-        allPartiesBal.reduce((s, p) => s + Number(p.openingBalance || 0), 0) +
-          allRentsBal.reduce((s, r) => s + Number(r.totalAmount || 0), 0) -
-          allPaysBal.reduce((s, p) => s + Number(p.amount || 0), 0)
-      )
+      allPartiesBal.reduce((sum, p) => {
+        const pid = String(p._id);
+        const due = Number(p.openingBalance || 0) + (rentByPartyCb.get(pid) || 0) - (payByPartyCb.get(pid) || 0);
+        return sum + (due > 0 ? due : 0);
+      }, 0)
     );
 
     res.json({
@@ -436,9 +446,9 @@ router.get(
       RentEntry.find({ date: today }).select('totalAmount'),
       RentEntry.find({ date: { $gte: start, $lte: end } }).select('totalAmount'),
       Expense.find({ date: { $gte: start, $lte: end } }).select('amount'),
-      Party.find().select('openingBalance'),
-      RentEntry.find().select('totalAmount'),
-      Payment.find().select('amount'),
+      Party.find().select('_id openingBalance'),
+      RentEntry.find().select('partyId totalAmount'),
+      Payment.find().select('partyId amount'),
       Supplier.find({ isActive: true }).select('openingBalance'),
       CreditPart.find({ status: 'billed' }).select('billedAmount'),
       SupplierPayment.find().select('amount'),
@@ -454,10 +464,24 @@ router.get(
         .limit(5),
     ]);
 
-    const partyOpening = allParties.reduce((s, p) => s + Number(p.openingBalance || 0), 0);
-    const totalRentAll = allRents.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
-    const totalPaidAll = allPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
-    const pendingFromParties = round2(Math.max(0, partyOpening + totalRentAll - totalPaidAll));
+    // Exact party-by-party positive due sum — matches Party List 100% (ignores orphan deleted-party records & advances!)
+    const rentByPartyDash = new Map();
+    for (const r of allRents) {
+      const pid = String(r.partyId || '');
+      if (pid) rentByPartyDash.set(pid, (rentByPartyDash.get(pid) || 0) + Number(r.totalAmount || 0));
+    }
+    const payByPartyDash = new Map();
+    for (const p of allPayments) {
+      const pid = String(p.partyId || '');
+      if (pid) payByPartyDash.set(pid, (payByPartyDash.get(pid) || 0) + Number(p.amount || 0));
+    }
+    const pendingFromParties = round2(
+      allParties.reduce((sum, p) => {
+        const pid = String(p._id);
+        const due = Number(p.openingBalance || 0) + (rentByPartyDash.get(pid) || 0) - (payByPartyDash.get(pid) || 0);
+        return sum + (due > 0 ? due : 0);
+      }, 0)
+    );
 
     const supplierOpening = allSuppliers.reduce((s, sp) => s + Number(sp.openingBalance || 0), 0);
     const totalSupplierPurchased = allBilledParts.reduce((s, cp) => s + Number(cp.billedAmount || 0), 0);
