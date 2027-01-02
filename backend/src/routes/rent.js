@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RentEntry, Vehicle, TimerSession, Payment } from '../models/index.js';
+import { RentEntry, Vehicle, TimerSession, Payment, Party } from '../models/index.js';
 import { reconcilePartyTimers } from './parties.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -524,9 +524,19 @@ router.put(
       if (newPartyId && oldPartyId !== newPartyId) {
         const newPartyDoc = await Party.findById(newPartyId).select('name village mobile').lean();
         linkedTimer.partyId = updated.partyId;
-        if (newPartyDoc?.name) linkedTimer.partyName = newPartyDoc.name;
-        if (newPartyDoc?.village !== undefined) linkedTimer.partyVillage = newPartyDoc.village || undefined;
-        if (newPartyDoc?.mobile !== undefined) linkedTimer.partyMobile = newPartyDoc.mobile || undefined;
+        if (newPartyDoc?.name) linkedTimer.customerName = newPartyDoc.name;
+        if (newPartyDoc?.village !== undefined) linkedTimer.customerVillage = newPartyDoc.village || undefined;
+        if (newPartyDoc?.mobile !== undefined) linkedTimer.customerMobile = newPartyDoc.mobile || undefined;
+
+        // Also transfer any Payment that was specifically recorded for this bill/timer from oldPartyId -> newPartyId!
+        const payMatch = [{ linkedTimerIds: linkedTimer._id }];
+        if (linkedTimer.billCode) {
+          payMatch.push({ notes: new RegExp(`बिल\\s*${linkedTimer.billCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
+        }
+        await Payment.updateMany(
+          { partyId: existing.partyId, $or: payMatch },
+          { $set: { partyId: updated.partyId } }
+        );
       }
       linkedTimer.finalAmount = Math.round(Number(updated.totalAmount || 0));
       linkedTimer.discountAmount = Math.round(Number(updated.discountAmount || 0));
