@@ -148,6 +148,22 @@ router.get(
   })
 );
 
+function formatRentQtyForDisplay(r) {
+  const mode = String(r.billingMode || 'per_hour');
+  const qty = Number(r.quantity || 0);
+  const rate = Number(r.rate || 0);
+  if (mode === 'per_trip') return `${qty} फेरे @ ₹${Math.round(rate)}`;
+  if (mode.includes('minute') || qty > 24) {
+    const m = Math.round(qty);
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    const hrRate = rate > 0 && rate < 100 ? Math.round(rate * 60) : Math.round(rate);
+    const durStr = h > 0 ? (rem > 0 ? `${h} घं ${rem} मि` : `${h} घं`) : `${rem} मि`;
+    return `${durStr} @ ₹${hrRate}/घंटा`;
+  }
+  return `${qty} घं @ ₹${Math.round(rate)}/घंटा`;
+}
+
 // GET /api/parties/:id/ledger
 router.get(
   '/:id/ledger',
@@ -198,7 +214,7 @@ router.get(
         date: r.date,
         debit: round2(r.totalAmount),
         credit: 0,
-        description: `${vName} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}${r.location ? ` (${r.location})` : ''}${statusTag}`,
+        description: `${vName} — ${formatRentQtyForDisplay(r)}${r.location ? ` (${r.location})` : ''}${statusTag}`,
         meta: r,
       };
     });
@@ -319,7 +335,7 @@ router.get(
         date: r.date,
         debit: round2(r.totalAmount),
         credit: 0,
-        description: `${r.vehicleId?.name || 'Vehicle'} - ${r.quantity} ${String(r.billingMode).replace('_', ' ')} @ Rs.${r.rate}`,
+        description: `${r.vehicleId?.name || 'Vehicle'} — ${formatRentQtyForDisplay(r)}`,
       };
     });
     const payments = payDocs.map((doc) => {
@@ -591,7 +607,7 @@ router.get(
 );
 
 // Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO: Opening Balance FIRST, then oldest bills!)
-async function reconcilePartyTimers(partyId) {
+export async function reconcilePartyTimers(partyId) {
   const [party, timers, payments] = await Promise.all([
     Party.findById(partyId).select('openingBalance'),
     TimerSession.find({ partyId, status: { $in: ['completed', 'billed'] } }).sort({ startTime: 1 }),

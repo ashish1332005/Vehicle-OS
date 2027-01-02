@@ -554,6 +554,24 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
+                ] else ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 42)),
+                    icon: const Icon(Icons.payments_outlined, color: AppColors.darkNavy),
+                    label: const Text('💵 रोकड़ी ग्राहक (Walk-in Cash) में भेजें',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    onPressed: () async {
+                      await ApiClient.put('/parties/${_party.id}', body: {'isWalkIn': true});
+                      await _loadLedger();
+                      if (mounted) {
+                        await context.read<AppDataProvider>().loadParties();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('रोकड़ी ग्राहक टैब में भेज दिया गया ✓'), backgroundColor: AppColors.success),
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
                 ],
                 const Text('खाता-बही (Ledger Timeline)',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),

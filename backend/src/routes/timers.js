@@ -655,6 +655,24 @@ router.post(
       await Party.findByIdAndUpdate(resolvedPartyId, { isWalkIn: true });
     }
 
+    // Smart startReadingHours: use real OCR/manual reading if provided (and update Vehicle.currentHours),
+    // otherwise continue seamlessly from the highest of Vehicle.currentHours or last job's endReadingHours (never repeat old reading!)
+    let startReadingVal = data.startReadingHours;
+    if (startReadingVal != null && Number(startReadingVal) > 0) {
+      startReadingVal = Number(Number(startReadingVal).toFixed(1));
+      await Vehicle.findByIdAndUpdate(vehicle._id, { $max: { currentHours: startReadingVal } });
+    } else {
+      const lastSession = await TimerSession.findOne({
+        vehicleId: vehicle._id,
+        endReadingHours: { $ne: null },
+      })
+        .select('endReadingHours')
+        .sort({ createdAt: -1 })
+        .lean();
+      const candidate = Math.max(Number(vehicle.currentHours || 0), Number(lastSession?.endReadingHours || 0));
+      startReadingVal = Number(candidate.toFixed(1));
+    }
+
     const created = await TimerSession.create({
       clientId: data.clientId || undefined,
       billYear,
@@ -666,7 +684,7 @@ router.post(
       workName: data.workName || undefined,
       startTime,
       workSlots: [{ type: 'work', startTime }],
-      startReadingHours: data.startReadingHours ?? vehicle.currentHours,
+      startReadingHours: startReadingVal,
       billingMode: data.billingMode,
       rate,
       agreedRate: data.agreedRate ?? undefined,

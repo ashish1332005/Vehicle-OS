@@ -107,12 +107,14 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
     TimerModel t,
     AppDataProvider data, {
     List<TimerModel>? allCustomerDueBills,
+    int? overridePartyDue,
   }) async {
     final bills = (allCustomerDueBills != null && allCustomerDueBills.isNotEmpty)
         ? (List<TimerModel>.from(allCustomerDueBills)..sort((a, b) => a.startTime.compareTo(b.startTime)))
         : [t];
-    final totalDue = bills.fold<int>(
+    final calcDue = bills.fold<int>(
         0, (s, b) => s + (_calcBill(b) - b.paidAmount.round()).clamp(0, 9999999));
+    final totalDue = overridePartyDue != null && overridePartyDue > 0 ? overridePartyDue : calcDue;
     final amtCtrl = TextEditingController();
     final narrCtrl = TextEditingController(
       text: bills.length > 1
@@ -583,12 +585,21 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                             children: grouped.entries.map((entry) {
                               final bills = entry.value;
                               final first = bills.first;
-                              final name = (first.customerName?.isNotEmpty == true)
-                                  ? first.customerName!
-                                  : (first.partyName ?? 'ग्राहक');
-                              final village = first.customerVillage ?? '';
-                              final totalDue = bills.fold<int>(
+                              final matchedParty = data.parties.where((p) => p.id == first.partyId).firstOrNull;
+                              // Use live Admin Party.dueAmount when linked so Driver & Admin ALWAYS show 100% identical balance!
+                              if (matchedParty != null && matchedParty.dueAmount <= 0) {
+                                return const SizedBox.shrink();
+                              }
+                              final name = matchedParty?.name ??
+                                  ((first.customerName?.isNotEmpty == true)
+                                      ? first.customerName!
+                                      : (first.partyName ?? 'ग्राहक'));
+                              final village = (matchedParty?.village?.isNotEmpty == true)
+                                  ? matchedParty!.village!
+                                  : (first.customerVillage ?? '');
+                              final timerDue = bills.fold<int>(
                                   0, (s, b) => s + (_calcBill(b) - b.paidAmount.round()).clamp(0, 9999999));
+                              final totalDue = matchedParty != null ? matchedParty.dueAmount.round() : timerDue;
 
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
@@ -596,7 +607,12 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
                                   borderColor: AppColors.danger,
                                   onTap: () {
                                     Navigator.pop(ctx);
-                                    _openReceiptVoucherDialog(bills.first, data, allCustomerDueBills: bills);
+                                    _openReceiptVoucherDialog(
+                                      bills.first,
+                                      data,
+                                      allCustomerDueBills: bills,
+                                      overridePartyDue: totalDue,
+                                    );
                                   },
                                   child: Row(
                                     children: [

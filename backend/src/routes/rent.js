@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RentEntry, Vehicle } from '../models/index.js';
+import { RentEntry, Vehicle, TimerSession } from '../models/index.js';
+import { reconcilePartyTimers } from './parties.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -199,6 +200,27 @@ router.put(
       { ...data, billingMode, items: normalizedItems, quantity, rate, originalAmount, discountAmount, totalAmount },
       { new: true }
     );
+
+    // Permanently keep linked TimerSession + Party FIFO status 100% synced whenever Admin edits a RentEntry!
+    const linkedTimer = await TimerSession.findOne({ rentEntryId: updated._id });
+    if (linkedTimer) {
+      linkedTimer.finalAmount = Math.round(Number(updated.totalAmount || 0));
+      linkedTimer.discountAmount = Math.round(Number(updated.discountAmount || 0));
+      if (String(updated.billingMode).includes('minute') || Number(updated.quantity || 0) > 24) {
+        const mins = Math.round(Number(updated.quantity || 0));
+        linkedTimer.totalWorkMinutes = mins;
+        linkedTimer.durationMinutes = mins;
+        linkedTimer.durationHours = round2(mins / 60);
+      }
+      const hrRate = Number(updated.rate || 0) > 0 && Number(updated.rate || 0) < 100
+        ? Math.round(Number(updated.rate) * 60)
+        : Number(updated.rate || linkedTimer.rate || 0);
+      if (hrRate > 0) linkedTimer.rate = hrRate;
+      await linkedTimer.save();
+    }
+    if (updated?.partyId) {
+      await reconcilePartyTimers(updated.partyId);
+    }
     await logAudit({
       user: req.user,
       action: 'UPDATE',

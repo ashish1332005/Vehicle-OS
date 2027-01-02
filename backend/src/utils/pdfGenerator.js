@@ -368,30 +368,31 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
     return `${h}:${String(r).padStart(2, '0')}`;
   };
 
-  // Clean White Print-Ready Exact Half-A4 (A5 Landscape 210 x 148 mm) — Edge-to-Edge ZERO blank space!
+  // Clean White Print-Ready Exact Half-A4 (A5 Landscape 210 x 148 mm) — Larger text + Punch-safe margins!
   const pw = doc.page.width;
   const ph = doc.page.height;
   const boxTop = 6;
   const boxH = ph - 12;
   doc.rect(0, 0, pw, ph).fill('#FFFFFF');
-  doc.lineWidth(1.2).rect(8, boxTop, pw - 16, boxH).stroke('#111827');
+  doc.lineWidth(1.3).rect(14, boxTop, pw - 28, boxH).stroke('#111827');
 
-  const x0 = 18;
-  const w = pw - 36;
+  // Extra left/right inner padding (x0 = 32) so punch holes NEVER cut Party Name or Bill No!
+  const x0 = 32;
+  const w = pw - 64;
   let y = boxTop + 8;
 
   const vehLabel = `${timer.vehicleName || 'JCB'}${timer.registrationNo ? ` (${timer.registrationNo})` : ''}`;
-  doc.fillColor('#111827').font(fonts.bold).fontSize(13).text(vehLabel, x0, y, { width: w, align: 'center' });
-  y += 16;
-  doc.font(fonts.regular).fontSize(8.5).text(businessName || '', x0, y, { width: w, align: 'center' });
-  y += 13;
+  doc.fillColor('#111827').font(fonts.bold).fontSize(16).text(vehLabel, x0, y, { width: w, align: 'center' });
+  y += 19;
+  doc.font(fonts.bold).fontSize(10.5).text(businessName || '', x0, y, { width: w, align: 'center' });
+  y += 15;
 
-  doc.font(fonts.bold).fontSize(9).fillColor('#111827').text('क्रमांक: ', x0, y, { continued: true });
+  doc.font(fonts.bold).fontSize(11.5).fillColor('#111827').text('क्रमांक: ', x0, y, { continued: true });
   doc.fillColor('#DC2626').text(String(serial));
-  doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 120, y, { width: 120, align: 'right' });
-  y += 14;
-  doc.moveTo(x0, y).lineTo(x0 + w, y).lineWidth(0.7).stroke('#111827');
-  y += 5;
+  doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 150, y, { width: 150, align: 'right' });
+  y += 17;
+  doc.moveTo(x0, y).lineTo(x0 + w, y).lineWidth(0.8).stroke('#111827');
+  y += 6;
 
   const custName = timer.customerName || timer.partyName || '-';
   const village = timer.customerVillage || timer.partyVillage || '-';
@@ -400,31 +401,31 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   const fmtReading = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : '-');
   const reading = `${fmtReading(timer.startReadingHours)} -> ${fmtReading(timer.endReadingHours)}`;
 
-  const drawField = (label, val) => {
-    doc.font(fonts.bold).fontSize(8.8).fillColor('#111827').text(`${label}: `, x0, y, { continued: true });
-    doc.font(fonts.regular).text(String(val));
-    y += 14;
-    doc.moveTo(x0, y - 2).lineTo(x0 + w, y - 2).lineWidth(0.4).stroke('#9CA3AF');
-  };
+  // Center-aligned big bold Party Name (punch-safe, never hits corners!)
+  doc.font(fonts.bold).fontSize(13.5).fillColor('#111827')
+    .text(`नाम: ${custName}${village !== '-' ? ` (${village})` : ''}`, x0, y, { width: w, align: 'center' });
+  y += 19;
+  doc.moveTo(x0, y - 2).lineTo(x0 + w, y - 2).lineWidth(0.5).stroke('#9CA3AF');
 
-  drawField('नाम', `${custName}${village !== '-' ? ` (${village})` : ''}`);
-  drawField('कार्य', workName);
-
-  doc.font(fonts.bold).fontSize(8.8).text('रिडिंग: ', x0, y, { continued: true });
-  doc.font(fonts.regular).text(reading);
+  doc.font(fonts.bold).fontSize(10.5).text('कार्य: ', x0, y, { continued: true });
+  doc.font(fonts.regular).text(workName);
   doc.font(fonts.bold).text('मोबाईल: ', x0 + w / 2, y, { continued: true });
   doc.font(fonts.regular).text(mobile);
-  y += 15;
+  y += 16;
+
+  doc.font(fonts.bold).fontSize(10.5).text('रिडिंग: ', x0, y, { continued: true });
+  doc.font(fonts.regular).text(reading);
+  y += 17;
 
   const cols = [w * 0.27, w * 0.27, w * 0.20, w * 0.26];
   const headers = ['चालू', 'बन्द', 'कुल', 'विवरण'];
-  doc.rect(x0, y, w, 17).fillAndStroke('#F3F4F6', '#111827');
+  doc.rect(x0, y, w, 20).fillAndStroke('#F3F4F6', '#111827');
   let cx = x0;
   headers.forEach((h, i) => {
-    doc.fillColor('#111827').font(fonts.bold).fontSize(8.5).text(h, cx + 3, y + 4, { width: cols[i] - 6, align: 'center' });
+    doc.fillColor('#111827').font(fonts.bold).fontSize(10.5).text(h, cx + 3, y + 4.5, { width: cols[i] - 6, align: 'center' });
     cx += cols[i];
   });
-  y += 17;
+  y += 20;
 
   const rowH = rowCount <= 6 ? 21 : 17;
   for (let i = 0; i < rowCount; i++) {
@@ -473,7 +474,7 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
           ? `भुगतान: आंशिक (₹${Math.round(Number(timer.paidAmount || 0))} मिला)`
           : 'भुगतान: उधार / बाकी (DUE)';
   const detailLines = [
-    `रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'}${maxRate > rate ? ` (छूट: ₹${disc.toFixed(0)})` : ''} • कुल: ₹${billed.toFixed(0)}`,
+    `रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'} • कुल राशि: ₹${billed.toFixed(0)}`,
     payStatus,
     timer.totalBreakMinutes > 0 ? `ब्रेक: ${fmtHHMM(timer.totalBreakMinutes)} (बिल में शामिल नहीं)` : '',
     timer.notes ? `विवरण: ${timer.notes}` : '',
@@ -482,10 +483,10 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   detailLines.forEach((line, idx) => {
     const isStatus = idx === 1;
     doc.font(isStatus ? fonts.bold : fonts.regular)
-      .fontSize(8.5)
+      .fontSize(10.5)
       .fillColor(isStatus ? (timer.paymentStatus?.startsWith('paid') ? '#15803D' : '#DC2626') : '#111827')
       .text(line, x0 + 2, y, { width: w - 4 });
-    y += 13;
+    y += 15;
   });
 
   // Place Driver & Party signatures cleanly inside bottom of exact 210x148 mm A5 Landscape box!
@@ -612,9 +613,9 @@ function drawJcbSlipInBox(doc, fonts, { businessName, timer, copyTag, x, y, w, h
   const fmtReading = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : '-');
   const reading = `${fmtReading(timer.startReadingHours)} -> ${fmtReading(timer.endReadingHours)}`;
 
-  doc.font(fonts.bold).fontSize(fsBody).text('नाम: ', x0, cy, { continued: true });
-  doc.font(fonts.regular).text(`${custName}${village !== '-' ? ` (${village})` : ''}`, { width: iw });
-  cy += fsBody + 4;
+  doc.font(fonts.bold).fontSize(compact ? fsBody + 1 : fsBody + 2.5).fillColor('#111827')
+    .text(`नाम: ${custName}${village !== '-' ? ` (${village})` : ''}`, x0, cy, { width: iw, align: 'center' });
+  cy += (compact ? fsBody + 4 : fsBody + 6);
   doc.font(fonts.bold).text('कार्य: ', x0, cy, { continued: true });
   doc.font(fonts.regular).text(`${workName}  •  मो: ${mobile}`, { width: iw });
   cy += fsBody + 4;
@@ -679,7 +680,7 @@ function drawJcbSlipInBox(doc, fonts, { businessName, timer, copyTag, x, y, w, h
       ? `भुगतान: आंशिक (₹${Math.round(Number(timer.paidAmount || 0))} मिला)`
       : 'भुगतान: उधार / बाकी (DUE)';
   doc.font(fonts.regular).fontSize(fsBody - 0.5).fillColor('#111827')
-    .text(`रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'}${disc > 0 ? ` • छूट: ₹${disc.toFixed(0)}` : ''}`, x0, cy, { width: iw });
+    .text(`रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'} • कुल राशि: ₹${billed.toFixed(0)}`, x0, cy, { width: iw });
   cy += fsBody + 3;
   doc.font(fonts.bold).fontSize(fsBody - 0.3).fillColor(isPaid ? '#15803D' : '#DC2626')
     .text(payText, x0, cy, { width: iw });

@@ -15,9 +15,25 @@ class AttendanceScreen extends StatefulWidget {
 
 class _AttendanceScreenState extends State<AttendanceScreen> {
   final Map<String, String> _statuses = {};
-  final String _today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String _selectedDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
   String _month = DateFormat('yyyy-MM').format(DateTime.now());
   bool _saving = false;
+
+  Future<void> _pickDate() async {
+    final init = DateTime.tryParse(_selectedDate) ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: init,
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now().add(const Duration(days: 7)),
+    );
+    if (picked != null) {
+      setState(() {
+        _selectedDate = DateFormat('yyyy-MM-dd').format(picked);
+        _month = DateFormat('yyyy-MM').format(picked);
+      });
+    }
+  }
 
   void _setAll(String status) {
     final drivers = context.read<AppDataProvider>().drivers;
@@ -29,73 +45,139 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _showCalendar(String driverId, String driverName) async {
-    try {
-      final res = await ApiClient.get('/drivers/attendance/calendar', query: {'month': _month});
-      final list = res['data'] as List<dynamic>? ?? [];
-      final matches = list
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .where((e) => e['driverId']?.toString() == driverId);
-      final driverCal = matches.isEmpty ? null : matches.first;
-      final days = Map<String, dynamic>.from((driverCal?['days'] as Map?) ?? {});
-      final summary = Map<String, dynamic>.from((driverCal?['summary'] as Map?) ?? {});
+    String calMonth = _month;
+    Map<String, dynamic> days = {};
+    Map<String, dynamic> summary = {};
+    bool loading = true;
 
-      if (!mounted) return;
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: Text('$driverName — कैलेंडर ($_month)'),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+    Future<void> loadCal(StateSetter setD) async {
+      setD(() => loading = true);
+      try {
+        final res = await ApiClient.get('/drivers/attendance/calendar', query: {'month': calMonth});
+        final list = res['data'] as List<dynamic>? ?? [];
+        final matches = list
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((e) => e['driverId']?.toString() == driverId);
+        final driverCal = matches.isEmpty ? null : matches.first;
+        days = Map<String, dynamic>.from((driverCal?['days'] as Map?) ?? {});
+        summary = Map<String, dynamic>.from((driverCal?['summary'] as Map?) ?? {});
+      } catch (_) {}
+      setD(() => loading = false);
+    }
+
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          if (loading && days.isEmpty) {
+            Future.microtask(() => loadCal(setD));
+          }
+          final dt = DateTime.tryParse('$calMonth-01') ?? DateTime.now();
+          final daysInMonth = DateTime(dt.year, dt.month + 1, 0).day;
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
               children: [
-                Text(
-                  'Full: ${summary['full'] ?? 0}  •  Half: ${summary['half'] ?? 0}  •  Absent: ${summary['absent'] ?? 0}',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: () {
+                    final prev = DateTime(dt.year, dt.month - 1, 1);
+                    calMonth = DateFormat('yyyy-MM').format(prev);
+                    loadCal(setD);
+                  },
                 ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: days.entries.map((e) {
-                    final dayNum = e.key.split('-').last;
-                    final status = e.value?.toString();
-                    final bg = switch (status) {
-                      'full' => AppColors.success,
-                      'half' => AppColors.warning,
-                      'absent' => AppColors.danger,
-                      _ => AppColors.background,
-                    };
-                    final fg = status != null ? Colors.white : AppColors.textSecondary;
-                    return Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: bg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(dayNum, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 12)),
-                    );
-                  }).toList(),
+                Expanded(
+                  child: Text('$driverName\n$calMonth',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: () {
+                    final next = DateTime(dt.year, dt.month + 1, 1);
+                    calMonth = DateFormat('yyyy-MM').format(next);
+                    loadCal(setD);
+                  },
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें')),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-        );
-      }
-    }
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Full: ${summary['full'] ?? 0} • Half: ${summary['half'] ?? 0} • Absent: ${summary['absent'] ?? 0}',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('किसी भी तारीख़ पर टैप कर हाज़िरी लगाएं (हरा=Full, पीला=Half, लाल=Absent)',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                  const SizedBox(height: 10),
+                  if (loading)
+                    const Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())
+                  else
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(daysInMonth, (i) {
+                        final dayNum = (i + 1).toString().padLeft(2, '0');
+                        final dateStr = '$calMonth-$dayNum';
+                        final status = days[dateStr]?.toString();
+                        final bg = switch (status) {
+                          'full' => AppColors.success,
+                          'half' => AppColors.warning,
+                          'absent' => AppColors.danger,
+                          _ => AppColors.background,
+                        };
+                        final fg = status != null ? Colors.white : AppColors.textSecondary;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () async {
+                            final nextStatus = switch (status) {
+                              null => 'full',
+                              'full' => 'half',
+                              'half' => 'absent',
+                              _ => 'full',
+                            };
+                            days[dateStr] = nextStatus;
+                            setD(() {});
+                            try {
+                              await ApiClient.post('/drivers/attendance/bulk', body: {
+                                'date': dateStr,
+                                'records': [
+                                  {'driverId': driverId, 'status': nextStatus}
+                                ],
+                              });
+                              await loadCal(setD);
+                            } catch (_) {}
+                          },
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(dayNum, style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 12)),
+                          ),
+                        );
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें')),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _saveBulk() async {
@@ -110,12 +192,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               })
           .toList();
       await ApiClient.post('/drivers/attendance/bulk', body: {
-        'date': _today,
+        'date': _selectedDate,
         'records': records,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('सभी ड्राइवरों की हाज़िरी सेव हो गई!'), backgroundColor: AppColors.success),
+          SnackBar(content: Text('$_selectedDate की हाज़िरी सेव हो गई! ✅'), backgroundColor: AppColors.success),
         );
       }
     } catch (e) {
@@ -133,7 +215,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Widget build(BuildContext context) {
     final drivers = context.watch<AppDataProvider>().drivers;
     return Scaffold(
-      appBar: AppBar(title: Text('बल्क हाज़िरी ($_today)')),
+      appBar: AppBar(
+        title: Text('हाज़िरी ($_selectedDate)'),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.calendar_month, color: AppColors.darkNavy),
+            label: const Text('तारीख़ चुनें', style: TextStyle(fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+            onPressed: _pickDate,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
