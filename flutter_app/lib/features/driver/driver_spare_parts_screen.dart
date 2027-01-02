@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -44,6 +46,8 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
   final _picker = ImagePicker();
 
   File? _photoFile;
+  Uint8List? _photoBytes;
+  String? _photoName;
   String? _uploadedPhotoUrl;
   bool _scanningOcr = false;
   String? _ocrMessage;
@@ -112,14 +116,18 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
     try {
       final picked = await _picker.pickImage(source: source, imageQuality: 78, maxWidth: 1440);
       if (picked == null || !mounted) return;
-      final file = File(picked.path);
+      final bytes = await picked.readAsBytes();
+      final file = kIsWeb ? null : File(picked.path);
       setState(() {
         _photoFile = file;
+        _photoBytes = bytes;
+        _photoName = picked.name.isNotEmpty ? picked.name : 'slip.jpg';
         _uploadedPhotoUrl = null;
-        _scanningOcr = true;
-        _ocrMessage = null;
+        _scanningOcr = !kIsWeb;
+        _ocrMessage = kIsWeb ? 'फोटो जुड़ गई है — कृपया विवरण जांचें' : null;
         _ocrMatched = false;
       });
+      if (kIsWeb || file == null) return;
 
       final result = await FuelSlipOcrService.scanSmart(file, mode: _mode);
       if (!mounted) return;
@@ -249,11 +257,12 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
       silentCoords = await LocationService.getCurrentCoords(requestPermission: false);
     } catch (_) {}
 
-    // Upload bill photo ONCE and reuse URL if user confirms duplicate retry
-    if (_photoFile != null && (_uploadedPhotoUrl == null || _uploadedPhotoUrl!.isEmpty)) {
+    // Upload bill photo ONCE and reuse URL if user confirms duplicate retry (Web & Mobile safe!)
+    if (_photoBytes != null && (_uploadedPhotoUrl == null || _uploadedPhotoUrl!.isEmpty)) {
       try {
-        final up = await ApiClient.uploadFile(
-          file: _photoFile!,
+        final up = await ApiClient.uploadBytes(
+          bytes: _photoBytes!,
+          filename: _photoName ?? 'slip.jpg',
           entityType: 'credit_part',
           entityId: _vehicleId!,
           category: 'bill',
@@ -652,20 +661,22 @@ class _DriverSparePartsScreenState extends State<DriverSparePartsScreen> {
           ),
         ],
 
-        if (_photoFile != null) ...[
+        if (_photoBytes != null) ...[
           const SizedBox(height: 10),
           Stack(
             alignment: Alignment.topRight,
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.file(_photoFile!, height: 140, width: double.infinity, fit: BoxFit.cover),
+                child: Image.memory(_photoBytes!, height: 140, width: double.infinity, fit: BoxFit.cover),
               ),
               IconButton(
                 style: IconButton.styleFrom(backgroundColor: Colors.black54),
                 icon: const Icon(Icons.close, color: Colors.white),
                 onPressed: () => setState(() {
                   _photoFile = null;
+                  _photoBytes = null;
+                  _photoName = null;
                   _uploadedPhotoUrl = null;
                   _ocrMessage = null;
                   _ocrMatched = false;

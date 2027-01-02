@@ -222,7 +222,15 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
     );
 
     final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
-    if (ok == true && amt > 0) {
+    if (ok == true) {
+      if (amt <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सही राशि (₹) दर्ज करें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
       final verified = await BiometricService.authenticate(
         reason: '$receiverName — ₹${amt.toStringAsFixed(0)} कैश प्राप्ति वेरिफाई करें',
       );
@@ -234,20 +242,28 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
         }
         return;
       }
-      await ApiClient.post('/handovers', body: {
-        'date': _selectedDate,
-        'driverId': selectedDriverId,
-        'receiverType': receiverType,
-        if (receiverType == 'family') 'receiverId': receiverId,
-        'receiverName': receiverName,
-        'amount': amt,
-        'verifiedByBiometric': true,
-      });
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('₹${amt.toStringAsFixed(0)} कैश जमा सेव व वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
-        );
+      try {
+        await ApiClient.post('/handovers', body: {
+          'date': _selectedDate,
+          'driverId': selectedDriverId,
+          'receiverType': receiverType,
+          if (receiverType == 'family') 'receiverId': receiverId,
+          'receiverName': receiverName,
+          'amount': amt,
+          'verifiedByBiometric': true,
+        });
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('₹${amt.toStringAsFixed(0)} कैश जमा सेव व वेरिफाई हो गया ✓'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
       }
     }
   }
@@ -475,8 +491,33 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
                           backgroundColor: AppColors.successLight,
                           deleteIcon: const Icon(Icons.close, size: 16, color: AppColors.danger),
                           onDeleted: () async {
-                            await ApiClient.delete('/handovers/family/${f['id']}');
-                            await _load();
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                title: const Text('परिवार सदस्य हटाएं?'),
+                                content: Text('क्या "${f['name']}" को कैश वेरिफाई सूची से हटाना है?'),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('हटाएं'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm != true) return;
+                            try {
+                              await ApiClient.delete('/handovers/family/${f['id']}');
+                              await _load();
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                                );
+                              }
+                            }
                           },
                         );
                       }).toList(),

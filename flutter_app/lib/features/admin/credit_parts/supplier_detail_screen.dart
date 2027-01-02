@@ -146,20 +146,24 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
         scanning = !kIsWeb;
       });
       if (kIsWeb) return;
-      final ocr = await FuelSlipOcrService.scanSmart(File(x.path));
-      setD(() {
-        scanning = false;
-        if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
-        if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
-        if (ocr.billNo?.isNotEmpty == true) billCtrl.text = ocr.billNo!;
-        if (ocr.vehicleHint?.isNotEmpty == true) {
-          final vh = ocr.vehicleHint!.toLowerCase();
-          final m = data.vehicles.where((v) =>
-              v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
-          if (m.isNotEmpty) vehId = m.first.id;
-        }
-        if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
-      });
+      try {
+        final ocr = await FuelSlipOcrService.scanSmart(File(x.path));
+        setD(() {
+          if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+          if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
+          if (ocr.billNo?.isNotEmpty == true) billCtrl.text = ocr.billNo!;
+          if (ocr.vehicleHint?.isNotEmpty == true) {
+            final vh = ocr.vehicleHint!.toLowerCase();
+            final m = data.vehicles.where((v) =>
+                v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+            if (m.isNotEmpty) vehId = m.first.id;
+          }
+          if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
+        });
+      } catch (_) {
+      } finally {
+        setD(() => scanning = false);
+      }
     }
 
     final ok = await showDialog<bool>(
@@ -505,21 +509,38 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
       ),
     );
 
-    if (ok == true && (double.tryParse(amountCtrl.text.trim()) ?? 0) > 0) {
-      await ApiClient.post('/credit-parts/${pb['id']}/reconcile', body: {
-        'amount': double.parse(amountCtrl.text.trim()),
-        'billNo': billCtrl.text.trim().isEmpty ? null : billCtrl.text.trim(),
-        'billedDate': DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        'isCashPurchase': isCash,
-        'paymentMode': mode,
-      });
-      await _loadLedger();
-      if (mounted) {
-        await Future.wait([
-          context.read<AppDataProvider>().loadCreditParts(),
-          context.read<AppDataProvider>().loadSuppliers(),
-          context.read<AppDataProvider>().loadDashboard(),
-        ]);
+    if (ok == true) {
+      final parsedAmt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+      if (parsedAmt <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सही बिल राशि (₹) दर्ज करें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
+      try {
+        await ApiClient.post('/credit-parts/${pb['id']}/reconcile', body: {
+          'amount': parsedAmt,
+          'billNo': billCtrl.text.trim().isEmpty ? null : billCtrl.text.trim(),
+          'billedDate': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+          'isCashPurchase': isCash,
+          'paymentMode': mode,
+        });
+        await _loadLedger();
+        if (mounted) {
+          await Future.wait([
+            context.read<AppDataProvider>().loadCreditParts(),
+            context.read<AppDataProvider>().loadSuppliers(),
+            context.read<AppDataProvider>().loadDashboard(),
+          ]);
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
       }
     }
   }
@@ -576,16 +597,24 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
     );
 
     if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      await ApiClient.put('/suppliers/${widget.supplierId}', body: {
-        'name': nameCtrl.text.trim(),
-        'type': type,
-        'ownerName': ownerCtrl.text.trim().isEmpty ? null : ownerCtrl.text.trim(),
-        'mobile': mobileCtrl.text.trim().isEmpty ? null : mobileCtrl.text.trim(),
-        'village': villageCtrl.text.trim().isEmpty ? null : villageCtrl.text.trim(),
-        'openingBalance': double.tryParse(openCtrl.text.trim()) ?? 0,
-      });
-      await _loadLedger();
-      if (mounted) await context.read<AppDataProvider>().loadSuppliers();
+      try {
+        await ApiClient.put('/suppliers/${widget.supplierId}', body: {
+          'name': nameCtrl.text.trim(),
+          'type': type,
+          'ownerName': ownerCtrl.text.trim().isEmpty ? null : ownerCtrl.text.trim(),
+          'mobile': mobileCtrl.text.trim().isEmpty ? null : mobileCtrl.text.trim(),
+          'village': villageCtrl.text.trim().isEmpty ? null : villageCtrl.text.trim(),
+          'openingBalance': double.tryParse(openCtrl.text.trim()) ?? 0,
+        });
+        await _loadLedger();
+        if (mounted) await context.read<AppDataProvider>().loadSuppliers();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
     }
   }
 
@@ -762,7 +791,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: DropdownButtonFormField<String?>(
-                            value: _vehicleId,
+                            value: (_vehicleId != null && data.vehicles.any((v) => v.id == _vehicleId)) ? _vehicleId : null,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               isDense: true,
