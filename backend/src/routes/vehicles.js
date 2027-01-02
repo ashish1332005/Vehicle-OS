@@ -487,53 +487,8 @@ router.get(
 
     entries.sort((a, b) => new Date(b.timestamp || b.date || 0) - new Date(a.timestamp || a.date || 0));
 
-    // Overall Real Meter Run vs Billed Work vs Extra/Road Hours + Revenue
-    const validReadings = entries
-      .filter((x) => x.readingHours != null && x.readingHours > 0)
-      .map((x) => x.readingHours);
-    const latestRealMeter = validReadings.length > 0 ? Math.max(...validReadings) : Number(vehicle.currentHours || 0);
-    const earliestRealMeter = validReadings.length > 1 ? Math.min(...validReadings) : latestRealMeter;
-    const realMeterRunHours = Number(Math.max(0, latestRealMeter - earliestRealMeter).toFixed(1));
-    const totalBilledMinutes = timers.reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
-    const billedWorkHours = Number((totalBilledMinutes / 60).toFixed(1));
-    const extraRoadHours = Number(Math.max(0, realMeterRunHours - billedWorkHours).toFixed(1));
-    const efficiencyPct = realMeterRunHours > 0
-      ? Math.min(100, Math.round((billedWorkHours / realMeterRunHours) * 100))
-      : 100;
-
-    const totalRevenue = Math.round(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
-    const revenuePerWorkHour = billedWorkHours > 0 ? Math.round(totalRevenue / billedWorkHours) : 0;
-    const revenuePerMeterHour = realMeterRunHours > 0 ? Math.round(totalRevenue / realMeterRunHours) : 0;
-
-    // Diesel / Fuel Burn Rate & Next Refill Prediction ("कितने घंटे बाद डीज़ल की ज़रूरत है")
-    const onlyFuel = fuelExpenses.filter((e) => Number(e.fuelLitres || 0) > 0);
-    const totalFuelLitres = round2(onlyFuel.reduce((s, e) => s + Number(e.fuelLitres || 0), 0));
-    const totalFuelCost = Math.round(onlyFuel.reduce((s, e) => s + Number(e.amount || 0), 0));
-    const denominatorHours = realMeterRunHours > 0 ? realMeterRunHours : billedWorkHours;
-    const computedBurnRate = denominatorHours > 0 && totalFuelLitres > 0 ? round2(totalFuelLitres / denominatorHours) : null;
-    const burnRatePerHour = Number(vehicle.expectedFuelPerHour || computedBurnRate || 4.5);
-
-    const latestFill = onlyFuel[0] || null; // sorted date desc
-    let hoursRunSinceLastFuel = 0;
-    let estimatedFuelLeft = null;
-    let hoursUntilNextFuel = null;
-    if (latestFill) {
-      const fillLitres = Number(latestFill.fuelLitres || 0);
-      if (latestFill.meterReadingHours != null && Number(latestFill.meterReadingHours) > 0 && latestRealMeter >= Number(latestFill.meterReadingHours)) {
-        hoursRunSinceLastFuel = Number((latestRealMeter - Number(latestFill.meterReadingHours)).toFixed(1));
-      } else {
-        // Fallback: sum billed hours on/after last fuel fill date
-        const minsSinceFill = timers
-          .filter((t) => istDateOf(t.startTime) >= latestFill.date)
-          .reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
-        hoursRunSinceLastFuel = Number((minsSinceFill / 60).toFixed(1));
-      }
-      const usedSinceFill = round2(hoursRunSinceLastFuel * burnRatePerHour);
-      estimatedFuelLeft = Number(Math.max(0, fillLitres - usedSinceFill).toFixed(1));
-      hoursUntilNextFuel = burnRatePerHour > 0 ? Number((estimatedFuelLeft / burnRatePerHour).toFixed(1)) : null;
-    }
-
     // Build Day-by-Day Audit Table (1 morning meter photo/day: Day N's real run = Day N+1's meter - Day N's meter!)
+    // CRITICAL: Ignore meter baseline jumps (> 24 hrs in a single day, e.g. 19.7 -> 5695.7 when admin sets real machine meter!)
     const sortedDates = Array.from(dayMap.keys()).sort();
     const dayOpenings = sortedDates.map((d) => {
       const rds = dayMap.get(d).readings.filter((v) => v > 0);
@@ -546,38 +501,101 @@ router.get(
     });
 
     const dailyAudit = [];
+    let validMeterRunSum = 0;
     for (let i = 0; i < sortedDates.length; i++) {
       const d = sortedDates[i];
       const row = dayMap.get(d);
       const cur = dayOpenings[i];
       // Find next day's first meter reading (which automatically closes Day i's total 24-hr meter run!)
       let nextDayOpening = null;
+      let dayGap = 1;
       for (let j = i + 1; j < dayOpenings.length; j++) {
         if (dayOpenings[j].minReading != null) {
           nextDayOpening = dayOpenings[j].minReading;
+          const d1 = new Date(`${d}T00:00:00Z`).getTime();
+          const d2 = new Date(`${dayOpenings[j].date}T00:00:00Z`).getTime();
+          dayGap = Math.max(1, Math.round((d2 - d1) / 86400000));
           break;
         }
       }
       const openM = cur.minReading;
-      // If next day's photo exists, Day i ran from openM -> nextDayOpening; otherwise if multiple readings today, use maxReading
       const closeM =
         nextDayOpening != null && openM != null && nextDayOpening >= openM
           ? nextDayOpening
           : (cur.count > 1 ? cur.maxReading : null);
-      const dayRealHrs =
+      const rawDelta =
         openM != null && closeM != null && closeM >= openM ? Number((closeM - openM).toFixed(1)) : 0;
+      // Realistic max JCB run per day = 24h; anything larger is an admin meter baseline jump (not real run!)
+      const isBaselineJump = rawDelta > dayGap * 24;
+      const dayRealHrs = isBaselineJump ? 0 : rawDelta;
+      validMeterRunSum = Number((validMeterRunSum + dayRealHrs).toFixed(1));
+
       const dayWorkHrs = Number((row.billedMinutes / 60).toFixed(1));
       const dayExtraHrs = dayRealHrs > 0 ? Number(Math.max(0, dayRealHrs - dayWorkHrs).toFixed(1)) : 0;
       dailyAudit.push({
         date: d,
         openingMeter: openM,
-        closingMeter: closeM,
+        closingMeter: isBaselineJump ? null : closeM,
+        isBaselineJump,
         realRunHours: dayRealHrs,
         billedWorkHours: dayWorkHrs,
         extraHours: dayExtraHrs,
         revenue: Math.round(row.revenue),
         fuelLitres: row.fuelLitres,
       });
+    }
+
+    // Overall Real Meter Run vs Billed Work vs Extra/Road Hours + Revenue (using realistic jump-filtered sum!)
+    const validReadings = entries
+      .filter((x) => x.readingHours != null && x.readingHours > 0)
+      .map((x) => x.readingHours);
+    const latestRealMeter = validReadings.length > 0 ? Math.max(...validReadings) : Number(vehicle.currentHours || 0);
+    const earliestRealMeter = validReadings.length > 1 ? Math.min(...validReadings) : latestRealMeter;
+    const realMeterRunHours = validMeterRunSum;
+    const totalBilledMinutes = timers.reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
+    const billedWorkHours = Number((totalBilledMinutes / 60).toFixed(1));
+    const extraRoadHours = Number(Math.max(0, realMeterRunHours - billedWorkHours).toFixed(1));
+    const efficiencyPct = realMeterRunHours > 0
+      ? Math.min(100, Math.round((billedWorkHours / realMeterRunHours) * 100))
+      : 100;
+
+    const totalRevenue = Math.round(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+    const revenuePerWorkHour = billedWorkHours > 0 ? Math.round(totalRevenue / billedWorkHours) : 0;
+    const revenuePerMeterHour = realMeterRunHours > 0 ? Math.round(totalRevenue / realMeterRunHours) : revenuePerWorkHour;
+
+    // Diesel / Fuel Burn Rate & Next Refill Prediction ("कितने घंटे बाद डीज़ल की ज़रूरत है")
+    const onlyFuel = fuelExpenses.filter((e) => Number(e.fuelLitres || 0) > 0);
+    const totalFuelLitres = round2(onlyFuel.reduce((s, e) => s + Number(e.fuelLitres || 0), 0));
+    const totalFuelCost = Math.round(onlyFuel.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const denominatorHours = realMeterRunHours > 0 ? realMeterRunHours : billedWorkHours;
+    const rawBurnRate = denominatorHours > 0 && totalFuelLitres > 0 ? round2(totalFuelLitres / denominatorHours) : null;
+    // Sanity-clamp computed burn rate to realistic JCB/Tractor range (2.0 - 12.0 L/hr) so skewed old data never shows 0.03 L/hr!
+    const computedBurnRate = rawBurnRate != null && rawBurnRate >= 2.0 && rawBurnRate <= 12.0 ? rawBurnRate : null;
+    const burnRatePerHour = Number(vehicle.expectedFuelPerHour || computedBurnRate || 4.5);
+
+    const latestFill = onlyFuel[0] || null; // sorted date desc
+    let hoursRunSinceLastFuel = 0;
+    let estimatedFuelLeft = null;
+    let hoursUntilNextFuel = null;
+    if (latestFill) {
+      const fillLitres = Number(latestFill.fuelLitres || 0);
+      if (
+        latestFill.meterReadingHours != null &&
+        Number(latestFill.meterReadingHours) > 0 &&
+        latestRealMeter >= Number(latestFill.meterReadingHours) &&
+        latestRealMeter - Number(latestFill.meterReadingHours) <= 200
+      ) {
+        hoursRunSinceLastFuel = Number((latestRealMeter - Number(latestFill.meterReadingHours)).toFixed(1));
+      } else {
+        // Fallback: sum billed hours on/after last fuel fill date
+        const minsSinceFill = timers
+          .filter((t) => istDateOf(t.startTime) >= latestFill.date)
+          .reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
+        hoursRunSinceLastFuel = Number((minsSinceFill / 60).toFixed(1));
+      }
+      const usedSinceFill = round2(hoursRunSinceLastFuel * burnRatePerHour);
+      estimatedFuelLeft = Number(Math.max(0, fillLitres - usedSinceFill).toFixed(1));
+      hoursUntilNextFuel = burnRatePerHour > 0 ? Number((estimatedFuelLeft / burnRatePerHour).toFixed(1)) : null;
     }
 
     res.json({

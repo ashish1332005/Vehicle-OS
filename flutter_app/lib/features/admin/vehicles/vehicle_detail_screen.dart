@@ -402,8 +402,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                               headingRowHeight: 34,
                               dataRowMinHeight: 36,
                               dataRowMaxHeight: 44,
-                              columnSpacing: 14,
-                              horizontalMargin: 10,
+                              columnSpacing: 10,
+                              horizontalMargin: 8,
                               columns: const [
                                 DataColumn(label: Text('सर्विस', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
                                 DataColumn(numeric: true, label: Text('इंटरवल', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
@@ -477,8 +477,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                 headingRowHeight: 34,
                                 dataRowMinHeight: 34,
                                 dataRowMaxHeight: 42,
-                                columnSpacing: 12,
-                                horizontalMargin: 8,
+                                columnSpacing: 9,
+                                horizontalMargin: 6,
                                 columns: const [
                                   DataColumn(label: Text('तिथि', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
                                   DataColumn(label: Text('मीटर', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),

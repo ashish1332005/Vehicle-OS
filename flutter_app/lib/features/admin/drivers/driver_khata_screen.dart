@@ -329,8 +329,8 @@ class _DriverKhataScreenState extends State<DriverKhataScreen> {
                               headingRowHeight: 42,
                               dataRowMinHeight: 44,
                               dataRowMaxHeight: 64,
-                              columnSpacing: 14,
-                              horizontalMargin: 10,
+                              columnSpacing: 10,
+                              horizontalMargin: 8,
                               dividerThickness: 0.7,
                               columns: const [
                                 DataColumn(
