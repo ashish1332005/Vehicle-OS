@@ -526,7 +526,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                                 rows: _dailyAudit.take(15).map((r) {
                                   final openM = r['openingMeter'];
                                   final closeM = r['closingMeter'];
-                                  final mStr = (openM != null && closeM != null) ? '$openM→$closeM' : '-';
+                                  final mStr = (openM != null && closeM != null)
+                                      ? '$openM→$closeM'
+                                      : (openM != null ? '$openM→अगला दिन' : '-');
                                   return DataRow(
                                     cells: [
                                       DataCell(Text(r['date']?.toString() ?? '-', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),

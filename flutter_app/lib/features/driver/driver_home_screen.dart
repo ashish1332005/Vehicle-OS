@@ -408,7 +408,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final readingCtrl = TextEditingController(
       text: vehicle.currentHours > 0 ? vehicle.currentHours.toStringAsFixed(1) : '',
     );
-    String readingType = DateTime.now().hour < 14 ? 'opening' : 'closing';
     Uint8List? photoBytes;
     String? photoName;
     bool scanning = false;
@@ -439,34 +438,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('📸 दैनिक मीटर फोटो — ${vehicle.name}',
+                      Text('📸 आज का मीटर फोटो — ${vehicle.name}',
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
                       IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ChoiceChip(
-                          label: const Center(child: Text('🌅 सुबह शुरू', style: TextStyle(fontWeight: FontWeight.w800))),
-                          selected: readingType == 'opening',
-                          selectedColor: AppColors.darkNavy,
-                          labelStyle: TextStyle(color: readingType == 'opening' ? AppColors.primary : AppColors.darkNavy),
-                          onSelected: (_) => setD(() => readingType = 'opening'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ChoiceChip(
-                          label: const Center(child: Text('🌇 शाम बंद', style: TextStyle(fontWeight: FontWeight.w800))),
-                          selected: readingType == 'closing',
-                          selectedColor: AppColors.darkNavy,
-                          labelStyle: TextStyle(color: readingType == 'closing' ? AppColors.primary : AppColors.darkNavy),
-                          onSelected: (_) => setD(() => readingType = 'closing'),
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'रोज़ सुबह काम शुरू करने पर 1 मीटर फोटो लें — अगले दिन के फोटो से पूरे दिन के असली घंटे अपने-आप निकल जाएंगे।',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 10),
                   ElevatedButton.icon(
@@ -578,7 +557,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                               }
                               await ApiClient.post('/vehicles/${vehicle.id}/driver-meter', body: {
                                 'date': _todayISTStr(),
-                                'readingType': readingType,
+                                'readingType': 'opening',
                                 'hoursReading': hrs,
                                 if (uploadedUrl != null) 'photoUrl': uploadedUrl,
                               });
@@ -1364,7 +1343,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
               ),
               icon: const Icon(Icons.speed, color: AppColors.darkNavy, size: 22),
               label: const Text(
-                '📸 आज का मीटर फोटो (सुबह / शाम)',
+                '📸 आज का मीटर फोटो लें (ऑटो रीडिंग)',
                 style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.darkNavy),
               ),
               onPressed: _busy ? null : () => _openDailyMeterPhotoSheet(assignedVehicle),

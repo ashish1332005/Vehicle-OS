@@ -490,19 +490,41 @@ router.get(
       hoursUntilNextFuel = burnRatePerHour > 0 ? Number((estimatedFuelLeft / burnRatePerHour).toFixed(1)) : null;
     }
 
-    // Build Day-by-Day Audit Table (carrying previous day's closing meter as next day's opening if needed!)
+    // Build Day-by-Day Audit Table (1 morning meter photo/day: Day N's real run = Day N+1's meter - Day N's meter!)
     const sortedDates = Array.from(dayMap.keys()).sort();
-    let prevClosing = null;
+    const dayOpenings = sortedDates.map((d) => {
+      const rds = dayMap.get(d).readings.filter((v) => v > 0);
+      return {
+        date: d,
+        minReading: rds.length > 0 ? Math.min(...rds) : null,
+        maxReading: rds.length > 0 ? Math.max(...rds) : null,
+        count: rds.length,
+      };
+    });
+
     const dailyAudit = [];
-    for (const d of sortedDates) {
+    for (let i = 0; i < sortedDates.length; i++) {
+      const d = sortedDates[i];
       const row = dayMap.get(d);
-      const rds = row.readings.filter((v) => v > 0);
-      const openM = rds.length > 0 ? (prevClosing != null && rds.length === 1 ? prevClosing : Math.min(...rds)) : prevClosing;
-      const closeM = rds.length > 0 ? Math.max(...rds) : openM;
-      const dayRealHrs = openM != null && closeM != null && closeM >= openM ? Number((closeM - openM).toFixed(1)) : 0;
+      const cur = dayOpenings[i];
+      // Find next day's first meter reading (which automatically closes Day i's total 24-hr meter run!)
+      let nextDayOpening = null;
+      for (let j = i + 1; j < dayOpenings.length; j++) {
+        if (dayOpenings[j].minReading != null) {
+          nextDayOpening = dayOpenings[j].minReading;
+          break;
+        }
+      }
+      const openM = cur.minReading;
+      // If next day's photo exists, Day i ran from openM -> nextDayOpening; otherwise if multiple readings today, use maxReading
+      const closeM =
+        nextDayOpening != null && openM != null && nextDayOpening >= openM
+          ? nextDayOpening
+          : (cur.count > 1 ? cur.maxReading : null);
+      const dayRealHrs =
+        openM != null && closeM != null && closeM >= openM ? Number((closeM - openM).toFixed(1)) : 0;
       const dayWorkHrs = Number((row.billedMinutes / 60).toFixed(1));
-      const dayExtraHrs = Number(Math.max(0, dayRealHrs - dayWorkHrs).toFixed(1));
-      if (closeM != null) prevClosing = closeM;
+      const dayExtraHrs = dayRealHrs > 0 ? Number(Math.max(0, dayRealHrs - dayWorkHrs).toFixed(1)) : 0;
       dailyAudit.push({
         date: d,
         openingMeter: openM,
