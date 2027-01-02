@@ -37,6 +37,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
   String? _village;
   String _payFilter = 'all'; // 'all' | 'paid' | 'due'
   final _searchCtrl = TextEditingController();
+  bool _filtersExpanded = false;
 
   bool _loading = true;
   Map<String, dynamic> _totals = {};
@@ -579,76 +580,92 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
                 ? 'साल ${_anchor.year}'
                 : '$_from → $_to';
 
+    final hasActiveFilters = _vehicleId != null ||
+        _village != null ||
+        _payFilter != 'all' ||
+        _searchCtrl.text.trim().isNotEmpty;
+
     return Scaffold(
       body: Column(
         children: [
-          // 1. Period Switcher + Calendar Range Bar
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          // 1. Sleek Collapsible Header (Default Collapsed -> 80% screen for tables!)
+          Container(
+            color: AppColors.card,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    _periodChip('day', 'आज'),
-                    const SizedBox(width: 6),
-                    _periodChip('month', 'महीना'),
-                    const SizedBox(width: 6),
-                    _periodChip('year', 'साल'),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                          minimumSize: const Size(0, 36),
-                          side: BorderSide(color: _periodMode == 'custom' ? AppColors.darkNavy : AppColors.border),
-                          backgroundColor: _periodMode == 'custom' ? AppColors.primaryLight : Colors.white,
-                        ),
-                        icon: const Icon(Icons.date_range, size: 15, color: AppColors.darkNavy),
-                        label: const Text('कैलेंडर', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
-                        onPressed: _pickCustomRange,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                // Date Navigator + Share + Add Rent
+                // Always-visible 1-line bar: Date Nav + Filter Toggle (▼/▲) + Add Rent
                 Row(
                   children: [
                     if (_periodMode != 'custom')
                       IconButton(
                         constraints: const BoxConstraints(),
                         padding: const EdgeInsets.all(4),
-                        icon: const Icon(Icons.chevron_left),
+                        icon: const Icon(Icons.chevron_left, size: 22),
                         onPressed: () => _shiftAnchor(-1),
                       ),
                     Expanded(
-                      child: Text(
-                        periodTitle,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+                        child: Text(
+                          periodTitle,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
+                        ),
                       ),
                     ),
                     if (_periodMode != 'custom')
                       IconButton(
                         constraints: const BoxConstraints(),
                         padding: const EdgeInsets.all(4),
-                        icon: const Icon(Icons.chevron_right),
+                        icon: const Icon(Icons.chevron_right, size: 22),
                         onPressed: () => _shiftAnchor(1),
                       ),
-                    IconButton(
-                      tooltip: 'WhatsApp समरी शेयर',
-                      icon: const Icon(Icons.share, color: AppColors.success, size: 20),
-                      onPressed: _sharePeriodSummaryWhatsApp,
+                    const SizedBox(width: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: (_filtersExpanded || hasActiveFilters) ? AppColors.darkNavy : AppColors.background,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppColors.darkNavy.withOpacity(0.25)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              hasActiveFilters ? 'फ़िल्टर •' : 'फ़िल्टर',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: (_filtersExpanded || hasActiveFilters) ? AppColors.primary : AppColors.darkNavy,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              _filtersExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                              size: 16,
+                              color: (_filtersExpanded || hasActiveFilters) ? AppColors.primary : AppColors.darkNavy,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
+                    const SizedBox(width: 6),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: AppColors.darkNavy,
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('किराया', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900)),
+                      icon: const Icon(Icons.add, size: 15),
+                      label: const Text('किराया', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
                       onPressed: () async {
                         await Navigator.push(context, MaterialPageRoute(builder: (_) => const RentFormScreen()));
                         _load();
@@ -657,102 +674,155 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
                   ],
                 ),
                 const SizedBox(height: 6),
-                // Top 3 KPI Summary Boxes
-                Row(
-                  children: [
-                    Expanded(child: _miniKpi('कुल कमाई', '₹$totalAmt', AppColors.darkNavy, AppColors.primaryLight)),
-                    const SizedBox(width: 6),
-                    Expanded(child: _miniKpi('$totalCount काम', _fmtHrs(_totals['totalMinutes'] as num?), AppColors.success, AppColors.successLight)),
-                    const SizedBox(width: 6),
-                    Expanded(child: _miniKpi('बाकी / मिला', '₹$totalDue / ₹$totalPaid', AppColors.danger, AppColors.dangerLight)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                // Search + Village Dropdown
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        decoration: InputDecoration(
-                          hintText: 'ग्राहक, गाँव या गाड़ी खोजें...',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          suffixIcon: _searchCtrl.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 16),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    _load();
-                                  },
-                                )
-                              : null,
-                        ),
-                        onSubmitted: (_) => _load(),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 2,
-                      child: DropdownButtonFormField<String?>(
-                        value: (_village != null && _villages.contains(_village)) ? _village : null,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                        ),
-                        items: [
-                          const DropdownMenuItem(value: null, child: Text('सभी गाँव', style: TextStyle(fontSize: 12))),
-                          ..._villages.map((v) => DropdownMenuItem(
-                                value: v,
-                                child: Text(v, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
-                              )),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _village = v);
-                          _load();
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                // Quick Payment + Vehicle Chips
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+                // Compact 1-Line KPI Strip
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryLight,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.primaryDark.withOpacity(0.4)),
+                  ),
                   child: Row(
                     children: [
-                      _quickChip('सभी', _payFilter == 'all', () {
-                        setState(() => _payFilter = 'all');
-                        _load();
-                      }),
-                      _quickChip('🟢 मिला', _payFilter == 'paid', () {
-                        setState(() => _payFilter = 'paid');
-                        _load();
-                      }),
-                      _quickChip('🔴 बाकी', _payFilter == 'due', () {
-                        setState(() => _payFilter = 'due');
-                        _load();
-                      }),
-                      const SizedBox(width: 6),
-                      _quickChip('सभी गाड़ियाँ', _vehicleId == null, () {
-                        setState(() => _vehicleId = null);
-                        _load();
-                      }),
-                      ...data.vehicles.map((v) => _quickChip(v.name, _vehicleId == v.id, () {
-                            setState(() => _vehicleId = v.id);
-                            _load();
-                          })),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('कुल: ₹$totalAmt',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                            Text('मिला: ₹$totalPaid',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.success)),
+                            Text('बाकी: ₹$totalDue',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.danger)),
+                            Text('($totalCount काम • ${_fmtHrs(_totals['totalMinutes'] as num?)})',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'WhatsApp समरी शेयर',
+                        constraints: const BoxConstraints(),
+                        padding: const EdgeInsets.only(left: 6),
+                        icon: const Icon(Icons.share, color: AppColors.success, size: 19),
+                        onPressed: _sharePeriodSummaryWhatsApp,
+                      ),
                     ],
                   ),
                 ),
+
+                // Expandable Filter Drawer (Period, Search, Village, Paid/Due, Vehicles)
+                if (_filtersExpanded) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _periodChip('day', 'आज'),
+                      const SizedBox(width: 6),
+                      _periodChip('month', 'महीना'),
+                      const SizedBox(width: 6),
+                      _periodChip('year', 'साल'),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                            minimumSize: const Size(0, 36),
+                            side: BorderSide(color: _periodMode == 'custom' ? AppColors.darkNavy : AppColors.border),
+                            backgroundColor: _periodMode == 'custom' ? AppColors.primaryLight : Colors.white,
+                          ),
+                          icon: const Icon(Icons.date_range, size: 15, color: AppColors.darkNavy),
+                          label: const Text('कैलेंडर', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                          onPressed: _pickCustomRange,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: _searchCtrl,
+                          decoration: InputDecoration(
+                            hintText: 'ग्राहक, गाँव या गाड़ी खोजें...',
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            suffixIcon: _searchCtrl.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 16),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      _load();
+                                    },
+                                  )
+                                : null,
+                          ),
+                          onSubmitted: (_) => _load(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<String?>(
+                          value: (_village != null && _villages.contains(_village)) ? _village : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          ),
+                          items: [
+                            const DropdownMenuItem(value: null, child: Text('सभी गाँव', style: TextStyle(fontSize: 12))),
+                            ..._villages.map((v) => DropdownMenuItem(
+                                  value: v,
+                                  child: Text(v, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                                )),
+                          ],
+                          onChanged: (v) {
+                            setState(() => _village = v);
+                            _load();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _quickChip('सभी', _payFilter == 'all', () {
+                          setState(() => _payFilter = 'all');
+                          _load();
+                        }),
+                        _quickChip('🟢 मिला', _payFilter == 'paid', () {
+                          setState(() => _payFilter = 'paid');
+                          _load();
+                        }),
+                        _quickChip('🔴 बाकी', _payFilter == 'due', () {
+                          setState(() => _payFilter = 'due');
+                          _load();
+                        }),
+                        const SizedBox(width: 6),
+                        _quickChip('सभी गाड़ियाँ', _vehicleId == null, () {
+                          setState(() => _vehicleId = null);
+                          _load();
+                        }),
+                        ...data.vehicles.map((v) => _quickChip(v.name, _vehicleId == v.id, () {
+                              setState(() => _vehicleId = v.id);
+                              _load();
+                            })),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
 
-          // 2. 4 Clean Table Tabs
+          // 2. 4 Clean Unclipped Table Tabs
           Container(
             color: AppColors.darkNavy,
             child: TabBar(
@@ -761,13 +831,14 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
               indicatorWeight: 3,
               labelColor: AppColors.primary,
               unselectedLabelColor: Colors.white70,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
               labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
               isScrollable: false,
               tabs: const [
-                Tab(text: '📅 दिन-वार'),
+                Tab(text: '📅 दिन'),
                 Tab(text: '🏆 ग्राहक'),
-                Tab(text: '🏘️ गाँव-वार'),
-                Tab(text: '🚜 गाड़ी/ड्राइवर'),
+                Tab(text: '🏘️ गाँव'),
+                Tab(text: '🚜 गाड़ी'),
               ],
             ),
           ),
@@ -875,7 +946,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
           ],
 
           if (_byDate.isEmpty)
-            const AppCard(child: Padding(padding: EdgeInsets.all(20), child: Center(child: Text('इस अवधि में कोई कमाई दर्ज नहीं है।'))))
+            _emptyPeriodCard('इस अवधि में कोई कमाई दर्ज नहीं है।')
           else
             _tableShell(
               columns: const [
@@ -917,7 +988,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
         children: [
           if (_byClient.isEmpty)
-            const AppCard(child: Padding(padding: EdgeInsets.all(20), child: Center(child: Text('कोई ग्राहक नहीं मिला।'))))
+            _emptyPeriodCard('इस अवधि में कोई ग्राहक काम नहीं मिला।')
           else
             _tableShell(
               columns: const [
@@ -982,7 +1053,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
         children: [
           if (_byVillage.isEmpty)
-            const AppCard(child: Padding(padding: EdgeInsets.all(20), child: Center(child: Text('कोई गाँव डेटा नहीं मिला।'))))
+            _emptyPeriodCard('इस अवधि में कोई गाँव डेटा नहीं मिला।')
           else
             _tableShell(
               columns: const [
@@ -1029,57 +1100,113 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
         children: [
-          const Text('🚜 गाड़ी के अनुसार कमाई टेबल',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
-          const SizedBox(height: 6),
-          if (_byVehicle.isEmpty)
-            const AppCard(child: Text('कोई गाड़ी डेटा नहीं मिला।'))
-          else
-            _tableShell(
-              columns: const [
-                DataColumn(label: Text('गाड़ी', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(label: Text('समय', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('कमाई ₹', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('₹/घं', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-              ],
-              rows: _byVehicle
-                  .map((v) => DataRow(cells: [
-                        DataCell(Text(v['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900))),
-                        DataCell(Text('${v['count']}', style: const TextStyle(fontSize: 12))),
-                        DataCell(Text(_fmtHrs(v['totalMinutes'] as num?), style: const TextStyle(fontSize: 11))),
-                        DataCell(Text('₹${v['totalAmount']}',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success))),
-                        DataCell(Text('₹${v['revenuePerHour']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                      ]))
-                  .toList(),
-            ),
-          const SizedBox(height: 16),
-          const Text('👷 ड्राइवर के अनुसार कमाई टेबल',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
-          const SizedBox(height: 6),
-          if (_byDriver.isEmpty)
-            const AppCard(child: Text('कोई ड्राइवर डेटा नहीं मिला।'))
-          else
-            _tableShell(
-              columns: const [
-                DataColumn(label: Text('ड्राइवर', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(label: Text('समय', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('कमाई ₹', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-                DataColumn(numeric: true, label: Text('₹/घं', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
-              ],
-              rows: _byDriver
-                  .map((d) => DataRow(cells: [
-                        DataCell(Text(d['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900))),
-                        DataCell(Text('${d['count']}', style: const TextStyle(fontSize: 12))),
-                        DataCell(Text(_fmtHrs(d['totalMinutes'] as num?), style: const TextStyle(fontSize: 11))),
-                        DataCell(Text('₹${d['totalAmount']}',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success))),
-                        DataCell(Text('₹${d['revenuePerHour']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                      ]))
-                  .toList(),
-            ),
+          if (_byVehicle.isEmpty && _byDriver.isEmpty)
+            _emptyPeriodCard('इस अवधि में कोई गाड़ी या ड्राइवर डेटा नहीं मिला।')
+          else ...[
+            const Text('🚜 गाड़ी के अनुसार कमाई टेबल',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+            const SizedBox(height: 6),
+            if (_byVehicle.isEmpty)
+              const AppCard(child: Text('कोई गाड़ी डेटा नहीं मिला।'))
+            else
+              _tableShell(
+                columns: const [
+                  DataColumn(label: Text('गाड़ी', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(label: Text('समय', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('कमाई ₹', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('₹/घं', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                ],
+                rows: _byVehicle
+                    .map((v) => DataRow(cells: [
+                          DataCell(Text(v['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900))),
+                          DataCell(Text('${v['count']}', style: const TextStyle(fontSize: 12))),
+                          DataCell(Text(_fmtHrs(v['totalMinutes'] as num?), style: const TextStyle(fontSize: 11))),
+                          DataCell(Text('₹${v['totalAmount']}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success))),
+                          DataCell(Text('₹${v['revenuePerHour']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                        ]))
+                    .toList(),
+              ),
+            const SizedBox(height: 16),
+            const Text('👷 ड्राइवर के अनुसार कमाई टेबल',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+            const SizedBox(height: 6),
+            if (_byDriver.isEmpty)
+              const AppCard(child: Text('कोई ड्राइवर डेटा नहीं मिला।'))
+            else
+              _tableShell(
+                columns: const [
+                  DataColumn(label: Text('ड्राइवर', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(label: Text('समय', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('कमाई ₹', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                  DataColumn(numeric: true, label: Text('₹/घं', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                ],
+                rows: _byDriver
+                    .map((d) => DataRow(cells: [
+                          DataCell(Text(d['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900))),
+                          DataCell(Text('${d['count']}', style: const TextStyle(fontSize: 12))),
+                          DataCell(Text(_fmtHrs(d['totalMinutes'] as num?), style: const TextStyle(fontSize: 11))),
+                          DataCell(Text('₹${d['totalAmount']}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success))),
+                          DataCell(Text('₹${d['revenuePerHour']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                        ]))
+                    .toList(),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyPeriodCard(String message) {
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
+      child: Column(
+        children: [
+          const Icon(Icons.receipt_long_outlined, size: 36, color: AppColors.textMuted),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              if (_periodMode != 'month')
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: AppColors.darkNavy,
+                    minimumSize: const Size(0, 40),
+                  ),
+                  icon: const Icon(Icons.calendar_month, size: 17),
+                  label: const Text('पूरे महीने की कमाई देखें', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                  onPressed: () {
+                    setState(() {
+                      _periodMode = 'month';
+                      _anchor = DateTime.now();
+                      _recomputeRange();
+                    });
+                    _load();
+                  },
+                ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('नया किराया जोड़ें', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                onPressed: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const RentFormScreen()));
+                  _load();
+                },
+              ),
+            ],
+          ),
         ],
       ),
     );

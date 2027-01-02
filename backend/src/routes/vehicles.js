@@ -502,6 +502,8 @@ router.get(
 
     const dailyAudit = [];
     let validMeterRunSum = 0;
+    let meterDaysWorkSum = 0;
+    let meterDaysExtraSum = 0;
     for (let i = 0; i < sortedDates.length; i++) {
       const d = sortedDates[i];
       const row = dayMap.get(d);
@@ -532,6 +534,10 @@ router.get(
 
       const dayWorkHrs = Number((row.billedMinutes / 60).toFixed(1));
       const dayExtraHrs = dayRealHrs > 0 ? Number(Math.max(0, dayRealHrs - dayWorkHrs).toFixed(1)) : 0;
+      if (dayRealHrs > 0) {
+        meterDaysWorkSum = Number((meterDaysWorkSum + dayWorkHrs).toFixed(1));
+        meterDaysExtraSum = Number((meterDaysExtraSum + dayExtraHrs).toFixed(1));
+      }
       dailyAudit.push({
         date: d,
         openingMeter: openM,
@@ -554,9 +560,10 @@ router.get(
     const realMeterRunHours = validMeterRunSum;
     const totalBilledMinutes = timers.reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
     const billedWorkHours = Number((totalBilledMinutes / 60).toFixed(1));
-    const extraRoadHours = Number(Math.max(0, realMeterRunHours - billedWorkHours).toFixed(1));
+    const meterDaysBilledWorkHours = meterDaysWorkSum;
+    const extraRoadHours = meterDaysExtraSum;
     const efficiencyPct = realMeterRunHours > 0
-      ? Math.min(100, Math.round((billedWorkHours / realMeterRunHours) * 100))
+      ? Math.min(100, Math.round((meterDaysBilledWorkHours / realMeterRunHours) * 100))
       : 100;
 
     const totalRevenue = Math.round(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
@@ -607,6 +614,7 @@ router.get(
           earliestRealMeter,
           latestRealMeter,
           realMeterRunHours,
+          meterDaysBilledWorkHours,
           billedWorkHours,
           extraRoadHours,
           efficiencyPct,

@@ -215,6 +215,124 @@ class _DriverKhataScreenState extends State<DriverKhataScreen> {
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
+  void _openEntryDetailSheet(Map<String, dynamic> ev) {
+    final isSalary = ev['entryType'] == 'salary';
+    final credit = (ev['credit'] as num?)?.round() ?? 0;
+    final debit = (ev['debit'] as num?)?.round() ?? 0;
+    final bal = (ev['runningBalance'] as num?)?.round() ?? 0;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    isSalary ? '💰 सैलरी एंट्री (ऑटो)' : '💵 उपाड़ / भुगतान विवरण',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
+                  ),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                ],
+              ),
+              const Divider(height: 12),
+              Text(ev['description']?.toString() ?? '-',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.darkNavy)),
+              const SizedBox(height: 6),
+              Text(
+                '📅 तारीख: ${ev['date'] ?? '-'}${ev['paymentMode'] != null ? '  •  माध्यम: ${ev['paymentMode'].toString().toUpperCase()}' : ''}',
+                style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+              ),
+              if ((ev['notes']?.toString() ?? '').isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('📝 नोट: ${ev['notes']}', style: const TextStyle(fontSize: 13, color: AppColors.darkNavy)),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _kpiCard(
+                      isSalary ? 'कमाया (+)' : 'दिया (-)',
+                      isSalary ? '+₹$credit' : '-₹$debit',
+                      isSalary ? AppColors.success : AppColors.danger,
+                      isSalary ? AppColors.successLight : AppColors.dangerLight,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _kpiCard(
+                      'उस समय शेष',
+                      bal >= 0 ? '₹$bal' : '-₹${bal.abs()}',
+                      bal >= 0 ? AppColors.darkNavy : AppColors.danger,
+                      AppColors.primaryLight,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (isSalary)
+                const Text(
+                  'यह सैलरी ड्राइवर की हाज़िरी से अपने-आप बनी है। इसे बदलने के लिए ड्राइवर की हाज़िरी अपडेट करें।',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.darkNavy,
+                          minimumSize: const Size(0, 46),
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('सुधारें (Edit)', style: TextStyle(fontWeight: FontWeight.w900)),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openAdvanceForm(existing: ev);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 46),
+                          side: const BorderSide(color: AppColors.danger),
+                        ),
+                        icon: const Icon(Icons.delete_outline, color: AppColors.danger, size: 18),
+                        label: const Text('हटाएं',
+                            style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w900)),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          deleteWithBackup(
+                            context,
+                            apiPath: '/drivers/${widget.driverId}/advances/${ev['id']}',
+                            entityType: 'driver_advance',
+                            originalId: ev['id'].toString(),
+                            label: '${widget.driverName} — उपाड़ ₹$debit (${ev['date']})',
+                            onSuccess: _load,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final earned = (_summary['totalEarned'] as num?)?.round() ?? 0;
@@ -234,252 +352,250 @@ class _DriverKhataScreenState extends State<DriverKhataScreen> {
       ),
       body: _loading
           ? const LoadingView(message: 'ड्राइवर खाताबही लोड हो रही है...')
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 84),
-                children: [
-                  // Top 3 KPI Summary Cards (All-Time Running Khata)
-                  Row(
+          : Column(
+              children: [
+                // Top Authentic KhataBook Summary Header
+                Container(
+                  color: AppColors.card,
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: _kpiCard('कुल सैलरी', '₹$earned', AppColors.success, AppColors.successLight),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _kpiCard('कुल दिया (उपाड़)', '₹$paid', AppColors.danger, AppColors.dangerLight),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _kpiCard(
-                          net >= 0 ? 'देना बाकी' : 'ज़्यादा दिया',
-                          '₹${net.abs()}',
-                          net >= 0 ? AppColors.darkNavy : AppColors.danger,
-                          AppColors.primaryLight,
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.primaryDark.withOpacity(0.5)),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'कुल हाज़िरी: Full ${_summary['fullDays'] ?? 0} • Half ${_summary['halfDays'] ?? 0} • Absent ${_summary['absentDays'] ?? 0} • दर: ₹${_driver['salaryAmount'] ?? 0} (${_driver['salaryType'] == 'daily_rate' ? 'रोज़ाना' : 'मासिक'})',
-                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 12),
-                  // Action Buttons Row
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: AppColors.darkNavy,
-                            minimumSize: const Size(0, 48),
-                          ),
-                          icon: const Icon(Icons.add_circle_outline, size: 19),
-                          label: const Text('उपाड़ / सैलरी दें', style: TextStyle(fontWeight: FontWeight.w900)),
-                          onPressed: () => _openAdvanceForm(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                            side: const BorderSide(color: AppColors.success),
-                          ),
-                          icon: const Icon(Icons.chat, color: AppColors.success, size: 18),
-                          label: const Text('WhatsApp भेजें',
-                              style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w800)),
-                          onPressed: _shareWhatsApp,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'खाताबही एंट्रियाँ (${_timeline.length})',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.darkNavy),
-                  ),
-                  const SizedBox(height: 8),
-                  if (_timeline.isEmpty)
-                    const AppCard(
-                      child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: Text('अभी तक कोई सैलरी या उपाड़ एंट्री दर्ज नहीं है।')),
-                      ),
-                    )
-                  else
-                    Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.card,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.darkNavy, width: 1.1),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(11),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minWidth: MediaQuery.of(context).size.width - 30,
-                            ),
-                            child: DataTable(
-                              headingRowColor: WidgetStateProperty.all(AppColors.darkNavy),
-                              headingRowHeight: 42,
-                              dataRowMinHeight: 44,
-                              dataRowMaxHeight: 64,
-                              columnSpacing: 10,
-                              horizontalMargin: 8,
-                              dividerThickness: 0.7,
-                              columns: const [
-                                DataColumn(
-                                  label: Text('तिथि', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  net >= 0 ? 'देना बाकी (Net Payable)' : 'ज़्यादा उपाड़ दिया',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textSecondary),
                                 ),
-                                DataColumn(
-                                  label: Text('विवरण', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
-                                ),
-                                DataColumn(
-                                  numeric: true,
-                                  label: Text('कमाया (+)', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
-                                ),
-                                DataColumn(
-                                  numeric: true,
-                                  label: Text('दिया (-)', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
-                                ),
-                                DataColumn(
-                                  numeric: true,
-                                  label: Text('शेष', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
-                                ),
-                                DataColumn(
-                                  label: Text('बदलें', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w900, fontSize: 12)),
+                                Text(
+                                  '₹${net.abs()}',
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w900,
+                                    color: net >= 0 ? AppColors.darkNavy : AppColors.danger,
+                                  ),
                                 ),
                               ],
-                              rows: [
-                                ..._timeline.asMap().entries.map((entry) {
-                                  final idx = entry.key;
-                                  final ev = entry.value;
-                                  final isSalary = ev['entryType'] == 'salary';
-                                  final credit = (ev['credit'] as num?)?.round() ?? 0;
-                                  final debit = (ev['debit'] as num?)?.round() ?? 0;
-                                  final bal = (ev['runningBalance'] as num?)?.round() ?? 0;
-                                  return DataRow(
-                                    color: WidgetStateProperty.all(
-                                      isSalary
-                                          ? AppColors.successLight
-                                          : (idx.isEven ? Colors.white : AppColors.background),
-                                    ),
-                                    cells: [
-                                      DataCell(
-                                        Text(
-                                          ev['date']?.toString() ?? '-',
-                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-                                        ),
-                                      ),
-                                      DataCell(
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(maxWidth: 190),
-                                          child: Text(
-                                            ev['description']?.toString() ?? '-',
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                          ),
-                                        ),
-                                      ),
-                                      DataCell(
-                                        Text(
-                                          credit > 0 ? '+₹$credit' : '-',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w900,
-                                            color: credit > 0 ? AppColors.success : AppColors.textMuted,
-                                          ),
-                                        ),
-                                      ),
-                                      DataCell(
-                                        Text(
-                                          debit > 0 ? '-₹$debit' : '-',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w900,
-                                            color: debit > 0 ? AppColors.danger : AppColors.textMuted,
-                                          ),
-                                        ),
-                                      ),
-                                      DataCell(
-                                        Text(
-                                          bal >= 0 ? '₹$bal' : '-₹${bal.abs()}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w900,
-                                            color: bal >= 0 ? AppColors.darkNavy : AppColors.danger,
-                                          ),
-                                        ),
-                                      ),
-                                      DataCell(
-                                        isSalary
-                                            ? const Text('ऑटो', style: TextStyle(fontSize: 11, color: AppColors.textSecondary))
-                                            : Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  IconButton(
-                                                    constraints: const BoxConstraints(),
-                                                    padding: const EdgeInsets.all(4),
-                                                    tooltip: 'एडिट करें',
-                                                    icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.darkNavy),
-                                                    onPressed: () => _openAdvanceForm(existing: ev),
-                                                  ),
-                                                  IconButton(
-                                                    constraints: const BoxConstraints(),
-                                                    padding: const EdgeInsets.all(4),
-                                                    tooltip: 'हटाएं',
-                                                    icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
-                                                    onPressed: () => deleteWithBackup(
-                                                      context,
-                                                      apiPath: '/drivers/${widget.driverId}/advances/${ev['id']}',
-                                                      entityType: 'driver_advance',
-                                                      originalId: ev['id'].toString(),
-                                                      label: '${widget.driverName} — उपाड़ ₹$debit (${ev['date']})',
-                                                      onSuccess: _load,
-                                                    ),
-                                                  ),
-                                                ],
+                            ),
+                            const Divider(height: 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'कुल सैलरी: ₹$earned',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.success),
+                                  ),
+                                ),
+                                Text(
+                                  'कुल दिया (उपाड़): ₹$paid',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.danger),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'हाज़िरी: Full ${_summary['fullDays'] ?? 0} • Half ${_summary['halfDays'] ?? 0} • Absent ${_summary['absentDays'] ?? 0} • दर: ₹${_driver['salaryAmount'] ?? 0}/${_driver['salaryType'] == 'daily_rate' ? 'दिन' : 'माह'}',
+                        style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Authentic KhataBook 3-Column Sticky Table Header (ZERO horizontal overflow!)
+                Container(
+                  color: AppColors.darkNavy,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: const Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Text('एंट्री / विवरण',
+                            style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w900)),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text('दिया (-)',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(color: Color(0xFFFCA5A5), fontSize: 12, fontWeight: FontWeight.w900)),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text('कमाया (+)',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(color: Color(0xFF86EFAC), fontSize: 12, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Scrollable KhataBook Entry Rows
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: _load,
+                    child: _timeline.isEmpty
+                        ? ListView(
+                            padding: const EdgeInsets.all(24),
+                            children: const [
+                              AppCard(
+                                child: Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: Center(child: Text('अभी तक कोई सैलरी या उपाड़ एंट्री दर्ज नहीं है।')),
+                                ),
+                              ),
+                            ],
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.only(bottom: 20),
+                            itemCount: _timeline.length,
+                            separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.border),
+                            itemBuilder: (_, idx) {
+                              final ev = _timeline[idx];
+                              final isSalary = ev['entryType'] == 'salary';
+                              final credit = (ev['credit'] as num?)?.round() ?? 0;
+                              final debit = (ev['debit'] as num?)?.round() ?? 0;
+                              final bal = (ev['runningBalance'] as num?)?.round() ?? 0;
+
+                              return InkWell(
+                                onTap: () => _openEntryDetailSheet(ev),
+                                child: Container(
+                                  color: isSalary ? const Color(0xFFF7FDF9) : Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(
+                                        flex: 5,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              ev['description']?.toString() ?? '-',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppColors.darkNavy,
                                               ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              '${ev['date'] ?? '-'}${!isSalary && ev['paymentMode'] != null ? ' • ${ev['paymentMode'].toString().toUpperCase()}' : ''}',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.textSecondary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 5),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.background,
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: AppColors.border),
+                                              ),
+                                              child: Text(
+                                                'शेष: ${bal >= 0 ? '₹$bal' : '-₹${bal.abs()}'}',
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: bal >= 0 ? AppColors.textSecondary : AppColors.danger,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          debit > 0 ? '₹$debit' : '',
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w900,
+                                            color: AppColors.danger,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          credit > 0 ? '₹$credit' : '',
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w900,
+                                            color: AppColors.success,
+                                          ),
+                                        ),
                                       ),
                                     ],
-                                  );
-                                }),
-                                // Bottom Total Summary Row
-                                DataRow(
-                                  color: WidgetStateProperty.all(AppColors.primaryLight),
-                                  cells: [
-                                    const DataCell(Text('कुल योग', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
-                                    DataCell(Text(net >= 0 ? 'देना बाकी' : 'ज़्यादा दिया',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-                                    DataCell(Text('₹$earned',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.success))),
-                                    DataCell(Text('₹$paid',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.danger))),
-                                    DataCell(Text(
-                                      net >= 0 ? '₹$net' : '-₹${net.abs()}',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 13,
-                                        color: net >= 0 ? AppColors.darkNavy : AppColors.danger,
-                                      ),
-                                    )),
-                                    const DataCell(Text('')),
-                                  ],
+                                  ),
                                 ),
-                              ],
+                              );
+                            },
+                          ),
+                  ),
+                ),
+
+                // Sticky Bottom KhataBook Action Bar
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                    decoration: const BoxDecoration(
+                      color: AppColors.card,
+                      border: Border(top: BorderSide(color: AppColors.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: AppColors.darkNavy,
+                              minimumSize: const Size(0, 48),
                             ),
+                            icon: const Icon(Icons.add_circle_outline, size: 19),
+                            label: const Text('उपाड़ / सैलरी दें', style: TextStyle(fontWeight: FontWeight.w900)),
+                            onPressed: () => _openAdvanceForm(),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              side: const BorderSide(color: AppColors.success),
+                            ),
+                            icon: const Icon(Icons.chat, color: AppColors.success, size: 18),
+                            label: const Text('WhatsApp',
+                                style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w800)),
+                            onPressed: _shareWhatsApp,
+                          ),
+                        ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+                ),
+              ],
             ),
     );
   }

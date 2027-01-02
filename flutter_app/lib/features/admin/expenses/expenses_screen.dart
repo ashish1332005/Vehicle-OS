@@ -23,6 +23,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   String _categoryFilter = 'all';
   String? _vehicleFilter;
   String? _driverFilter;
+  bool _filtersExpanded = false;
 
   Future<void> _viewBillPhoto(String expenseId, String title, {String? directUrl}) async {
     if (directUrl != null && directUrl.trim().isNotEmpty) {
@@ -67,135 +68,190 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       return true;
     }).toList();
     final total = filtered.fold<double>(0, (s, e) => s + e.amount);
+    final hasActiveFilters = _categoryFilter != 'all' || _vehicleFilter != null || _driverFilter != null;
 
     return Scaffold(
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          // Collapsible Header (Default Collapsed -> 80% screen for clean cards!)
+          Container(
+            color: AppColors.card,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
             child: Column(
               children: [
-                AppCard(
-                  color: AppColors.dangerLight,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('कुल खर्च (Total Expenses)',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
-                      Text('₹${total.toStringAsFixed(0)} (${filtered.length} एंट्री)',
-                          style: const TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.danger)),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-                        icon: const Icon(Icons.local_gas_station, color: AppColors.warning, size: 18),
-                        label: const Text('डीज़ल एवरेज', style: TextStyle(fontWeight: FontWeight.w800)),
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const FuelEfficiencyScreen()),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerLight,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.danger.withOpacity(0.3)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'कुल खर्च (${filtered.length} एंट्री)',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+                            ),
+                            Text(
+                              '₹${total.toStringAsFixed(0)}',
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.danger),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.danger,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 48),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => setState(() => _filtersExpanded = !_filtersExpanded),
+                      child: Container(
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: (_filtersExpanded || hasActiveFilters) ? AppColors.darkNavy : AppColors.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.darkNavy.withOpacity(0.25)),
                         ),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('नया खर्च जोड़ें', style: TextStyle(fontWeight: FontWeight.w800)),
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              hasActiveFilters ? 'फ़िल्टर •' : 'फ़िल्टर',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                color: (_filtersExpanded || hasActiveFilters) ? AppColors.primary : AppColors.darkNavy,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              _filtersExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                              size: 18,
+                              color: (_filtersExpanded || hasActiveFilters) ? AppColors.primary : AppColors.darkNavy,
+                            ),
+                          ],
                         ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 46),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.add, size: 17),
+                      label: const Text('खर्च', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
                       ),
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: const Text('सभी'),
-                    selected: _categoryFilter == 'all',
-                    selectedColor: AppColors.darkNavy,
-                    labelStyle: TextStyle(color: _categoryFilter == 'all' ? Colors.white : AppColors.text),
-                    onSelected: (_) => setState(() => _categoryFilter = 'all'),
+                if (_filtersExpanded) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+                      icon: const Icon(Icons.local_gas_station, color: AppColors.warning, size: 17),
+                      label: const Text('⛽ डीज़ल एवरेज रिपोर्ट देखें', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const FuelEfficiencyScreen()),
+                      ),
+                    ),
                   ),
-                ),
-                ...data.expenseCategories.map((c) {
-                  final key = c['key'].toString();
-                  final selected = _categoryFilter == key;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(c['nameHi']?.toString() ?? key),
-                      selected: selected,
-                      selectedColor: AppColors.primary,
-                      labelStyle: TextStyle(color: selected ? Colors.white : AppColors.text),
-                      onSelected: (_) => setState(() => _categoryFilter = key),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: const Text('सभी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                            selected: _categoryFilter == 'all',
+                            selectedColor: AppColors.darkNavy,
+                            labelStyle: TextStyle(color: _categoryFilter == 'all' ? AppColors.primary : AppColors.darkNavy),
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => setState(() => _categoryFilter = 'all'),
+                          ),
+                        ),
+                        ...data.expenseCategories.map((c) {
+                          final key = c['key'].toString();
+                          final selected = _categoryFilter == key;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(c['nameHi']?.toString() ?? key,
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                              selected: selected,
+                              selectedColor: AppColors.darkNavy,
+                              labelStyle: TextStyle(color: selected ? AppColors.primary : AppColors.darkNavy),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) => setState(() => _categoryFilter = key),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String?>(
-                    value: _vehicleFilter,
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: 'गाड़ी चुनें',
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: null, child: Text('सभी गाड़ियाँ')),
-                      ...data.vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _vehicleFilter,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'गाड़ी चुनें',
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          ),
+                          items: [
+                            const DropdownMenuItem(value: null, child: Text('सभी गाड़ियाँ', style: TextStyle(fontSize: 12))),
+                            ...data.vehicles.map((v) => DropdownMenuItem(
+                                  value: v.id,
+                                  child: Text(v.name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                                )),
+                          ],
+                          onChanged: (v) => setState(() => _vehicleFilter = v),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _driverFilter,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'ड्राइवर चुनें',
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          ),
+                          items: [
+                            const DropdownMenuItem(value: null, child: Text('सभी ड्राइवर', style: TextStyle(fontSize: 12))),
+                            ...data.drivers.map((d) => DropdownMenuItem(
+                                  value: d.id,
+                                  child: Text(d.name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                                )),
+                          ],
+                          onChanged: (v) => setState(() => _driverFilter = v),
+                        ),
+                      ),
                     ],
-                    onChanged: (v) => setState(() => _vehicleFilter = v),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DropdownButtonFormField<String?>(
-                    value: _driverFilter,
-                    isDense: true,
-                    decoration: const InputDecoration(
-                      labelText: 'ड्राइवर चुनें',
-                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: null, child: Text('सभी ड्राइवर')),
-                      ...data.drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))),
-                    ],
-                    onChanged: (v) => setState(() => _driverFilter = v),
-                  ),
-                ),
+                ],
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const Divider(height: 1),
           Expanded(
             child: filtered.isEmpty
                 ? EmptyState(
@@ -210,97 +266,123 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 : RefreshIndicator(
                     onRefresh: () => data.loadExpenses(),
                     child: ListView.separated(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
                       itemCount: filtered.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (ctx, i) {
                         final e = filtered[i];
                         return AppCard(
-                          child: Row(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: AppColors.dangerLight,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(Icons.receipt_outlined, color: AppColors.danger),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(e.categoryNameHi ?? e.categoryKey,
-                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                                    Text(
-                                      '${e.date} • ${e.vehicleName ?? "सामान्य"}${e.driverName != null ? " • ${e.driverName}" : ""}',
-                                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                                    ),
-                                    if (e.description != null && e.description!.isNotEmpty)
-                                      Text(e.description!, style: const TextStyle(fontSize: 12)),
-                                  ],
-                                ),
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
+                              // Row 1: Category Name + Amount + Mode Badge (Never squished!)
+                              Row(
                                 children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '₹${e.amount.toStringAsFixed(0)}',
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.danger,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'बिल फोटो देखें',
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.only(left: 6),
-                                        icon: Icon(
-                                          Icons.image_outlined,
-                                          size: 19,
-                                          color: (e.billPhotoUrl?.isNotEmpty == true)
-                                              ? AppColors.success
-                                              : AppColors.textMuted,
-                                        ),
-                                        onPressed: () => _viewBillPhoto(
-                                          e.id,
-                                          e.categoryNameHi ?? e.categoryKey,
-                                          directUrl: e.billPhotoUrl,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Edit',
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.only(left: 6),
-                                        icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.darkNavy),
-                                        onPressed: () => Navigator.push(
-                                          context,
-                                          MaterialPageRoute(builder: (_) => ExpenseFormScreen(expense: e)),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Delete (Backup)',
-                                        constraints: const BoxConstraints(),
-                                        padding: const EdgeInsets.only(left: 6),
-                                        icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
-                                        onPressed: () => deleteWithBackup(
-                                          context,
-                                          apiPath: '/expenses/${e.id}',
-                                          entityType: 'expense',
-                                          originalId: e.id,
-                                          label: '${e.categoryNameHi ?? e.categoryKey} — ₹${e.amount.toStringAsFixed(0)}',
-                                          onSuccess: () => data.loadAll(),
-                                        ),
-                                      ),
-                                    ],
+                                  Container(
+                                    padding: const EdgeInsets.all(7),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.dangerLight,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(Icons.receipt_outlined, color: AppColors.danger, size: 18),
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      e.categoryNameHi ?? e.categoryKey,
+                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppColors.darkNavy),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '₹${e.amount.toStringAsFixed(0)}',
+                                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.danger),
+                                  ),
+                                  const SizedBox(width: 6),
                                   StatusBadge.info(e.paymentMode.toUpperCase()),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              // Row 2: Date, Vehicle, Driver & Full Description cleanly on full width
+                              Text(
+                                '${e.date} • ${e.vehicleName ?? "सामान्य"}${e.driverName != null ? " • ${e.driverName}" : ""}',
+                                style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                              if (e.description != null && e.description!.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  e.description!,
+                                  style: const TextStyle(fontSize: 12, color: AppColors.darkNavy),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                              const Divider(height: 12),
+                              // Row 3: Clean Action Bar (Photo, Edit, Delete)
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    ),
+                                    icon: Icon(
+                                      Icons.image_outlined,
+                                      size: 16,
+                                      color: (e.billPhotoUrl?.isNotEmpty == true)
+                                          ? AppColors.success
+                                          : AppColors.textMuted,
+                                    ),
+                                    label: Text(
+                                      'फोटो',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: (e.billPhotoUrl?.isNotEmpty == true)
+                                            ? AppColors.success
+                                            : AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    onPressed: () => _viewBillPhoto(
+                                      e.id,
+                                      e.categoryNameHi ?? e.categoryKey,
+                                      directUrl: e.billPhotoUrl,
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    ),
+                                    icon: const Icon(Icons.edit_outlined, size: 16, color: AppColors.darkNavy),
+                                    label: const Text('एडिट',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.darkNavy)),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => ExpenseFormScreen(expense: e)),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    ),
+                                    icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.danger),
+                                    label: const Text('हटाएं',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.danger)),
+                                    onPressed: () => deleteWithBackup(
+                                      context,
+                                      apiPath: '/expenses/${e.id}',
+                                      entityType: 'expense',
+                                      originalId: e.id,
+                                      label: '${e.categoryNameHi ?? e.categoryKey} — ₹${e.amount.toStringAsFixed(0)}',
+                                      onSuccess: () => data.loadAll(),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ],
