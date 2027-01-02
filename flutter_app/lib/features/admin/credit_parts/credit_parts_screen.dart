@@ -133,9 +133,9 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
   String _fmt(dynamic v) => NumberFormat.decimalPattern('en_IN').format(((v as num?)?.toDouble() ?? 0).round());
 
   Future<void> _quickAdminPurchaseDialog() async {
-    if (_suppliers.isEmpty) return;
     final data = context.read<AppDataProvider>();
-    String supplierId = _suppliers.first['id'].toString();
+    String supplierId = _suppliers.isNotEmpty ? _suppliers.first['id'].toString() : '__NEW__';
+    final newShopCtrl = TextEditingController();
     String? vehId = data.vehicles.isNotEmpty ? data.vehicles.first.id : null;
     final itemCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
@@ -164,7 +164,12 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
       final ocr = await FuelSlipOcrService.scanSmart(f);
       setD(() {
         scanning = false;
-        if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+        if (ocr.amount != null) {
+          amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+        } else if (ocr.lineItems.isNotEmpty) {
+          final sum = ocr.lineItems.fold<double>(0, (s, it) => s + ((it['amount'] as num?)?.toDouble() ?? 0));
+          if (sum > 0) amountCtrl.text = sum.toStringAsFixed(0);
+        }
         if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
         if (ocr.rate != null) rateCtrl.text = ocr.rate!.toString();
         if (ocr.billNo?.isNotEmpty == true) billNoCtrl.text = ocr.billNo!;
@@ -181,12 +186,17 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
           if (m.isNotEmpty) vehId = m.first.id;
         }
         if (ocr.shopOrPumpName?.isNotEmpty == true) {
-          final sn = ocr.shopOrPumpName!.toLowerCase();
-          final sm = _suppliers.where((s) => (s['name']?.toString().toLowerCase() ?? '').contains(sn));
+          final sn = ocr.shopOrPumpName!.trim().toLowerCase();
+          final sm = _suppliers.where((s) {
+            final name = s['name']?.toString().toLowerCase() ?? '';
+            return name.contains(sn) || sn.contains(name);
+          });
           if (sm.isNotEmpty) {
             supplierId = sm.first['id'].toString();
-          } else if (notesCtrl.text.trim().isEmpty) {
-            notesCtrl.text = 'पंप/दुकान: ${ocr.shopOrPumpName!}';
+          } else {
+            // Auto-switch to New Supplier so bill NEVER wrongly goes into Himalaya Fuel Plaza!
+            supplierId = '__NEW__';
+            newShopCtrl.text = ocr.shopOrPumpName!.trim();
           }
         }
         ocrStatusMsg = ocr.hasAnyData
@@ -334,11 +344,25 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                     value: supplierId,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'पंप / दुकान चुनें *'),
-                    items: _suppliers
-                        .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? '-')))
-                        .toList(),
+                    items: [
+                      ..._suppliers.map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? '-'))),
+                      const DropdownMenuItem(
+                        value: '__NEW__',
+                        child: Text('➕ नई दुकान / पंप (ऑटो नया खाता बनेगा)', style: TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ],
                     onChanged: (v) => setD(() => supplierId = v ?? supplierId),
                   ),
+                  if (supplierId == '__NEW__') ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: newShopCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'नई दुकान / पंप का नाम *',
+                        prefixIcon: Icon(Icons.store_outlined),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -453,23 +477,43 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
           final up = await ApiClient.uploadFile(
             file: billPhoto!,
             entityType: 'credit_part',
-            entityId: supplierId,
+            entityId: supplierId == '__NEW__' ? 'new_shop' : supplierId,
           );
           uploadedPhotoUrl = ((up['data'] as Map?)?['url'] ?? (up['data'] as Map?)?['fileUrl'])?.toString();
         } catch (_) {}
       }
-      await ApiClient.post('/suppliers/$supplierId/purchase', body: {
-        'date': dateStr,
-        'vehicleId': vehId,
-        'itemDescription': itemCtrl.text.trim(),
-        'billedAmount': amt,
-        if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
-        if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
-        if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
-        'isCashPurchase': isCash,
-        'paymentMode': payMode,
-        if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
-      });
+      if (supplierId == '__NEW__') {
+        final shopName = newShopCtrl.text.trim();
+        if (shopName.isEmpty) return;
+        await ApiClient.post('/credit-parts', body: {
+          'date': dateStr,
+          'shopName': shopName,
+          'categoryKey': (double.tryParse(litresCtrl.text.trim()) ?? 0) > 0 ? 'fuel' : 'spare_parts',
+          if (vehId != null) 'vehicleId': vehId,
+          'itemDescription': itemCtrl.text.trim(),
+          'billedAmount': amt,
+          if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
+          if ((double.tryParse(rateCtrl.text.trim()) ?? 0) > 0) 'unitRate': double.parse(rateCtrl.text.trim()),
+          if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
+          if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
+          'isCashPurchase': isCash,
+          'paymentMode': payMode,
+          if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
+        });
+      } else {
+        await ApiClient.post('/suppliers/$supplierId/purchase', body: {
+          'date': dateStr,
+          'vehicleId': vehId,
+          'itemDescription': itemCtrl.text.trim(),
+          'billedAmount': amt,
+          if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
+          if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
+          if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
+          'isCashPurchase': isCash,
+          'paymentMode': payMode,
+          if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
+        });
+      }
       await _loadAllTabs();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
