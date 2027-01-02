@@ -53,6 +53,7 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter build web --release \
+            --pwa-strategy=none \
             --base-href "/Vehicle-OS/" \
             --dart-define=API_BASE_URL=https://vehicle-os.onrender.com
 

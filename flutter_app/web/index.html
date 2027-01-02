@@ -48,6 +48,13 @@
     <div style="font-size:20px;font-weight:800;color:#FFFFFF;">🚜 Vehicle OS</div>
     <div style="font-size:13px;color:#F59E0B;">Desktop Office लोड हो रहा है...</div>
   </div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function(regs) {
+        for (var i = 0; i < regs.length; i++) { regs[i].unregister(); }
+      });
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
