@@ -358,6 +358,12 @@ router.post(
         .min(1),
     });
     const { date, records } = schema.parse(req.body);
+    if (date > todayStr()) {
+      return res.status(400).json({
+        success: false,
+        error: `आने वाली तारीख़ (${date}) की हाज़िरी नहीं लग सकती — सिर्फ़ आज (${todayStr()}) या पिछली तारीख़ की हाज़िरी लगाएं।`,
+      });
+    }
     for (const rec of records) {
       await Attendance.findOneAndUpdate(
         { driverId: rec.driverId, date },

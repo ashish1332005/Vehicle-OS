@@ -23,9 +23,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final init = DateTime.tryParse(_selectedDate) ?? DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: init,
+      initialDate: init.isAfter(DateTime.now()) ? DateTime.now() : init,
       firstDate: DateTime(2024),
-      lastDate: DateTime.now().add(const Duration(days: 7)),
+      lastDate: DateTime.now(),
     );
     if (picked != null) {
       setState(() {
@@ -125,17 +125,25 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       children: List.generate(daysInMonth, (i) {
                         final dayNum = (i + 1).toString().padLeft(2, '0');
                         final dateStr = '$calMonth-$dayNum';
+                        final todayIso = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                        final isFuture = dateStr.compareTo(todayIso) > 0;
                         final status = days[dateStr]?.toString();
-                        final bg = switch (status) {
-                          'full' => AppColors.success,
-                          'half' => AppColors.warning,
-                          'absent' => AppColors.danger,
-                          _ => AppColors.background,
-                        };
-                        final fg = status != null ? Colors.white : AppColors.textSecondary;
+                        final bg = isFuture
+                            ? AppColors.border.withValues(alpha: 0.45)
+                            : switch (status) {
+                                'full' => AppColors.success,
+                                'half' => AppColors.warning,
+                                'absent' => AppColors.danger,
+                                _ => AppColors.background,
+                              };
+                        final fg = isFuture
+                            ? AppColors.textMuted
+                            : (status != null ? Colors.white : AppColors.textSecondary);
                         return InkWell(
                           borderRadius: BorderRadius.circular(8),
-                          onTap: () async {
+                          onTap: isFuture
+                              ? null
+                              : () async {
                             final nextStatus = switch (status) {
                               null => 'full',
                               'full' => 'half',
