@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'api_client.dart';
@@ -10,6 +11,7 @@ class FuelSlipOcrResult {
   final double? litres;
   final double? rate;
   final String? billNo;
+  final String? billDate; // YYYY-MM-DD real date printed on bill!
   final String? itemsSummary;
   final List<Map<String, dynamic>> lineItems;
   final double? meterReading;
@@ -23,6 +25,7 @@ class FuelSlipOcrResult {
     this.litres,
     this.rate,
     this.billNo,
+    this.billDate,
     this.itemsSummary,
     this.lineItems = const [],
     this.meterReading,
@@ -84,28 +87,59 @@ class FuelSlipOcrService {
     return double.tryParse(fixed);
   }
 
+  static String? _normalizeDateStr(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final s = raw.trim();
+    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s)) return s;
+    final m = RegExp(r'^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$').firstMatch(s);
+    if (m != null) {
+      final d = m.group(1)!.padLeft(2, '0');
+      final mo = m.group(2)!.padLeft(2, '0');
+      var y = m.group(3)!;
+      if (y.length == 2) y = '20$y';
+      return '$y-$mo-$d';
+    }
+    return null;
+  }
+
+  static FuelSlipOcrResult _fromVisionMap(Map<String, dynamic> d) {
+    return FuelSlipOcrResult(
+      shopOrPumpName: d['shopOrPumpName']?.toString().trim(),
+      vehicleHint: d['vehicleHint']?.toString().trim(),
+      amount: (d['amount'] as num?)?.toDouble(),
+      litres: (d['litres'] as num?)?.toDouble(),
+      rate: (d['rate'] as num?)?.toDouble(),
+      billNo: d['billNo']?.toString().trim(),
+      billDate: _normalizeDateStr(d['date']?.toString()),
+      itemsSummary: d['itemsSummary']?.toString().trim(),
+      lineItems: (d['lineItems'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList(),
+      meterReading: (d['meterReading'] as num?)?.toDouble(),
+      source: 'gemini_vision',
+    );
+  }
+
+  /// Web & Mobile safe AI Vision scan using raw bytes
+  static Future<FuelSlipOcrResult> scanBytes(Uint8List bytes, String filename, {String mode = 'auto'}) async {
+    try {
+      final res = await ApiClient.parseBillBytes(bytes: bytes, filename: filename, mode: mode);
+      if (res['source'] == 'gemini_vision' && res['data'] is Map) {
+        final parsed = _fromVisionMap(Map<String, dynamic>.from(res['data'] as Map));
+        if (parsed.hasAnyData) return parsed;
+      }
+    } catch (_) {}
+    return const FuelSlipOcrResult();
+  }
+
   /// Smart Hybrid Scan: tries backend Gemini Vision AI first (for handwritten + printed bills),
   /// and automatically falls back to 100% offline ML Kit OCR when offline or unavailable.
   static Future<FuelSlipOcrResult> scanSmart(File file, {String mode = 'diesel'}) async {
     try {
       final res = await ApiClient.parseBillImage(file: file, mode: mode);
       if (res['source'] == 'gemini_vision' && res['data'] is Map) {
-        final d = Map<String, dynamic>.from(res['data'] as Map);
-        final parsed = FuelSlipOcrResult(
-          shopOrPumpName: d['shopOrPumpName']?.toString().trim(),
-          vehicleHint: d['vehicleHint']?.toString().trim(),
-          amount: (d['amount'] as num?)?.toDouble(),
-          litres: (d['litres'] as num?)?.toDouble(),
-          rate: (d['rate'] as num?)?.toDouble(),
-          billNo: d['billNo']?.toString().trim(),
-          itemsSummary: d['itemsSummary']?.toString().trim(),
-          lineItems: (d['lineItems'] as List<dynamic>? ?? [])
-              .whereType<Map>()
-              .map((m) => Map<String, dynamic>.from(m))
-              .toList(),
-          meterReading: (d['meterReading'] as num?)?.toDouble(),
-          source: 'gemini_vision',
-        );
+        final parsed = _fromVisionMap(Map<String, dynamic>.from(res['data'] as Map));
         if (parsed.hasAnyData) return parsed;
       }
     } catch (_) {

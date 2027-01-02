@@ -18,6 +18,7 @@ import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../core/widgets/voice_search_field.dart';
 import '../../../models/credit_part_model.dart';
+import 'admin_bill_preview_screen.dart';
 import 'supplier_detail_screen.dart';
 
 /// Complete 3-Tab Business Bahi-Khata (Supplier & Petrol Pump KhataBook):
@@ -135,6 +136,18 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
   String _fmt(dynamic v) => NumberFormat.decimalPattern('en_IN').format(((v as num?)?.toDouble() ?? 0).round());
 
   Future<void> _quickAdminPurchaseDialog() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AdminBillPreviewScreen(suppliers: _suppliers),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadAllTabs();
+    }
+  }
+
+  Future<void> _legacyUnusedQuickAdminPurchaseDialog() async {
     final data = context.read<AppDataProvider>();
     String supplierId = _suppliers.isNotEmpty ? _suppliers.first['id'].toString() : '__NEW__';
     final newShopCtrl = TextEditingController();
@@ -587,6 +600,21 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
   }
 
   Future<void> _editPurchaseDialog(Map<String, dynamic> p) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AdminBillPreviewScreen(
+          suppliers: _suppliers,
+          existingBill: p,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadAllTabs();
+    }
+  }
+
+  Future<void> _legacyUnusedEditPurchaseDialog(Map<String, dynamic> p) async {
     String dateStr = p['date']?.toString() ?? DateFormat('yyyy-MM-dd').format(DateTime.now());
     final itemCtrl = TextEditingController(text: p['itemDescription']?.toString() ?? '');
     final amtCtrl = TextEditingController(text: (p['billedAmount'] ?? '').toString());

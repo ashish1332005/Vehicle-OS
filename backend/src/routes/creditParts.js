@@ -75,13 +75,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const schema = z.object({
       clientId: z.string().optional(),
-      date: z.string().default(todayStr()),
+      date: z.string().default(() => todayStr()),
+      entryDate: z.string().optional(),
       supplierId: z.string().nullable().optional(),
       vehicleId: z.string().nullable().optional(),
       driverId: z.string().nullable().optional(),
       shopName: z.string().optional(),
       categoryKey: z.string().default('spare_parts'),
       itemDescription: z.string().min(1),
+      lineItems: z.array(z.any()).optional().default([]),
       quantity: z.string().nullable().optional(),
       qtyNumber: z.number().positive().default(1),
       fuelLitres: z.number().positive().nullable().optional(),
@@ -161,12 +163,14 @@ router.post(
     const created = await CreditPart.create({
       clientId: data.clientId || undefined,
       date: data.date,
+      entryDate: data.entryDate || todayStr(),
       supplierId: supplier._id,
       vehicleId: data.vehicleId || null,
       driverId,
       shopName: supplier.name,
       categoryKey: data.categoryKey,
       itemDescription: data.itemDescription.trim(),
+      lineItems: Array.isArray(data.lineItems) ? data.lineItems : [],
       quantity: data.quantity || (data.fuelLitres ? `${data.fuelLitres} L` : undefined),
       qtyNumber: data.qtyNumber,
       fuelLitres: data.fuelLitres ?? undefined,
@@ -241,11 +245,14 @@ router.put(
     const schema = z.object({
       date: z.string().optional(),
       itemDescription: z.string().min(1).optional(),
+      lineItems: z.array(z.any()).optional(),
       billedAmount: z.number().min(0).optional(),
       fuelLitres: z.number().min(0).nullable().optional(),
       billNo: z.string().nullable().optional(),
       notes: z.string().nullable().optional(),
       markPaidNow: z.boolean().optional(),
+      paidNowAmount: z.number().positive().optional(),
+      paidDate: z.string().optional(),
       paymentMode: z.enum(['cash', 'bank', 'upi']).optional(),
     });
     const data = schema.parse(req.body);
@@ -256,6 +263,7 @@ router.put(
       existing.billedDate = data.date;
     }
     if (data.itemDescription !== undefined) existing.itemDescription = data.itemDescription.trim();
+    if (data.lineItems !== undefined) existing.lineItems = data.lineItems;
     if (data.billedAmount !== undefined) {
       existing.billedAmount = round2(data.billedAmount);
       if (existing.billedAmount > 0 && existing.status === 'pending_bill') existing.status = 'billed';
@@ -277,23 +285,30 @@ router.put(
       }
     }
 
-    // Optional: Mark previously udhaar bill as Cash/UPI Paid now
-    if (data.markPaidNow && !existing.isCashPurchase && existing.supplierId && (existing.billedAmount || 0) > 0) {
+    // Optional: Mark previously udhaar bill as Full OR Partial Cash/UPI/Bank Paid now!
+    if (data.markPaidNow && existing.supplierId && (existing.billedAmount || 0) > 0) {
       const mode = data.paymentMode || 'upi';
-      const sp = await SupplierPayment.create({
-        supplierId: existing.supplierId,
-        date: existing.date,
-        amount: existing.billedAmount,
-        paymentMode: mode,
-        paidByName: req.user.name || undefined,
-        referenceNo: existing.billNo || undefined,
-        notes: 'बिल भुगतान (एडमिन अपडेट)',
-        createdBy: req.user.id,
-      });
-      existing.isCashPurchase = true;
-      existing.paidNowAmount = existing.billedAmount;
-      existing.paymentMode = mode;
-      existing.supplierPaymentId = sp._id;
+      const remainingToPay = Math.max(0, round2(Number(existing.billedAmount || 0) - Number(existing.paidNowAmount || 0)));
+      const payAmt = data.paidNowAmount != null
+        ? Math.min(remainingToPay || existing.billedAmount, round2(data.paidNowAmount))
+        : (remainingToPay > 0 ? remainingToPay : existing.billedAmount);
+      if (payAmt > 0) {
+        const sp = await SupplierPayment.create({
+          supplierId: existing.supplierId,
+          date: data.paidDate || todayStr(),
+          amount: payAmt,
+          paymentMode: mode,
+          paidByName: req.user.name || undefined,
+          referenceNo: existing.billNo || undefined,
+          notes: `बिल भुगतान (${existing.itemDescription})`,
+          createdBy: req.user.id,
+        });
+        const newPaidTotal = round2(Number(existing.paidNowAmount || 0) + payAmt);
+        existing.paidNowAmount = newPaidTotal;
+        existing.isCashPurchase = newPaidTotal >= Number(existing.billedAmount || 0);
+        existing.paymentMode = mode;
+        existing.supplierPaymentId = sp._id;
+      }
     }
 
     await existing.save();

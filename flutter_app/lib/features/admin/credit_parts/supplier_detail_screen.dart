@@ -18,6 +18,7 @@ import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../core/widgets/voice_search_field.dart';
+import 'admin_bill_preview_screen.dart';
 
 /// Exact Paper-Register Style Supplier / Petrol Pump Ledger (खाताबही LEDGER):
 /// तिथि | विवरण (ड्राइवर • गाड़ी / सामान) | नामे (Debit) | जमा (Credit) | शेष (Balance) | 📷 / 🗑️
@@ -119,6 +120,305 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
   }
 
   Future<void> _addPurchaseDialog() async {
+    final suppliers = context.read<AppDataProvider>().suppliers;
+    final supList = suppliers.isNotEmpty
+        ? suppliers
+        : [if (_supplier != null) _supplier!];
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AdminBillPreviewScreen(
+          suppliers: supList,
+          initialSupplierId: widget.supplierId,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadLedger();
+      await Future.wait([
+        context.read<AppDataProvider>().loadSuppliers(),
+        context.read<AppDataProvider>().loadExpenses(),
+        context.read<AppDataProvider>().loadDashboard(),
+      ]);
+    }
+  }
+
+  Future<void> _quickMarkPaidDialog(Map<String, dynamic> row) async {
+    final rawId = row['rawId']?.toString() ?? '';
+    if (rawId.isEmpty) return;
+    final total = ((row['debit'] as num?)?.toDouble() ?? 0);
+    final alreadyPaid = ((row['paidNowAmount'] as num?)?.toDouble() ?? 0);
+    final remaining = (total - alreadyPaid).clamp(0, total);
+    final amtCtrl = TextEditingController(text: (remaining > 0 ? remaining : total).round().toString());
+    String payMode = 'upi';
+    String paidDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('✅ बिल भुगतान दर्ज करें', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(row['particulars']?.toString() ?? '-',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: AppColors.textSecondary)),
+                const SizedBox(height: 10),
+                InkWell(
+                  onTap: () async {
+                    final initDt = DateTime.tryParse(paidDate) ?? DateTime.now();
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: initDt.isAfter(DateTime.now()) ? DateTime.now() : initDt,
+                      firstDate: DateTime(2022),
+                      lastDate: DateTime.now(),
+                    );
+                    if (picked != null) setD(() => paidDate = DateFormat('yyyy-MM-dd').format(picked));
+                  },
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: '📅 भुगतान तारीख',
+                      prefixIcon: Icon(Icons.calendar_today, size: 16),
+                    ),
+                    child: Text(paidDate, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'भुगतान राशि ₹ (पूरा या आंशिक) *',
+                    helperText: 'कुल बिल: ₹${total.round()}${alreadyPaid > 0 ? ' • पहले दिया: ₹${alreadyPaid.round()}' : ''}',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: payMode,
+                  decoration: const InputDecoration(labelText: 'भुगतान माध्यम'),
+                  items: const [
+                    DropdownMenuItem(value: 'upi', child: Text('📱 UPI / PhonePe')),
+                    DropdownMenuItem(value: 'cash', child: Text('💵 नकद (Cash)')),
+                    DropdownMenuItem(value: 'bank', child: Text('🏦 बैंक (Bank)')),
+                  ],
+                  onChanged: (v) => setD(() => payMode = v ?? 'upi'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.success, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('भुगतान सेव करें ✓', style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true) {
+      final payAmt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+      if (payAmt <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सही भुगतान राशि (₹) दर्ज करें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
+      try {
+        await ApiClient.put('/credit-parts/$rawId', body: {
+          'markPaidNow': true,
+          'paidNowAmount': payAmt,
+          'paidDate': paidDate,
+          'paymentMode': payMode,
+        });
+        await _loadLedger();
+        if (mounted) {
+          await Future.wait([
+            context.read<AppDataProvider>().loadSuppliers(),
+            context.read<AppDataProvider>().loadDashboard(),
+          ]);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('₹${payAmt.round()} भुगतान दर्ज हो गया ✅'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _showBillDetailSheet(Map<String, dynamic> row) async {
+    final lineItems = (row['lineItems'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+    final photoUrl = row['billPhotoUrl']?.toString();
+    final billDate = row['date']?.toString() ?? '-';
+    final entryDate = row['entryDate']?.toString();
+    final isPaid = row['isCashPurchase'] == true;
+    final debit = ((row['debit'] as num?)?.toDouble() ?? 0);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text('🧾 बिल विवरण — ${_supplier?['name'] ?? ''}',
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: AppColors.darkNavy)),
+                    ),
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+                Text(
+                  '📅 असली बिल तारीख: $billDate${(entryDate != null && entryDate != billDate) ? '  •  🗓️ एंट्री: $entryDate' : ''}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.textSecondary),
+                ),
+                if (row['billNo'] != null)
+                  Text('बिल नं.: #${row['billNo']}  •  गाड़ी: ${row['vehicleName'] ?? '-'}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                if (lineItems.isNotEmpty)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.darkNavy),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: const BoxDecoration(
+                            color: AppColors.darkNavy,
+                            borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
+                          ),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 4, child: Text('सामान', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                              Expanded(flex: 2, child: Text('मात्रा', textAlign: TextAlign.center, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                              Expanded(flex: 2, child: Text('रेट', textAlign: TextAlign.center, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                              Expanded(flex: 2, child: Text('राशि', textAlign: TextAlign.right, style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                            ],
+                          ),
+                        ),
+                        ...lineItems.map((it) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.border, width: 0.6))),
+                              child: Row(
+                                children: [
+                                  Expanded(flex: 4, child: Text(it['name']?.toString() ?? '-', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                                  Expanded(flex: 2, child: Text(it['qty']?.toString() ?? '-', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                  Expanded(flex: 2, child: Text(it['rate'] != null ? '₹${it['rate']}' : '-', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                  Expanded(flex: 2, child: Text(it['amount'] != null ? '₹${it['amount']}' : '-', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900))),
+                                ],
+                              ),
+                            )),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          color: AppColors.primaryLight,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('कुल राशि', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                              Text('₹${_fmt(debit)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  AppCard(
+                    child: Text('${row['particulars'] ?? '-'}\nकुल राशि: ₹${_fmt(debit)}',
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (photoUrl != null && photoUrl.isNotEmpty) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.photo_camera_back, size: 18),
+                          label: const Text('बिल फोटो'),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _showBillPhoto(photoUrl);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (!isPaid) ...[
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: AppColors.success, foregroundColor: Colors.white),
+                          icon: const Icon(Icons.check_circle_outline, size: 18),
+                          label: const Text('पेड करें'),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _quickMarkPaidDialog(row);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: AppColors.darkNavy),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('एडिट करें'),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          final saved = await Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => AdminBillPreviewScreen(
+                                suppliers: context.read<AppDataProvider>().suppliers,
+                                initialSupplierId: widget.supplierId,
+                                existingBill: {...row, 'supplierId': widget.supplierId},
+                              ),
+                            ),
+                          );
+                          if (saved == true && mounted) await _loadLedger();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _legacyUnusedAddPurchaseDialog() async {
     final data = context.read<AppDataProvider>();
     final isPump = _supplier?['type'] == 'diesel_pump';
     final itemCtrl = TextEditingController(text: isPump ? 'डीज़ल' : '');
@@ -882,12 +1182,13 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                         columnSpacing: 14,
                         horizontalMargin: 10,
                         columns: const [
-                          DataColumn(label: Text('तिथि')),
-                          DataColumn(label: Text('विवरण (ड्राइवर • गाड़ी)')),
-                          DataColumn(label: Text('नामे (₹)'), numeric: true),
-                          DataColumn(label: Text('जमा (₹)'), numeric: true),
+                          DataColumn(label: Text('बिल तारीख')),
+                          DataColumn(label: Text('विवरण (टैप पर आइटम)')),
+                          DataColumn(label: Text('स्थिति')),
+                          DataColumn(label: Text('खरीदी (₹)'), numeric: true),
+                          DataColumn(label: Text('भुगतान (₹)'), numeric: true),
                           DataColumn(label: Text('शेष (₹)'), numeric: true),
-                          DataColumn(label: Text('📷 / 🗑️')),
+                          DataColumn(label: Text('क्रिया')),
                         ],
                         rows: [
                           if (broughtForward != 0)
@@ -896,6 +1197,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                               cells: [
                                 DataCell(Text(_from ?? 'Opening', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
                                 const DataCell(Text('प्रारंभिक शेष (B/F)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
+                                const DataCell(Text('-')),
                                 const DataCell(Text('-')),
                                 const DataCell(Text('-')),
                                 DataCell(Text('₹${_fmt(broughtForward)}',
@@ -910,12 +1212,33 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                             final bal = ((row['runningBalance'] as num?)?.toDouble() ?? 0);
                             final photoUrl = row['billPhotoUrl']?.toString();
                             final rawId = row['rawId']?.toString() ?? '';
+                            final billDate = row['date']?.toString() ?? '-';
+                            final entryDate = row['entryDate']?.toString();
+                            final isPaid = row['isCashPurchase'] == true;
+                            final paidNow = ((row['paidNowAmount'] as num?)?.toDouble() ?? 0);
+                            final statusText = isPay
+                                ? '💵 भुगतान'
+                                : (isPaid
+                                    ? '🟢 पेड'
+                                    : (paidNow > 0 ? '🟡 आंशिक' : '🔴 उधार'));
 
                             return DataRow(
                               color: WidgetStateProperty.all(isPay ? AppColors.successLight.withValues(alpha: 0.45) : null),
                               cells: [
-                                DataCell(Text(row['date']?.toString() ?? '-', style: const TextStyle(fontSize: 12))),
                                 DataCell(
+                                  Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(billDate, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                      if (!isPay && entryDate != null && entryDate.isNotEmpty && entryDate != billDate)
+                                        Text('एंट्री: $entryDate',
+                                            style: const TextStyle(fontSize: 9, color: AppColors.textSecondary)),
+                                    ],
+                                  ),
+                                ),
+                                DataCell(
+                                  onTap: isPay ? null : () => _showBillDetailSheet(row),
                                   SizedBox(
                                     width: 170,
                                     child: Text(
@@ -925,6 +1248,9 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
+                                ),
+                                DataCell(
+                                  Text(statusText, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                                 ),
                                 DataCell(
                                   Text(
@@ -959,15 +1285,45 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                                       if (photoUrl != null && photoUrl.isNotEmpty)
                                         IconButton(
                                           constraints: const BoxConstraints(),
-                                          padding: const EdgeInsets.only(right: 6),
-                                          icon: const Icon(Icons.photo_camera_back, size: 19, color: AppColors.darkNavy),
+                                          padding: const EdgeInsets.only(right: 4),
+                                          tooltip: 'फोटो देखें',
+                                          icon: const Icon(Icons.photo_camera_back, size: 18, color: AppColors.darkNavy),
                                           onPressed: () => _showBillPhoto(photoUrl),
+                                        ),
+                                      if (!isPay && !isPaid && rawId.isNotEmpty)
+                                        IconButton(
+                                          constraints: const BoxConstraints(),
+                                          padding: const EdgeInsets.only(right: 4),
+                                          tooltip: 'पेड मार्क करें',
+                                          icon: const Icon(Icons.check_circle_outline, size: 18, color: AppColors.success),
+                                          onPressed: () => _quickMarkPaidDialog(row),
+                                        ),
+                                      if (!isPay && rawId.isNotEmpty)
+                                        IconButton(
+                                          constraints: const BoxConstraints(),
+                                          padding: const EdgeInsets.only(right: 4),
+                                          tooltip: 'बिल एडिट करें',
+                                          icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.darkNavy),
+                                          onPressed: () async {
+                                            final saved = await Navigator.push<bool>(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) => AdminBillPreviewScreen(
+                                                  suppliers: context.read<AppDataProvider>().suppliers,
+                                                  initialSupplierId: widget.supplierId,
+                                                  existingBill: {...row, 'supplierId': widget.supplierId},
+                                                ),
+                                              ),
+                                            );
+                                            if (saved == true && mounted) await _loadLedger();
+                                          },
                                         ),
                                       if (rawId.isNotEmpty)
                                         IconButton(
                                           constraints: const BoxConstraints(),
                                           padding: EdgeInsets.zero,
-                                          icon: const Icon(Icons.delete_outline, size: 19, color: AppColors.danger),
+                                          tooltip: 'हटाएं',
+                                          icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
                                           onPressed: () => deleteWithBackup(
                                             context,
                                             apiPath: isPay
