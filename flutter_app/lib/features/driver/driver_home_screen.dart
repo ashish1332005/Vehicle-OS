@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
+import '../../core/services/fuel_slip_ocr_service.dart';
 import '../../core/services/location_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/offline_sync_service.dart';
@@ -390,6 +395,221 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
             ? 'अभी ब्रेक चालू है। काम फिर से शुरू करने के लिए हरा बटन दबाएं।'
             : 'मशीन चालू है। खाने के ब्रेक के लिए पीला बटन और काम खत्म होने पर लाल बटन दबाएं।';
     await VoiceService.speak(msg, language: lang);
+  }
+
+  Future<void> _openDailyMeterPhotoSheet(VehicleModel? vehicle) async {
+    if (vehicle == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कृपया पहले गाड़ी चुनें'), backgroundColor: AppColors.warning),
+      );
+      return;
+    }
+    final picker = ImagePicker();
+    final readingCtrl = TextEditingController(
+      text: vehicle.currentHours > 0 ? vehicle.currentHours.toStringAsFixed(1) : '',
+    );
+    String readingType = DateTime.now().hour < 14 ? 'opening' : 'closing';
+    Uint8List? photoBytes;
+    String? photoName;
+    bool scanning = false;
+    bool saving = false;
+    String? ocrHint;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 14,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('📸 दैनिक मीटर फोटो — ${vehicle.name}',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.darkNavy)),
+                      IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('🌅 सुबह शुरू', style: TextStyle(fontWeight: FontWeight.w800))),
+                          selected: readingType == 'opening',
+                          selectedColor: AppColors.darkNavy,
+                          labelStyle: TextStyle(color: readingType == 'opening' ? AppColors.primary : AppColors.darkNavy),
+                          onSelected: (_) => setD(() => readingType = 'opening'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('🌇 शाम बंद', style: TextStyle(fontWeight: FontWeight.w800))),
+                          selected: readingType == 'closing',
+                          selectedColor: AppColors.darkNavy,
+                          labelStyle: TextStyle(color: readingType == 'closing' ? AppColors.primary : AppColors.darkNavy),
+                          onSelected: (_) => setD(() => readingType = 'closing'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.darkNavy,
+                      foregroundColor: AppColors.primary,
+                      minimumSize: const Size(double.infinity, 50),
+                    ),
+                    icon: const Icon(Icons.camera_alt, size: 22),
+                    label: Text(
+                      photoBytes == null ? '📷 मीटर का फोटो लें (ऑटो रीडिंग)' : '📷 दुबारा फोटो लें',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                    ),
+                    onPressed: scanning
+                        ? null
+                        : () async {
+                            final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1280);
+                            if (x == null) return;
+                            final bytes = await x.readAsBytes();
+                            setD(() {
+                              photoBytes = bytes;
+                              photoName = x.name.isNotEmpty ? x.name : 'meter.jpg';
+                              scanning = !kIsWeb;
+                              ocrHint = null;
+                            });
+                            if (!kIsWeb) {
+                              try {
+                                final res = await FuelSlipOcrService.scanSmart(File(x.path), mode: 'meter');
+                                setD(() {
+                                  if (res.meterReading != null && res.meterReading! > 0) {
+                                    readingCtrl.text = res.meterReading!.toStringAsFixed(1);
+                                    ocrHint = '✨ मीटर से रीडिंग ${res.meterReading!.toStringAsFixed(1)} घंटे अपने-आप भर गई — कृपया जांच लें!';
+                                  } else {
+                                    ocrHint = 'फोटो जुड़ गई है — कृपया मीटर के घंटे नीचे लिखें।';
+                                  }
+                                });
+                              } catch (_) {
+                                setD(() => ocrHint = 'फोटो जुड़ गई है — कृपया मीटर के घंटे नीचे लिखें।');
+                              } finally {
+                                setD(() => scanning = false);
+                              }
+                            }
+                          },
+                  ),
+                  if (scanning) ...[
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(minHeight: 3),
+                    const SizedBox(height: 4),
+                    const Text('मीटर नंबर पढ़ा जा रहा है...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ],
+                  if (photoBytes != null) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(photoBytes!, height: 120, width: double.infinity, fit: BoxFit.cover),
+                    ),
+                  ],
+                  if (ocrHint != null) ...[
+                    const SizedBox(height: 6),
+                    Text(ocrHint!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.success)),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: readingCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                    decoration: const InputDecoration(
+                      labelText: 'मीटर रीडिंग (घंटे — जैसे 5420.5) *',
+                      prefixIcon: Icon(Icons.speed),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.darkNavy,
+                      minimumSize: const Size(double.infinity, 52),
+                    ),
+                    icon: saving
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.check_circle_outline),
+                    label: Text(
+                      saving ? 'सेव हो रहा है...' : 'मीटर फोटो व रीडिंग सेव करें ✓',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                    ),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final hrs = double.tryParse(readingCtrl.text.trim()) ?? -1;
+                            if (hrs <= 0) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('कृपया सही मीटर रीडिंग (घंटे) दर्ज करें!'), backgroundColor: AppColors.danger),
+                              );
+                              return;
+                            }
+                            setD(() => saving = true);
+                            try {
+                              String? uploadedUrl;
+                              if (photoBytes != null) {
+                                final up = await ApiClient.uploadBytes(
+                                  bytes: photoBytes!,
+                                  filename: photoName ?? 'meter.jpg',
+                                  entityType: 'vehicle',
+                                  entityId: vehicle.id,
+                                  category: 'meter_photo',
+                                  date: _todayISTStr(),
+                                );
+                                uploadedUrl = (up['data'] as Map?)?['url']?.toString();
+                              }
+                              await ApiClient.post('/vehicles/${vehicle.id}/driver-meter', body: {
+                                'date': _todayISTStr(),
+                                'readingType': readingType,
+                                'hoursReading': hrs,
+                                if (uploadedUrl != null) 'photoUrl': uploadedUrl,
+                              });
+                              if (mounted) {
+                                await context.read<AppDataProvider>().loadForDriver();
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('मीटर रीडिंग $hrs घंटे और फोटो सेव हो गए ✅'),
+                                    backgroundColor: AppColors.success,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                                );
+                              }
+                            } finally {
+                              if (ctx.mounted) setD(() => saving = false);
+                            }
+                          },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openStartWizard() async {
@@ -1134,6 +1354,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
               enabled: true,
               loading: _busy,
               onPressed: _openStartWizard,
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 50),
+                side: const BorderSide(color: AppColors.darkNavy, width: 1.4),
+                backgroundColor: AppColors.primaryLight,
+              ),
+              icon: const Icon(Icons.speed, color: AppColors.darkNavy, size: 22),
+              label: const Text(
+                '📸 आज का मीटर फोटो (सुबह / शाम)',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.darkNavy),
+              ),
+              onPressed: _busy ? null : () => _openDailyMeterPhotoSheet(assignedVehicle),
             ),
           ],
 

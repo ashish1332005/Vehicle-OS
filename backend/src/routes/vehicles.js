@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking, TimerSession, Attachment } from '../models/index.js';
+import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking, TimerSession, Attachment, RentEntry } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
+import { pushNotification } from './notifications.js';
 import { daysUntil, round2, todayStr, currentMonthStr } from '../utils/helpers.js';
 
 const router = Router();
@@ -237,7 +238,82 @@ router.post(
   })
 );
 
-// GET /api/vehicles/:id/meter-log - Real Machine Hour-Meter Running vs Billed Working Audit + All Meter Photos
+// POST /api/vehicles/:id/driver-meter - Driver/Admin Daily Morning/Evening Meter Photo + OCR Reading + Auto Service Notification!
+router.post(
+  '/:id/driver-meter',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const vehicle = await Vehicle.findById(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+
+    const schema = z.object({
+      date: z.string().default(() => todayStr()),
+      readingType: z.enum(['opening', 'closing', 'daily']).default('daily'),
+      hoursReading: z.number().min(0),
+      photoUrl: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const exactHours = Number(Number(data.hoursReading).toFixed(1));
+
+    const driverId = req.user.role === 'driver' ? (req.user.driverId || null) : null;
+    const created = await VehicleReading.create({
+      vehicleId: vehicle._id,
+      driverId,
+      date: data.date,
+      month: data.date.slice(0, 7),
+      readingType: data.readingType,
+      hoursReading: exactHours,
+      photoUrl: data.photoUrl || undefined,
+      notes: data.notes || (data.readingType === 'opening' ? 'सुबह काम शुरू मीटर फोटो' : data.readingType === 'closing' ? 'शाम काम बंद मीटर फोटो' : 'दैनिक मीटर फोटो'),
+    });
+
+    if (exactHours > Number(vehicle.currentHours || 0)) {
+      vehicle.currentHours = exactHours;
+      await vehicle.save();
+    }
+
+    // Auto-check Engine Oil & Transmission service thresholds and push instant Owner notification!
+    const enriched = enrichVehicle(vehicle);
+    const eo = enriched.serviceStatus.engineOil;
+    const tr = enriched.serviceStatus.transmission;
+    if (eo.isDue || eo.isUpcoming) {
+      await pushNotification({
+        type: 'service_due',
+        title: `🔧 इंजन ऑयल सर्विस — ${vehicle.name}`,
+        message: eo.isDue
+          ? `मीटर ${exactHours} hrs पहुँच गया! इंजन ऑयल सर्विस ${Math.abs(eo.hoursRemaining)} घंटे ओवरड्यू है (नियत: ${eo.nextDueAtHours} hrs)।`
+          : `मीटर ${exactHours} hrs — इंजन ऑयल सर्विस सिर्फ ${eo.hoursRemaining} घंटे बाद (${eo.nextDueAtHours} hrs पर) करवानी है।`,
+        entityType: 'vehicle',
+        entityId: vehicle._id,
+      });
+    }
+    if (tr.isDue || tr.isUpcoming) {
+      await pushNotification({
+        type: 'service_due',
+        title: `⚙️ ट्रांसमिशन सर्विस — ${vehicle.name}`,
+        message: tr.isDue
+          ? `मीटर ${exactHours} hrs पहुँच गया! ट्रांसमिशन सर्विस ${Math.abs(tr.hoursRemaining)} घंटे ओवरड्यू है (नियत: ${tr.nextDueAtHours} hrs)।`
+          : `मीटर ${exactHours} hrs — ट्रांसमिशन सर्विस सिर्फ ${tr.hoursRemaining} घंटे बाद (${tr.nextDueAtHours} hrs पर) करवानी है।`,
+        entityType: 'vehicle',
+        entityId: vehicle._id,
+      });
+    }
+
+    await logAudit({
+      user: req.user,
+      action: 'DRIVER_METER_PHOTO',
+      entityType: 'vehicle_reading',
+      entityId: created._id,
+      summary: `Logged ${data.readingType} meter ${exactHours} hrs for ${vehicle.name}`,
+      newData: created.toJSON(),
+    });
+
+    res.status(201).json({ success: true, data: created.toJSON(), vehicle: enriched });
+  })
+);
+
+// GET /api/vehicles/:id/meter-log - Complete Machine Intelligence: Real Meter vs Billed Work vs Extra/Road Hours + Revenue + Service + Diesel Prediction + Day-wise Table!
 router.get(
   '/:id/meter-log',
   authenticate,
@@ -245,17 +321,21 @@ router.get(
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
 
-    const [readings, timers, fuelExpenses] = await Promise.all([
-      VehicleReading.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(60),
-      TimerSession.find({ vehicleId: vehicle._id })
-        .select('startTime endTime startReadingHours endReadingHours meterPhotoUrl totalWorkMinutes durationMinutes driverId partyId')
+    const [readings, timers, fuelExpenses, rents] = await Promise.all([
+      VehicleReading.find({ vehicleId: vehicle._id })
         .populate('driverId', 'name')
-        .sort({ startTime: -1 })
-        .limit(80),
-      Expense.find({ vehicleId: vehicle._id, meterReadingHours: { $ne: null } })
+        .sort({ date: -1, createdAt: -1 }),
+      TimerSession.find({ vehicleId: vehicle._id, status: { $ne: 'cancelled' } })
+        .select('startTime endTime startReadingHours endReadingHours meterPhotoUrl totalWorkMinutes durationMinutes driverId partyId finalAmount')
         .populate('driverId', 'name')
-        .sort({ date: -1, createdAt: -1 })
-        .limit(60),
+        .sort({ startTime: -1 }),
+      Expense.find({
+        vehicleId: vehicle._id,
+        $or: [{ meterReadingHours: { $ne: null } }, { fuelLitres: { $gt: 0 } }, { categoryKey: 'fuel' }],
+      })
+        .populate('driverId', 'name')
+        .sort({ date: -1, createdAt: -1 }),
+      RentEntry.find({ vehicleId: vehicle._id }).select('date totalAmount quantity billingMode'),
     ]);
 
     const expIds = fuelExpenses.map((e) => e._id);
@@ -267,24 +347,63 @@ router.get(
       if (a.url && !expPhotoMap.has(String(a.entityId))) expPhotoMap.set(String(a.entityId), a.url);
     }
 
+    const istDateOf = (iso) => {
+      if (!iso) return todayStr();
+      const ms = new Date(iso).getTime();
+      if (Number.isNaN(ms)) return String(iso).slice(0, 10);
+      return new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    };
+
     const entries = [];
+    const dayMap = new Map();
+    const ensureDay = (d) => {
+      if (!dayMap.has(d)) {
+        dayMap.set(d, {
+          date: d,
+          readings: [],
+          billedMinutes: 0,
+          revenue: 0,
+          fuelLitres: 0,
+        });
+      }
+      return dayMap.get(d);
+    };
+
     for (const r of readings) {
       if (r.hoursReading != null) {
+        const hrs = Number(Number(r.hoursReading).toFixed(1));
+        const dRow = ensureDay(r.date);
+        dRow.readings.push(hrs);
+        const srcLabel =
+          r.readingType === 'opening'
+            ? 'सुबह मीटर फोटो'
+            : r.readingType === 'closing'
+              ? 'शाम मीटर फोटो'
+              : r.readingType === 'service'
+                ? 'सर्विस रीडिंग'
+                : 'मीटर रीडिंग';
         entries.push({
           id: `rd_${r._id}`,
           date: r.date,
           timestamp: r.createdAt,
-          source: r.readingType === 'service' ? 'सर्विस रीडिंग' : 'एडमिन मीटर सेट',
-          readingHours: Number(Number(r.hoursReading).toFixed(1)),
-          photoUrl: null,
-          driverName: 'Admin',
+          source: srcLabel,
+          readingHours: hrs,
+          photoUrl: r.photoUrl || null,
+          driverName: r.driverId?.name || 'Admin',
           notes: r.notes || null,
         });
       }
     }
+
     for (const t of timers) {
+      const dt = istDateOf(t.startTime);
+      const dRow = ensureDay(dt);
+      const mins = Number(t.totalWorkMinutes || t.durationMinutes || 0);
+      dRow.billedMinutes += mins;
+      if (t.startReadingHours != null && Number(t.startReadingHours) > 0) {
+        dRow.readings.push(Number(Number(t.startReadingHours).toFixed(1)));
+      }
       if (t.meterPhotoUrl || (t.startReadingHours != null && t.startReadingHours > 0)) {
-        const dt = String(t.startTime || '').slice(0, 10);
         entries.push({
           id: `tm_${t._id}`,
           date: dt,
@@ -297,22 +416,35 @@ router.get(
         });
       }
     }
+
+    for (const r of rents) {
+      const dRow = ensureDay(r.date);
+      dRow.revenue = round2(dRow.revenue + Number(r.totalAmount || 0));
+    }
+
     for (const e of fuelExpenses) {
-      entries.push({
-        id: `ex_${e._id}`,
-        date: e.date,
-        timestamp: e.createdAt,
-        source: 'डीज़ल / फ्यूल',
-        readingHours: e.meterReadingHours != null ? Number(Number(e.meterReadingHours).toFixed(1)) : null,
-        photoUrl: expPhotoMap.get(String(e._id)) || null,
-        driverName: e.driverId?.name || 'Driver',
-        notes: e.fuelLitres ? `${e.fuelLitres} Ltr` : null,
-      });
+      const dRow = ensureDay(e.date);
+      if (e.fuelLitres) dRow.fuelLitres = round2(dRow.fuelLitres + Number(e.fuelLitres));
+      if (e.meterReadingHours != null && Number(e.meterReadingHours) > 0) {
+        dRow.readings.push(Number(Number(e.meterReadingHours).toFixed(1)));
+      }
+      if (e.meterReadingHours != null || expPhotoMap.has(String(e._id))) {
+        entries.push({
+          id: `ex_${e._id}`,
+          date: e.date,
+          timestamp: e.createdAt,
+          source: 'डीज़ल / फ्यूल',
+          readingHours: e.meterReadingHours != null ? Number(Number(e.meterReadingHours).toFixed(1)) : null,
+          photoUrl: expPhotoMap.get(String(e._id)) || null,
+          driverName: e.driverId?.name || 'Driver',
+          notes: e.fuelLitres ? `${e.fuelLitres} Ltr` : null,
+        });
+      }
     }
 
     entries.sort((a, b) => new Date(b.timestamp || b.date || 0) - new Date(a.timestamp || a.date || 0));
 
-    // Real meter running hours = max real reading - min real reading across logged readings (or 0 if <2)
+    // Overall Real Meter Run vs Billed Work vs Extra/Road Hours + Revenue
     const validReadings = entries
       .filter((x) => x.readingHours != null && x.readingHours > 0)
       .map((x) => x.readingHours);
@@ -322,6 +454,66 @@ router.get(
     const totalBilledMinutes = timers.reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
     const billedWorkHours = Number((totalBilledMinutes / 60).toFixed(1));
     const extraRoadHours = Number(Math.max(0, realMeterRunHours - billedWorkHours).toFixed(1));
+    const efficiencyPct = realMeterRunHours > 0
+      ? Math.min(100, Math.round((billedWorkHours / realMeterRunHours) * 100))
+      : 100;
+
+    const totalRevenue = Math.round(rents.reduce((s, r) => s + Number(r.totalAmount || 0), 0));
+    const revenuePerWorkHour = billedWorkHours > 0 ? Math.round(totalRevenue / billedWorkHours) : 0;
+    const revenuePerMeterHour = realMeterRunHours > 0 ? Math.round(totalRevenue / realMeterRunHours) : 0;
+
+    // Diesel / Fuel Burn Rate & Next Refill Prediction ("कितने घंटे बाद डीज़ल की ज़रूरत है")
+    const onlyFuel = fuelExpenses.filter((e) => Number(e.fuelLitres || 0) > 0);
+    const totalFuelLitres = round2(onlyFuel.reduce((s, e) => s + Number(e.fuelLitres || 0), 0));
+    const totalFuelCost = Math.round(onlyFuel.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const denominatorHours = realMeterRunHours > 0 ? realMeterRunHours : billedWorkHours;
+    const computedBurnRate = denominatorHours > 0 && totalFuelLitres > 0 ? round2(totalFuelLitres / denominatorHours) : null;
+    const burnRatePerHour = Number(vehicle.expectedFuelPerHour || computedBurnRate || 4.5);
+
+    const latestFill = onlyFuel[0] || null; // sorted date desc
+    let hoursRunSinceLastFuel = 0;
+    let estimatedFuelLeft = null;
+    let hoursUntilNextFuel = null;
+    if (latestFill) {
+      const fillLitres = Number(latestFill.fuelLitres || 0);
+      if (latestFill.meterReadingHours != null && Number(latestFill.meterReadingHours) > 0 && latestRealMeter >= Number(latestFill.meterReadingHours)) {
+        hoursRunSinceLastFuel = Number((latestRealMeter - Number(latestFill.meterReadingHours)).toFixed(1));
+      } else {
+        // Fallback: sum billed hours on/after last fuel fill date
+        const minsSinceFill = timers
+          .filter((t) => istDateOf(t.startTime) >= latestFill.date)
+          .reduce((s, t) => s + Number(t.totalWorkMinutes || t.durationMinutes || 0), 0);
+        hoursRunSinceLastFuel = Number((minsSinceFill / 60).toFixed(1));
+      }
+      const usedSinceFill = round2(hoursRunSinceLastFuel * burnRatePerHour);
+      estimatedFuelLeft = Number(Math.max(0, fillLitres - usedSinceFill).toFixed(1));
+      hoursUntilNextFuel = burnRatePerHour > 0 ? Number((estimatedFuelLeft / burnRatePerHour).toFixed(1)) : null;
+    }
+
+    // Build Day-by-Day Audit Table (carrying previous day's closing meter as next day's opening if needed!)
+    const sortedDates = Array.from(dayMap.keys()).sort();
+    let prevClosing = null;
+    const dailyAudit = [];
+    for (const d of sortedDates) {
+      const row = dayMap.get(d);
+      const rds = row.readings.filter((v) => v > 0);
+      const openM = rds.length > 0 ? (prevClosing != null && rds.length === 1 ? prevClosing : Math.min(...rds)) : prevClosing;
+      const closeM = rds.length > 0 ? Math.max(...rds) : openM;
+      const dayRealHrs = openM != null && closeM != null && closeM >= openM ? Number((closeM - openM).toFixed(1)) : 0;
+      const dayWorkHrs = Number((row.billedMinutes / 60).toFixed(1));
+      const dayExtraHrs = Number(Math.max(0, dayRealHrs - dayWorkHrs).toFixed(1));
+      if (closeM != null) prevClosing = closeM;
+      dailyAudit.push({
+        date: d,
+        openingMeter: openM,
+        closingMeter: closeM,
+        realRunHours: dayRealHrs,
+        billedWorkHours: dayWorkHrs,
+        extraHours: dayExtraHrs,
+        revenue: Math.round(row.revenue),
+        fuelLitres: row.fuelLitres,
+      });
+    }
 
     res.json({
       success: true,
@@ -334,8 +526,26 @@ router.get(
           realMeterRunHours,
           billedWorkHours,
           extraRoadHours,
+          efficiencyPct,
+          totalRevenue,
+          revenuePerWorkHour,
+          revenuePerMeterHour,
         },
-        entries,
+        fuel: {
+          totalFuelLitres,
+          totalFuelCost,
+          burnRatePerHour,
+          computedBurnRate,
+          lastFillDate: latestFill?.date || null,
+          lastFillLitres: latestFill ? Number(latestFill.fuelLitres || 0) : null,
+          lastFillMeterHours: latestFill?.meterReadingHours ?? null,
+          hoursRunSinceLastFuel,
+          estimatedFuelLeft,
+          hoursUntilNextFuel,
+          needsFuelSoon: hoursUntilNextFuel != null && hoursUntilNextFuel <= 4,
+        },
+        dailyAudit: dailyAudit.reverse().slice(0, 31),
+        entries: entries.slice(0, 60),
       },
     });
   })

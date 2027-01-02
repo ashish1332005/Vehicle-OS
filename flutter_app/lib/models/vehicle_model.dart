@@ -45,6 +45,7 @@ class VehicleModel {
   final double transmissionIntervalHours;
   final double lastEngineOilServiceHours;
   final double lastTransmissionServiceHours;
+  final double? expectedFuelPerHour;
   final double defaultHourlyRate;
   final double defaultBreakerRate;
   final double defaultTripRate;
@@ -70,6 +71,7 @@ class VehicleModel {
     required this.transmissionIntervalHours,
     required this.lastEngineOilServiceHours,
     required this.lastTransmissionServiceHours,
+    this.expectedFuelPerHour,
     required this.defaultHourlyRate,
     this.defaultBreakerRate = 0,
     required this.defaultTripRate,
@@ -104,6 +106,7 @@ class VehicleModel {
       transmissionIntervalHours: (json['transmissionIntervalHours'] as num?)?.toDouble() ?? 1000,
       lastEngineOilServiceHours: (json['lastEngineOilServiceHours'] as num?)?.toDouble() ?? 0,
       lastTransmissionServiceHours: (json['lastTransmissionServiceHours'] as num?)?.toDouble() ?? 0,
+      expectedFuelPerHour: (json['expectedFuelPerHour'] as num?)?.toDouble(),
       defaultHourlyRate: (json['defaultHourlyRate'] as num?)?.toDouble() ?? 0,
       defaultBreakerRate: (json['defaultBreakerRate'] as num?)?.toDouble() ?? 0,
       defaultTripRate: (json['defaultTripRate'] as num?)?.toDouble() ?? 0,

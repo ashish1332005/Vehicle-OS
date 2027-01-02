@@ -23,6 +23,8 @@ class VehicleDetailScreen extends StatefulWidget {
 class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   Map<String, dynamic>? _monthlyUsage;
   Map<String, dynamic>? _meterAudit;
+  Map<String, dynamic>? _fuelAudit;
+  List<Map<String, dynamic>> _dailyAudit = [];
   List<Map<String, dynamic>> _meterEntries = [];
   List<dynamic> _bookings = [];
   bool _loadingUsage = false;
@@ -42,6 +44,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
       if (mounted) {
         setState(() {
           _meterAudit = d['audit'] is Map ? Map<String, dynamic>.from(d['audit'] as Map) : null;
+          _fuelAudit = d['fuel'] is Map ? Map<String, dynamic>.from(d['fuel'] as Map) : null;
+          _dailyAudit = (d['dailyAudit'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
           _meterEntries = (d['entries'] as List<dynamic>? ?? [])
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList();
@@ -367,13 +374,175 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
                           const SizedBox(width: 6),
                           Expanded(
                             child: _auditBox(
-                              'रोड / अन्य चला',
+                              'बिना काम / रोड',
                               '${_meterAudit?['extraRoadHours'] ?? 0} घं',
                               AppColors.danger,
                             ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 8),
+                      // Revenue Efficiency Row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _auditBox(
+                              'कुल कमाई',
+                              '₹${_meterAudit?['totalRevenue'] ?? 0}',
+                              AppColors.success,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _auditBox(
+                              'कमाई / काम घं',
+                              '₹${_meterAudit?['revenuePerWorkHour'] ?? 0}',
+                              AppColors.darkNavy,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _auditBox(
+                              'कमाई / मीटर घं',
+                              '₹${_meterAudit?['revenuePerMeterHour'] ?? 0}',
+                              AppColors.warning,
+                            ),
+                          ),
+                        ],
+                      ),
+                      // Diesel Refill Countdown Banner ("कितने घंटे बाद डीज़ल की ज़रूरत है")
+                      if (_fuelAudit != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _fuelAudit!['needsFuelSoon'] == true ? AppColors.dangerLight : Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _fuelAudit!['needsFuelSoon'] == true ? AppColors.danger : AppColors.border,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.local_gas_station,
+                                    size: 18,
+                                    color: _fuelAudit!['needsFuelSoon'] == true ? AppColors.danger : AppColors.darkNavy,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _fuelAudit!['hoursUntilNextFuel'] != null
+                                          ? (_fuelAudit!['needsFuelSoon'] == true
+                                              ? '🔴 डीज़ल तुरंत चाहिए! (~${_fuelAudit!['hoursUntilNextFuel']} घं बचा)'
+                                              : '⛽ ~${_fuelAudit!['hoursUntilNextFuel']} घंटे बाद डीज़ल की ज़रूरत')
+                                          : '⛽ डीज़ल औसत: ${_fuelAudit!['burnRatePerHour'] ?? 4.5} L/घंटा',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 13,
+                                        color: _fuelAudit!['needsFuelSoon'] == true ? AppColors.danger : AppColors.darkNavy,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'खपत: ${_fuelAudit!['burnRatePerHour'] ?? 4.5} L/घं${_fuelAudit!['lastFillLitres'] != null ? ' • आखिरी भरवाई: ${_fuelAudit!['lastFillLitres']} L (${_fuelAudit!['lastFillDate']}) • अनुमानित बचा: ${_fuelAudit!['estimatedFuelLeft'] ?? 0} L' : ''}',
+                                style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      // Service Due Countdown (Engine Oil + Transmission)
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('🔧 ऑटो सर्विस अलर्ट (मीटर आधारित)',
+                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: AppColors.darkNavy)),
+                            const SizedBox(height: 4),
+                            Text(
+                              '• इंजन ऑयल (${vehicle.engineOilIntervalHours.round()}h): ${vehicle.engineOilStatus.isDue ? '🔴 ओवरड्यू (${vehicle.engineOilStatus.hoursRemaining.abs().toStringAsFixed(1)}h)' : '${vehicle.engineOilStatus.hoursRemaining.toStringAsFixed(1)} घं बाकी (नियत: ${vehicle.engineOilStatus.nextDueAtHours.toStringAsFixed(0)}h)'}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: vehicle.engineOilStatus.isDue ? AppColors.danger : AppColors.darkNavy,
+                              ),
+                            ),
+                            Text(
+                              '• ट्रांसमिशन (${vehicle.transmissionIntervalHours.round()}h): ${vehicle.transmissionStatus.isDue ? '🔴 ओवरड्यू (${vehicle.transmissionStatus.hoursRemaining.abs().toStringAsFixed(1)}h)' : '${vehicle.transmissionStatus.hoursRemaining.toStringAsFixed(1)} घं बाकी (नियत: ${vehicle.transmissionStatus.nextDueAtHours.toStringAsFixed(0)}h)'}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: vehicle.transmissionStatus.isDue ? AppColors.danger : AppColors.darkNavy,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Day-by-Day Meter vs Work vs Revenue Table
+                      if (_dailyAudit.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        const Text('📊 दिन-वार मीटर, काम व कमाई टेबल',
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy)),
+                        const SizedBox(height: 6),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.darkNavy, width: 1),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: DataTable(
+                                headingRowColor: WidgetStateProperty.all(AppColors.darkNavy),
+                                headingRowHeight: 34,
+                                dataRowMinHeight: 34,
+                                dataRowMaxHeight: 42,
+                                columnSpacing: 12,
+                                horizontalMargin: 8,
+                                columns: const [
+                                  DataColumn(label: Text('तिथि', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                  DataColumn(label: Text('मीटर', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                  DataColumn(numeric: true, label: Text('असली', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                  DataColumn(numeric: true, label: Text('काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                  DataColumn(numeric: true, label: Text('बिना काम', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                  DataColumn(numeric: true, label: Text('कमाई', style: TextStyle(color: AppColors.primary, fontSize: 11, fontWeight: FontWeight.w900))),
+                                ],
+                                rows: _dailyAudit.take(15).map((r) {
+                                  final openM = r['openingMeter'];
+                                  final closeM = r['closingMeter'];
+                                  final mStr = (openM != null && closeM != null) ? '$openM→$closeM' : '-';
+                                  return DataRow(
+                                    cells: [
+                                      DataCell(Text(r['date']?.toString() ?? '-', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                                      DataCell(Text(mStr, style: const TextStyle(fontSize: 11))),
+                                      DataCell(Text('${r['realRunHours']}h', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                                      DataCell(Text('${r['billedWorkHours']}h', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.success))),
+                                      DataCell(Text('${r['extraHours']}h', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.danger))),
+                                      DataCell(Text('₹${r['revenue']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.darkNavy))),
+                                    ],
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       if (_meterEntries.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         ExpansionTile(

@@ -219,11 +219,13 @@ const vehicleReadingSchema = new Schema(
   {
     clientId: { type: String, unique: true, sparse: true },
     vehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', required: true },
+    driverId: { type: Schema.Types.ObjectId, ref: 'Driver', default: null },
     date: { type: String, required: true },
     month: String,
     readingType: { type: String, enum: ['opening', 'closing', 'daily', 'service'], default: 'daily' },
     hoursReading: Number,
     kmReading: Number,
+    photoUrl: String,
     notes: String,
   },
   { timestamps: true }

@@ -23,6 +23,8 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
   late final TextEditingController _breakerRateCtrl;
   late final TextEditingController _tripRateCtrl;
   late final TextEditingController _oilIntervalCtrl;
+  late final TextEditingController _transIntervalCtrl;
+  late final TextEditingController _fuelPerHrCtrl;
   late final TextEditingController _insCtrl;
   late final TextEditingController _fitCtrl;
   late final TextEditingController _permitCtrl;
@@ -43,6 +45,8 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
     _breakerRateCtrl = TextEditingController(text: (v?.defaultBreakerRate ?? 0).toString());
     _tripRateCtrl = TextEditingController(text: (v?.defaultTripRate ?? 0).toString());
     _oilIntervalCtrl = TextEditingController(text: (v?.engineOilIntervalHours ?? 500).toString());
+    _transIntervalCtrl = TextEditingController(text: (v?.transmissionIntervalHours ?? 1000).toString());
+    _fuelPerHrCtrl = TextEditingController(text: (v?.expectedFuelPerHour ?? 4.5).toString());
     _insCtrl = TextEditingController(text: v?.insuranceExpiry ?? '');
     _fitCtrl = TextEditingController(text: v?.fitnessExpiry ?? '');
     _permitCtrl = TextEditingController(text: v?.permitExpiry ?? '');
@@ -55,7 +59,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_nameCtrl, _regCtrl, _hoursCtrl, _kmCtrl, _hourRateCtrl, _breakerRateCtrl, _tripRateCtrl, _oilIntervalCtrl, _insCtrl, _fitCtrl, _permitCtrl, _pucCtrl]) {
+    for (final c in [_nameCtrl, _regCtrl, _hoursCtrl, _kmCtrl, _hourRateCtrl, _breakerRateCtrl, _tripRateCtrl, _oilIntervalCtrl, _transIntervalCtrl, _fuelPerHrCtrl, _insCtrl, _fitCtrl, _permitCtrl, _pucCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -76,6 +80,9 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
         'defaultBreakerRate': double.tryParse(_breakerRateCtrl.text) ?? 0,
         'defaultTripRate': double.tryParse(_tripRateCtrl.text) ?? 0,
         'engineOilIntervalHours': double.tryParse(_oilIntervalCtrl.text) ?? 500,
+        'transmissionIntervalHours': double.tryParse(_transIntervalCtrl.text) ?? 1000,
+        if ((double.tryParse(_fuelPerHrCtrl.text) ?? 0) > 0)
+          'expectedFuelPerHour': double.parse(_fuelPerHrCtrl.text),
         'insuranceExpiry': _insCtrl.text.trim().isEmpty ? null : _insCtrl.text.trim(),
         'fitnessExpiry': _fitCtrl.text.trim().isEmpty ? null : _fitCtrl.text.trim(),
         'permitExpiry': _permitCtrl.text.trim().isEmpty ? null : _permitCtrl.text.trim(),
@@ -246,7 +253,27 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
             TextFormField(
               controller: _oilIntervalCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'इंजन ऑयल सर्विस इंटरवल (500 / 600 / 700 hrs)'),
+              decoration: const InputDecoration(labelText: 'इंजन ऑयल सर्विस इंटरवल (जैसे 500 hrs)'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _transIntervalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'ट्रांसमिशन सर्विस (1000 hrs)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _fuelPerHrCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'अनुमानित डीज़ल (L / घंटा)'),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             const Text('दस्तावेज़ एक्सपायरी (YYYY-MM-DD)', style: TextStyle(fontWeight: FontWeight.w700)),
