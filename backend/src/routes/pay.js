@@ -94,11 +94,11 @@ router.get(
     const { businessName, upiId, upiName } = await getUpiSettings();
     const isTrip = timer.billingMode === 'per_trip';
     const workMins = timer.totalWorkMinutes || timer.durationMinutes || 0;
-    const billed = isTrip
+    const calcBilled = isTrip
       ? round2((timer.tripsCount || 1) * Number(timer.rate || 0))
       : Math.round((workMins * Number(timer.rate || 0)) / 60);
-    const due = Math.max(0, round2(billed - Number(timer.paidAmount || 0)));
-    const amount = due > 0 ? due : billed;
+    const actualBill = timer.finalAmount != null ? round2(Number(timer.finalAmount)) : calcBilled;
+    const amount = Math.max(0, round2(actualBill - Number(timer.paidAmount || 0)));
 
     const upiLink =
       upiId && amount > 0

@@ -99,8 +99,10 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
 
   int _calcBill(TimerModel t) {
     final mins = t.totalWorkMinutes > 0 ? t.totalWorkMinutes : (t.durationMinutes ?? 0);
-    if (t.billingMode == 'per_trip') return (t.tripsCount * t.rate).round();
-    return ((mins * t.rate) / 60).round();
+    final gross = t.billingMode == 'per_trip'
+        ? (t.tripsCount * t.rate).round()
+        : ((mins * t.rate) / 60).round();
+    return (gross - t.discountAmount.round()).clamp(0, 99999999);
   }
 
   Future<void> _openReceiptVoucherDialog(
@@ -293,14 +295,14 @@ class _DriverWorkHistoryScreenState extends State<DriverWorkHistoryScreen> {
         );
       }
     } catch (_) {
-      // Offline fallback: save receipt locally with today's exact date!
+      // Offline fallback: save receipt locally with today's exact date + all due bill IDs!
       await OfflineSyncService.enqueue('receipts', {
         'date': today,
         'partyId': partyId,
         'amount': amt,
         'paymentMode': mode,
         'narration': narrCtrl.text.trim(),
-        'linkedTimerIds': [t.id],
+        'linkedTimerIds': bills.map((b) => b.id).toList(),
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

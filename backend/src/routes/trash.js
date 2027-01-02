@@ -4,6 +4,7 @@ import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { TRASH_MODELS } from '../utils/trash.js';
+import { reconcilePartyTimers } from './parties.js';
 
 const router = Router();
 
@@ -65,6 +66,9 @@ router.post(
 
     const restored = await Model.create(raw);
     await TrashItem.findByIdAndDelete(item._id);
+    if (['payment', 'rent', 'timer'].includes(item.entityType) && restored?.partyId) {
+      await reconcilePartyTimers(restored.partyId);
+    }
 
     await logAudit({
       user: req.user,
@@ -102,6 +106,9 @@ router.post(
     const existing = await Model.findById(raw._id);
     const restored = existing || (await Model.create(raw));
     await TrashItem.findByIdAndDelete(item._id);
+    if (['payment', 'rent', 'timer'].includes(item.entityType) && restored?.partyId) {
+      await reconcilePartyTimers(restored.partyId);
+    }
 
     await logAudit({
       user: req.user,

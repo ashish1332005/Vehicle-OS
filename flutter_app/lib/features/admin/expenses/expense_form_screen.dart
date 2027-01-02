@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -28,7 +28,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   late final TextEditingController _vendorCtrl;
   late final TextEditingController _descCtrl;
   final _picker = ImagePicker();
-  File? _billPhoto;
+  Uint8List? _billPhotoBytes;
+  String? _billPhotoName;
   bool _saving = false;
 
   @override
@@ -76,13 +77,15 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       } else {
         await ApiClient.put('/expenses/${widget.expense!.id}', body: body);
       }
-      if (_billPhoto != null && expId != null && expId.isNotEmpty) {
+      if (_billPhotoBytes != null && expId != null && expId.isNotEmpty) {
         try {
-          await ApiClient.uploadFile(
-            file: _billPhoto!,
+          await ApiClient.uploadBytes(
+            bytes: _billPhotoBytes!,
+            filename: _billPhotoName ?? 'expense_bill.jpg',
             entityType: 'expense',
             entityId: expId,
             category: 'bill',
+            date: _dateCtrl.text.trim(),
           );
         } catch (_) {}
       }
@@ -119,10 +122,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            DropdownButtonFormField<String>(
-              value: _categoryKey,
-              decoration: const InputDecoration(labelText: 'खर्च कैटेगरी *'),
-              items: data.expenseCategories.isNotEmpty
+            Builder(builder: (_) {
+              final catItems = data.expenseCategories.isNotEmpty
                   ? data.expenseCategories
                       .map((c) => DropdownMenuItem(
                             value: c['key'].toString(),
@@ -137,12 +138,20 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                       DropdownMenuItem(value: 'toll', child: Text('टोल')),
                       DropdownMenuItem(value: 'driver_bhatta', child: Text('ड्राइवर भत्ता')),
                       DropdownMenuItem(value: 'other', child: Text('अन्य')),
-                    ],
-              onChanged: (v) => setState(() => _categoryKey = v ?? 'fuel'),
-            ),
+                    ];
+              final safeCat = catItems.any((e) => e.value == _categoryKey)
+                  ? _categoryKey
+                  : (catItems.isNotEmpty ? catItems.first.value : null);
+              return DropdownButtonFormField<String>(
+                value: safeCat,
+                decoration: const InputDecoration(labelText: 'खर्च कैटेगरी *'),
+                items: catItems,
+                onChanged: (v) => setState(() => _categoryKey = v ?? 'fuel'),
+              );
+            }),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
-              value: _vehicleId,
+              value: (_vehicleId != null && data.vehicles.any((v) => v.id == _vehicleId)) ? _vehicleId : null,
               decoration: const InputDecoration(labelText: 'वाहन (वैकल्पिक)'),
               items: [
                 const DropdownMenuItem(value: null, child: Text('सामान्य खर्च')),
@@ -165,7 +174,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<String>(
-                    value: _paymentMode,
+                    value: const ['cash', 'bank', 'upi', 'credit'].contains(_paymentMode) ? _paymentMode : 'cash',
                     decoration: const InputDecoration(labelText: 'पेमेंट मोड'),
                     items: const [
                       DropdownMenuItem(value: 'cash', child: Text('Cash')),
@@ -216,7 +225,15 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     label: const Text('बिल फोटो लें'),
                     onPressed: () async {
                       final p = await _picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1280);
-                      if (p != null && mounted) setState(() => _billPhoto = File(p.path));
+                      if (p != null) {
+                        final bytes = await p.readAsBytes();
+                        if (mounted) {
+                          setState(() {
+                            _billPhotoBytes = bytes;
+                            _billPhotoName = p.name.isNotEmpty ? p.name : 'bill.jpg';
+                          });
+                        }
+                      }
                     },
                   ),
                 ),
@@ -228,13 +245,21 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     label: const Text('गैलरी'),
                     onPressed: () async {
                       final p = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1280);
-                      if (p != null && mounted) setState(() => _billPhoto = File(p.path));
+                      if (p != null) {
+                        final bytes = await p.readAsBytes();
+                        if (mounted) {
+                          setState(() {
+                            _billPhotoBytes = bytes;
+                            _billPhotoName = p.name.isNotEmpty ? p.name : 'bill.jpg';
+                          });
+                        }
+                      }
                     },
                   ),
                 ),
               ],
             ),
-            if (_billPhoto != null) ...[
+            if (_billPhotoBytes != null) ...[
               const SizedBox(height: 6),
               const Text('✓ बिल फोटो जुड़ गई (Save करने पर अपलोड होगी)',
                   style: TextStyle(color: AppColors.success, fontSize: 12, fontWeight: FontWeight.w600)),

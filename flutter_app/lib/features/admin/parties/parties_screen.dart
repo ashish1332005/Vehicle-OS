@@ -112,35 +112,41 @@ class _PartiesScreenState extends State<PartiesScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: VoiceSearchField(
-                    controller: _searchCtrl,
-                    language: lang,
-                    hintText: 'नाम, गाँव, पिता का नाम या बोलकर खोजें...',
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
+                VoiceSearchField(
+                  controller: _searchCtrl,
+                  language: lang,
+                  hintText: 'नाम, गाँव, पिता का नाम या बोलकर खोजें...',
+                  onChanged: (v) => setState(() => _query = v),
                 ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                  icon: const Icon(Icons.chat, color: AppColors.success, size: 18),
-                  label: const Text('रिमाइंडर'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const DueRemindersScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(minimumSize: const Size(110, 52)),
-                  icon: const Icon(Icons.person_add),
-                  label: const Text('पार्टी'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const PartyFormScreen()),
-                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
+                        icon: const Icon(Icons.chat, color: AppColors.success, size: 18),
+                        label: const Text('तकादा रिमाइंडर', style: TextStyle(fontWeight: FontWeight.w800)),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const DueRemindersScreen()),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(minimumSize: const Size(0, 46)),
+                        icon: const Icon(Icons.person_add, size: 18),
+                        label: const Text('नई पार्टी जोड़ें', style: TextStyle(fontWeight: FontWeight.w800)),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const PartyFormScreen()),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

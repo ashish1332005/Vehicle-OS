@@ -7,6 +7,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
 import { moveToTrash } from '../utils/trash.js';
 import { pushNotification } from './notifications.js';
+import { reconcilePartyTimers } from './parties.js';
 import {
   buildUpiLink,
   calculatePerMinuteAmount,
@@ -18,6 +19,13 @@ import {
 import { streamJcbBillPdf, streamMultiJcbBillPdf } from '../utils/pdfGenerator.js';
 
 const router = Router();
+
+function istDateFromIso(iso) {
+  if (!iso) return todayStr();
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return todayStr();
+  return new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
 
 function isDriverOwner(req, session) {
   if (req.user.role !== 'driver') return true;
@@ -170,7 +178,8 @@ export function computeBillSettlement({
 
   const extraDiscount = Math.max(0, round2(Number(flatDiscount || 0)));
   const finalAmount = Math.max(0, round2(rateBasedAmount - extraDiscount));
-  const totalDiscount = Math.max(0, round2(grossAmount - finalAmount));
+  // ONLY true flat money discount counts as discount — negotiated rate (e.g. 1400 instead of 1500) is NOT a discount!
+  const totalDiscount = extraDiscount;
 
   let effectivePaid = 0;
   if (paymentStatus === 'paid_cash' || paymentStatus === 'paid_online') {
@@ -1032,18 +1041,9 @@ router.post(
 
     // Exact per-minute calculation; accidental click (< 1 min) on hourly mode charges Rs. 0 and is NOT billed
     const isTripMode = session.billingMode === 'per_trip';
-    const maxRate = Number(session.maxRate || 0);
-    const hasDiscount = maxRate > 0 && rate < maxRate;
-    const discountAmount = hasDiscount
-      ? (isTripMode
-          ? round2(tripsCount * (maxRate - rate))
-          : calculatePerMinuteAmount(durationMinutes, maxRate - rate))
-      : 0;
-    const originalAmount = hasDiscount
-      ? (isTripMode
-          ? round2(tripsCount * maxRate)
-          : calculatePerMinuteAmount(durationMinutes, maxRate))
-      : undefined;
+    // Negotiated rate is NOT a discount — only explicit flat bill discount counts
+    const discountAmount = 0;
+    const originalAmount = undefined;
 
     if (data.autoCreateRent && partyId && (isTripMode || durationMinutes >= 1)) {
       const quantity = isTripMode ? tripsCount : durationMinutes;
@@ -1051,7 +1051,7 @@ router.post(
         ? round2(tripsCount * rate)
         : calculatePerMinuteAmount(durationMinutes, rate);
       rentEntry = await RentEntry.create({
-        date: todayStr(),
+        date: istDateFromIso(session.startTime),
         vehicleId: session.vehicleId,
         partyId,
         driverId: session.driverId,
@@ -1182,6 +1182,8 @@ router.post(
     }
 
     const schema = z.object({
+      partyId: z.string().nullable().optional(),
+      collectedByDriverId: z.string().nullable().optional(),
       agreedRate: z.number().min(0).nullable().optional(),
       discountAmount: z.number().min(0).default(0),
       discountReason: z.string().nullable().optional(),
@@ -1217,8 +1219,14 @@ router.post(
     const custMobile = (data.customerMobile || session.customerMobile || '').trim();
     const custVillage = (data.customerVillage || session.customerVillage || '').trim();
 
-    // Auto-resolve or create Party
-    let party = session.partyId ? await Party.findById(session.partyId) : null;
+    // Auto-resolve or create Party (honor explicit partyId if driver switched customer via dropdown!)
+    let party =
+      data.partyId && mongoose.Types.ObjectId.isValid(data.partyId)
+        ? await Party.findById(data.partyId)
+        : null;
+    if (!party && session.partyId) {
+      party = await Party.findById(session.partyId);
+    }
     if (!party && custMobile.replace(/\D/g, '').length >= 10) {
       const last10 = custMobile.replace(/\D/g, '').slice(-10);
       party = await Party.findOne({ mobile: { $regex: new RegExp(`${last10}$`) } });
@@ -1237,9 +1245,7 @@ router.post(
 
     // Upsert RentEntry (zero duplicates!)
     const discountReason = summary.totalDiscount > 0
-      ? (data.discountReason || (data.agreedRate != null && data.agreedRate < summary.effectiveMaxRate
-          ? `छूट (₹${summary.effectiveMaxRate} → ₹${summary.effectiveRate})`
-          : `बिल छूट ₹${summary.totalDiscount}`))
+      ? (data.discountReason || `बिल छूट ₹${summary.totalDiscount}`)
       : undefined;
 
     const items = [
@@ -1256,7 +1262,7 @@ router.post(
     if (rentEntry) {
       rentEntry.partyId = party._id;
       rentEntry.rate = summary.effectiveRate;
-      rentEntry.originalAmount = summary.totalDiscount > 0 ? summary.grossAmount : undefined;
+      rentEntry.originalAmount = summary.totalDiscount > 0 ? summary.rateBasedAmount : undefined;
       rentEntry.discountAmount = summary.totalDiscount;
       rentEntry.discountReason = discountReason;
       rentEntry.totalAmount = summary.finalAmount;
@@ -1265,7 +1271,7 @@ router.post(
       await rentEntry.save();
     } else if (isTrip || durationMinutes >= 1 || summary.finalAmount > 0) {
       rentEntry = await RentEntry.create({
-        date: todayStr(),
+        date: istDateFromIso(session.startTime),
         vehicleId: session.vehicleId,
         partyId: party._id,
         driverId: session.driverId,
@@ -1411,8 +1417,12 @@ router.get(
     const layout = ['1up', '2up', '4up', '2copy'].includes(String(req.query.layout))
       ? String(req.query.layout)
       : '2up';
+    const timerQuery = { _id: { $in: rawIds } };
+    if (req.user.role === 'driver') {
+      timerQuery.driverId = req.user.driverId || '__none__';
+    }
     const [docs, bizDoc] = await Promise.all([
-      TimerSession.find({ _id: { $in: rawIds } })
+      TimerSession.find(timerQuery)
         .select('-locationHistory')
         .populate('vehicleId', 'name registrationNo')
         .populate('driverId', 'name mobile')
@@ -1612,14 +1622,29 @@ router.delete(
       title: label,
       subtitle: `${existing.vehicleId?.name || ''} • ${existing.status}`,
       amount: existing.paidAmount || 0,
-      date: existing.startTime ? existing.startTime.slice(0, 10) : todayStr(),
+      date: istDateFromIso(existing.startTime),
       user: req.user,
     });
 
     if (existing.rentEntryId) {
-      await RentEntry.findByIdAndDelete(existing.rentEntryId);
+      const linkedRent = await RentEntry.findById(existing.rentEntryId);
+      if (linkedRent) {
+        await moveToTrash({
+          entityType: 'rent',
+          doc: linkedRent,
+          title: label,
+          subtitle: `${linkedRent.date} • लिंक्ड बिल डिलीट`,
+          amount: linkedRent.totalAmount,
+          date: linkedRent.date,
+          user: req.user,
+        });
+        await RentEntry.findByIdAndDelete(existing.rentEntryId);
+      }
     }
     await TimerSession.findByIdAndDelete(req.params.id);
+    if (existing.partyId?._id || existing.partyId) {
+      await reconcilePartyTimers(existing.partyId._id || existing.partyId);
+    }
 
     await logAudit({
       user: req.user,

@@ -72,49 +72,54 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
               children: [
-                Expanded(
-                  child: AppCard(
-                    color: AppColors.dangerLight,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('कुल खर्च (Total Expenses)',
-                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                        Text('₹${total.toStringAsFixed(0)} (${filtered.length} एंट्री)',
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.danger)),
-                      ],
+                AppCard(
+                  color: AppColors.dangerLight,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('कुल खर्च (Total Expenses)',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+                      Text('₹${total.toStringAsFixed(0)} (${filtered.length} एंट्री)',
+                          style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.danger)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                        icon: const Icon(Icons.local_gas_station, color: AppColors.warning, size: 18),
+                        label: const Text('डीज़ल एवरेज', style: TextStyle(fontWeight: FontWeight.w800)),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const FuelEfficiencyScreen()),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
-                  icon: const Icon(Icons.local_gas_station, color: AppColors.warning),
-                  label: const Text('एवरेज'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const FuelEfficiencyScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size(116, 52),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('खर्च'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 48),
+                        ),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('नया खर्च जोड़ें', style: TextStyle(fontWeight: FontWeight.w800)),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

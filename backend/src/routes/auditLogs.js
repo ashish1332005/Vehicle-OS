@@ -19,8 +19,8 @@ router.get(
     if (action) filter.action = action;
     if (from || to) {
       filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(`${from}T00:00:00Z`);
-      if (to) filter.createdAt.$lte = new Date(`${to}T23:59:59Z`);
+      if (from) filter.createdAt.$gte = new Date(`${from}T00:00:00+05:30`);
+      if (to) filter.createdAt.$lte = new Date(`${to}T23:59:59.999+05:30`);
     }
     const rows = await AuditLog.find(filter)
       .sort({ createdAt: -1 })

@@ -387,12 +387,15 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   doc.font(fonts.bold).fontSize(10.5).text(businessName || '', x0, y, { width: w, align: 'center' });
   y += 15;
 
-  doc.font(fonts.bold).fontSize(11.5).fillColor('#111827').text('क्रमांक: ', x0, y, { continued: true });
-  doc.fillColor('#DC2626').text(String(serial));
-  doc.fillColor('#111827').text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 150, y, { width: 150, align: 'right' });
-  y += 17;
+  // Right-aligned Bill No. directly above Date (100% safe from left-side paper punching!)
+  doc.font(fonts.bold).fontSize(11.5).fillColor('#DC2626')
+    .text(`क्रमांक: ${serial}`, x0 + w - 180, y, { width: 180, align: 'right' });
+  y += 15;
+  doc.font(fonts.bold).fontSize(11).fillColor('#111827')
+    .text(`दिनांक: ${fmtIstDate(timer.startTime)}`, x0 + w - 180, y, { width: 180, align: 'right' });
+  y += 16;
   doc.moveTo(x0, y).lineTo(x0 + w, y).lineWidth(0.8).stroke('#111827');
-  y += 6;
+  y += 5;
 
   const custName = timer.customerName || timer.partyName || '-';
   const village = timer.customerVillage || timer.partyVillage || '-';
@@ -401,21 +404,20 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
   const fmtReading = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v).toFixed(1) : '-');
   const reading = `${fmtReading(timer.startReadingHours)} -> ${fmtReading(timer.endReadingHours)}`;
 
-  // Center-aligned big bold Party Name (punch-safe, never hits corners!)
+  // Center-aligned big bold Party Name & Mobile (punch-safe, clean layout!)
   doc.font(fonts.bold).fontSize(13.5).fillColor('#111827')
     .text(`नाम: ${custName}${village !== '-' ? ` (${village})` : ''}`, x0, y, { width: w, align: 'center' });
-  y += 19;
+  y += 17;
+  doc.font(fonts.bold).fontSize(10.5).fillColor('#374151')
+    .text(`मोबाईल: ${mobile}`, x0, y, { width: w, align: 'center' });
+  y += 15;
   doc.moveTo(x0, y - 2).lineTo(x0 + w, y - 2).lineWidth(0.5).stroke('#9CA3AF');
 
-  doc.font(fonts.bold).fontSize(10.5).text('कार्य: ', x0, y, { continued: true });
+  doc.font(fonts.bold).fontSize(10.5).fillColor('#111827').text('कार्य: ', x0, y, { continued: true });
   doc.font(fonts.regular).text(workName);
-  doc.font(fonts.bold).text('मोबाईल: ', x0 + w / 2, y, { continued: true });
-  doc.font(fonts.regular).text(mobile);
-  y += 16;
-
-  doc.font(fonts.bold).fontSize(10.5).text('रिडिंग: ', x0, y, { continued: true });
+  doc.font(fonts.bold).text('रिडिंग: ', x0 + w / 2, y, { continued: true });
   doc.font(fonts.regular).text(reading);
-  y += 17;
+  y += 16;
 
   const cols = [w * 0.27, w * 0.27, w * 0.20, w * 0.26];
   const headers = ['चालू', 'बन्द', 'कुल', 'विवरण'];
@@ -474,7 +476,7 @@ export function streamJcbBillPdf(res, { businessName, timer }) {
           ? `भुगतान: आंशिक (₹${Math.round(Number(timer.paidAmount || 0))} मिला)`
           : 'भुगतान: उधार / बाकी (DUE)';
   const detailLines = [
-    `रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'} • कुल राशि: ₹${billed.toFixed(0)}`,
+    `रेट: ₹${rate}/${timer.billingMode === 'per_trip' ? 'फेरा' : 'घंटा'}${disc > 0 ? ` • छूट: -₹${Math.round(disc)}` : ''} • कुल राशि: ₹${billed.toFixed(0)}`,
     payStatus,
     timer.totalBreakMinutes > 0 ? `ब्रेक: ${fmtHHMM(timer.totalBreakMinutes)} (बिल में शामिल नहीं)` : '',
     timer.notes ? `विवरण: ${timer.notes}` : '',

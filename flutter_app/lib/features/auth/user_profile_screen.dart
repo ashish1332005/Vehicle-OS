@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../core/providers/app_data_provider.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/services/api_client.dart';
 import '../../core/services/biometric_service.dart';
@@ -219,6 +220,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                 confirmText: s.logout,
               );
               if (ok && context.mounted) {
+                context.read<AppDataProvider>().clearAll();
                 await auth.logout();
               }
             },

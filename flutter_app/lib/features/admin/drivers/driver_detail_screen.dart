@@ -1074,6 +1074,16 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                         InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () async {
+                            final todayStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                            if (_selectedDate.compareTo(todayStr) > 0) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('आने वाली तारीख़ ($_selectedDate) की हाज़िरी नहीं लग सकती।'),
+                                  backgroundColor: AppColors.danger,
+                                ),
+                              );
+                              return;
+                            }
                             final picked = await showDialog<String>(
                               context: context,
                               builder: (ctx) => AlertDialog(

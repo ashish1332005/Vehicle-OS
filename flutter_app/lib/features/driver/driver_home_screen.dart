@@ -109,7 +109,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       _checkGpsStatus();
-      context.read<AppDataProvider>().loadTimers().then((_) => _syncBackgroundGpsAndBanner()).catchError((_) {});
+      // Refresh vehicles, parties & timers so newly added vehicles / renamed parties appear immediately!
+      context.read<AppDataProvider>().loadForDriver().then((_) => _syncBackgroundGpsAndBanner()).catchError((_) {});
       _sendLiveGpsPing();
     }
   }
@@ -124,10 +125,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       if (active.isPaused) {
         _handleResume(active);
       } else {
-        _handlePause(active);
+        _confirmPocketAction(
+          title: '⏸️ ब्रेक चालू करें?',
+          message: 'क्या काम रोककर ब्रेक शुरू करना है?',
+          confirmLabel: 'हाँ, ब्रेक लें',
+          confirmColor: AppColors.warning,
+          onConfirm: () => _handlePause(active),
+        );
       }
     } else if (actionId == 'stop_work') {
-      _handleStop(active);
+      _confirmPocketAction(
+        title: '⏹️ काम बंद करें?',
+        message: 'क्या काम पूरा हो गया है? काम बंद करके बिल स्क्रीन खुलेगी।',
+        confirmLabel: 'हाँ, काम बंद करें',
+        confirmColor: AppColors.danger,
+        onConfirm: () => _handleStop(active),
+      );
     }
   }
 
@@ -435,23 +448,51 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     } catch (_) {}
   }
 
+  Future<void> _pauseLocally(TimerModel active, AppDataProvider data, AuthProvider auth) async {
+    final raw = await StorageService.getActiveDriverTimer() ?? active.toJson();
+    final nowIso = DateTime.now().toIso8601String();
+    final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+    slots.add({'type': 'break', 'startTime': nowIso});
+    raw['workSlots'] = slots;
+    raw['status'] = 'paused';
+    await StorageService.saveActiveDriverTimer(raw);
+    await data.setActiveTimerLocal(TimerModel.fromJson(raw));
+    await _syncBackgroundGpsAndBanner();
+    await VoiceService.speak('ब्रेक शुरू हो गया है। काम का समय रुक गया है।', language: auth.language);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ब्रेक चालू (ऑफलाइन सेव) — काम का समय रुक गया ⏸'), backgroundColor: AppColors.warning),
+      );
+    }
+  }
+
+  Future<void> _resumeLocally(TimerModel active, AppDataProvider data, AuthProvider auth) async {
+    final raw = await StorageService.getActiveDriverTimer() ?? active.toJson();
+    final nowIso = DateTime.now().toIso8601String();
+    final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+    slots.add({'type': 'work', 'startTime': nowIso});
+    raw['workSlots'] = slots;
+    raw['status'] = 'running';
+    await StorageService.saveActiveDriverTimer(raw);
+    await data.setActiveTimerLocal(TimerModel.fromJson(raw));
+    await _syncBackgroundGpsAndBanner();
+    await VoiceService.speak('ब्रेक खत्म — काम फिर से शुरू हो गया है।', language: auth.language);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ब्रेक खत्म (ऑफलाइन सेव) — काम चालू ▶'), backgroundColor: AppColors.success),
+      );
+    }
+  }
+
   Future<void> _handlePause(TimerModel active) async {
     final auth = context.read<AuthProvider>();
     final data = context.read<AppDataProvider>();
     setState(() => _busy = true);
     try {
       if (active.id.startsWith('offline_')) {
-        final raw = await StorageService.getActiveDriverTimer();
-        if (raw != null) {
-          final nowIso = DateTime.now().toIso8601String();
-          final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
-          slots.add({'type': 'break', 'startTime': nowIso});
-          raw['workSlots'] = slots;
-          raw['status'] = 'paused';
-          await StorageService.saveActiveDriverTimer(raw);
-          await data.setActiveTimerLocal(TimerModel.fromJson(raw));
-        }
+        await _pauseLocally(active, data, auth);
         return;
       }
       final res = await ApiClient.post('/timers/${active.id}/pause');
@@ -470,7 +511,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         );
       }
     } catch (e) {
-      if (mounted) {
+      // Network dropped mid-job in field? Fallback locally so driver is NEVER blocked from taking a break!
+      if (e is! ApiException) {
+        await _pauseLocally(active, data, auth);
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
         );
@@ -486,17 +530,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     setState(() => _busy = true);
     try {
       if (active.id.startsWith('offline_')) {
-        final raw = await StorageService.getActiveDriverTimer();
-        if (raw != null) {
-          final nowIso = DateTime.now().toIso8601String();
-          final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
-          slots.add({'type': 'work', 'startTime': nowIso});
-          raw['workSlots'] = slots;
-          raw['status'] = 'running';
-          await StorageService.saveActiveDriverTimer(raw);
-          await data.setActiveTimerLocal(TimerModel.fromJson(raw));
-        }
+        await _resumeLocally(active, data, auth);
         return;
       }
       final res = await ApiClient.post('/timers/${active.id}/resume');
@@ -515,7 +549,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         );
       }
     } catch (e) {
-      if (mounted) {
+      // Network dropped mid-job in field? Resume locally so work continues seamlessly!
+      if (e is! ApiException) {
+        await _resumeLocally(active, data, auth);
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
         );
@@ -564,6 +601,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         raw['endTime'] = nowIso;
         raw['status'] = 'completed';
         raw['totalWorkMinutes'] = workedBeforeStop.inMinutes;
+        raw['totalBreakMinutes'] = breakBeforeStop.inMinutes;
         if (coords != null) {
           raw['endLat'] = coords['lat'];
           raw['endLng'] = coords['lng'];
@@ -625,7 +663,42 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
         if (mounted) await data.loadForDriver();
       }
     } catch (e) {
-      if (mounted) {
+      // Network dropped mid-job in field? Save stop locally & open offline settlement instead of blocking driver!
+      if (e is! ApiException) {
+        final raw = await StorageService.getActiveDriverTimer() ?? active.toJson();
+        final nowIso = DateTime.now().toIso8601String();
+        final slots = (raw['workSlots'] as List<dynamic>? ?? []).map((s) => Map<String, dynamic>.from(s as Map)).toList();
+        if (slots.isNotEmpty && slots.last['endTime'] == null) slots.last['endTime'] = nowIso;
+        raw['id'] = 'offline_${active.id}';
+        raw['clientId'] = active.id;
+        raw['workSlots'] = slots;
+        raw['endTime'] = nowIso;
+        raw['status'] = 'completed';
+        raw['totalWorkMinutes'] = workedBeforeStop.inMinutes;
+        raw['totalBreakMinutes'] = breakBeforeStop.inMinutes;
+        if (coords != null) {
+          raw['endLat'] = coords['lat'];
+          raw['endLng'] = coords['lng'];
+        }
+        await OfflineSyncService.enqueue('timerSessions', raw);
+        await LocationService.stopBackgroundTracking();
+        await NotificationService.clearDriverWorkBanner();
+        await data.setActiveTimerLocal(null);
+        await _checkOffline();
+        final offlineStopped = TimerModel.fromJson(raw);
+        if (mounted) {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DriverBillSettlementScreen(
+                timerId: offlineStopped.id,
+                initialTimer: offlineStopped,
+              ),
+            ),
+          );
+          await _checkOffline();
+        }
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
         );
@@ -670,7 +743,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
     final totalMinutes = completedToday.fold<int>(
         0, (sum, t) => sum + (t.totalWorkMinutes > 0 ? t.totalWorkMinutes : (t.durationMinutes ?? 0)));
     final todayFormatted = '${totalMinutes ~/ 60}:${(totalMinutes % 60).toString().padLeft(2, '0')}';
-    final totalTrips = completedToday.fold<int>(0, (sum, t) => sum + t.tripsCount);
+    final totalTrips = completedToday
+        .where((t) => t.billingMode == 'per_trip')
+        .fold<int>(0, (sum, t) => sum + t.tripsCount);
 
     final nowIst = _now.toUtc().add(const Duration(hours: 5, minutes: 30));
     final currentClockStr = DateFormat('hh:mm a').format(nowIst);

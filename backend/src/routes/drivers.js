@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Driver, Attendance, DriverAdvance, TimerSession, RentEntry, Expense, CashHandover, Payment, CreditPart } from '../models/index.js';
+import { Driver, User, Attendance, DriverAdvance, TimerSession, RentEntry, Expense, CashHandover, Payment, CreditPart } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -89,6 +89,61 @@ export async function calculateDriverSalaryForMonth(driver, monthStr) {
     monthExpenses,
     monthCashDeposited,
     cashBalance,
+  };
+}
+
+// All-Time Running Salary & Advance Ledger per Driver (Party-style cumulative Khata!)
+export async function calculateDriverAllTimeSalary(driver) {
+  const dId = driver._id || driver.id;
+  const [allAttendance, allAdvances] = await Promise.all([
+    Attendance.find({ driverId: dId }).sort({ date: 1 }),
+    DriverAdvance.find({ driverId: dId }).sort({ date: 1 }),
+  ]);
+
+  let fullDays = 0;
+  let halfDays = 0;
+  let absentDays = 0;
+  const byMonth = new Map();
+  for (const row of allAttendance) {
+    if (row.status === 'full') fullDays += 1;
+    else if (row.status === 'half') halfDays += 1;
+    else if (row.status === 'absent') absentDays += 1;
+    const m = String(row.date || '').slice(0, 7);
+    if (m) {
+      if (!byMonth.has(m)) byMonth.set(m, { full: 0, half: 0, absent: 0 });
+      const b = byMonth.get(m);
+      if (row.status === 'full') b.full += 1;
+      else if (row.status === 'half') b.half += 1;
+      else if (row.status === 'absent') b.absent += 1;
+    }
+  }
+
+  const effectiveDays = round2(fullDays + halfDays * 0.5);
+  let totalEarned = 0;
+  if (driver.salaryType === 'daily_rate') {
+    totalEarned = Math.round(effectiveDays * Number(driver.salaryAmount || 0));
+  } else {
+    for (const [m, b] of byMonth.entries()) {
+      const { daysInMonth } = getMonthRange(m);
+      const perDay = Number(driver.salaryAmount || 0) / daysInMonth;
+      const deducted = b.absent + b.half * 0.5;
+      totalEarned += Math.round(Math.max(0, Number(driver.salaryAmount || 0) - deducted * perDay));
+    }
+  }
+
+  const totalAdvance = Math.round(allAdvances.reduce((s, a) => s + Number(a.amount || 0), 0));
+  const netBalance = Math.round(totalEarned - totalAdvance);
+
+  return {
+    totalAttendanceDays: allAttendance.length,
+    fullDays,
+    halfDays,
+    absentDays,
+    effectiveDays,
+    totalEarned,
+    totalAdvance,
+    netBalance, // >0: मालिक को देना बाकी, <0: ड्राइवर ने ज़्यादा उपाड़ लिया है
+    monthsWorked: byMonth.size,
   };
 }
 
@@ -325,6 +380,7 @@ router.put(
     const existing = await Driver.findById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Driver not found' });
     const data = driverSchema.partial().parse(req.body);
+    if (data.assignedVehicleId === '') data.assignedVehicleId = null;
     const updated = await Driver.findByIdAndUpdate(req.params.id, data, { new: true });
     await logAudit({
       user: req.user,
@@ -395,6 +451,7 @@ router.post(
 router.get(
   '/attendance/calendar',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const month = req.query.month || currentMonthStr();
     const { start, end, daysInMonth } = getMonthRange(month);
@@ -438,14 +495,26 @@ router.get(
 router.get(
   '/salary-summary',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const month = req.query.month || currentMonthStr();
     const drivers = await Driver.find({ isActive: true }).sort({ name: 1 });
-    const summaries = await Promise.all(drivers.map((d) => calculateDriverSalaryForMonth(d, month)));
+    const summaries = await Promise.all(
+      drivers.map(async (d) => {
+        const [monthly, allTime] = await Promise.all([
+          calculateDriverSalaryForMonth(d, month),
+          calculateDriverAllTimeSalary(d),
+        ]);
+        return { ...monthly, allTime };
+      })
+    );
     const totals = {
       totalGrossEarned: round2(summaries.reduce((s, x) => s + x.grossEarned, 0)),
       totalAdvance: round2(summaries.reduce((s, x) => s + x.totalAdvance, 0)),
       totalNetPayable: round2(summaries.reduce((s, x) => s + Math.max(0, x.netPayable), 0)),
+      allTimeEarned: round2(summaries.reduce((s, x) => s + (x.allTime?.totalEarned || 0), 0)),
+      allTimeAdvance: round2(summaries.reduce((s, x) => s + (x.allTime?.totalAdvance || 0), 0)),
+      allTimeNetPayable: round2(summaries.reduce((s, x) => s + Math.max(0, x.allTime?.netBalance || 0), 0)),
     };
     res.json({ success: true, month, totals, data: summaries });
   })
@@ -458,6 +527,9 @@ router.get(
   '/:id/day-detail',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (req.user.role === 'driver' && String(req.user.driverId) !== String(req.params.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
     const driver = await Driver.findById(req.params.id).populate('assignedVehicleId', 'name registrationNo');
     if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
 
@@ -545,16 +617,23 @@ router.get(
   '/:id/advances',
   authenticate,
   asyncHandler(async (req, res) => {
+    if (req.user.role === 'driver' && String(req.user.driverId) !== String(req.params.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
     const driver = await Driver.findById(req.params.id);
     if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
+    const isAllTime = req.query.mode === 'all_time';
     const month = req.query.month || currentMonthStr();
     const { start, end } = getMonthRange(month);
-    const advances = await DriverAdvance.find({
-      driverId: driver._id,
-      date: { $gte: start, $lte: end },
-    }).sort({ date: -1, createdAt: -1 });
-    const salary = await calculateDriverSalaryForMonth(driver, month);
-    res.json({ success: true, month, salary, advances: advances.map((a) => a.toJSON()) });
+    const advFilter = isAllTime
+      ? { driverId: driver._id }
+      : { driverId: driver._id, date: { $gte: start, $lte: end } };
+    const [advances, salary, allTime] = await Promise.all([
+      DriverAdvance.find(advFilter).sort({ date: -1, createdAt: -1 }),
+      calculateDriverSalaryForMonth(driver, month),
+      calculateDriverAllTimeSalary(driver),
+    ]);
+    res.json({ success: true, month, mode: isAllTime ? 'all_time' : 'monthly', salary, allTime, advances: advances.map((a) => a.toJSON()) });
   })
 );
 
@@ -610,6 +689,8 @@ router.delete(
       user: req.user,
     });
     await Driver.findByIdAndDelete(req.params.id);
+    // Deactivate any linked driver login accounts immediately so deleted driver cannot log in
+    await User.updateMany({ driverId: existing._id }, { isActive: false });
     await logAudit({
       user: req.user,
       action: 'DELETE',

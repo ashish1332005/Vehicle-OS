@@ -10,7 +10,7 @@ class RentInvoiceScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final msg = 'Invoice #${rent.id}\nParty: ${rent.partyName}\nVehicle: ${rent.vehicleName}\nDate: ${rent.date}\nWork: ${rent.quantity} ${rent.billingMode.replaceAll('_', ' ')} x Rs.${rent.rate}\nTotal: Rs.${rent.totalAmount.toStringAsFixed(2)}';
+    final msg = 'Invoice #${rent.id}\nParty: ${rent.partyName}\nVehicle: ${rent.vehicleName}\nDate: ${rent.date}\nWork: ${rent.formattedWorkSummary}\nTotal: Rs.${rent.totalAmount.toStringAsFixed(0)}';
 
     return Scaffold(
       appBar: AppBar(title: Text('इनवॉइस #${rent.id}')),
@@ -31,7 +31,7 @@ class RentInvoiceScreen extends StatelessWidget {
                 if (rent.partyVillage != null) Text('गाँव: ${rent.partyVillage}'),
                 const SizedBox(height: 12),
                 Text('वाहन: ${rent.vehicleName} (${rent.registrationNo ?? ""})'),
-                Text('विवरण: ${rent.quantity} ${rent.billingMode.replaceAll('_', ' ')} × ₹${rent.rate}'),
+                Text('विवरण: ${rent.formattedWorkSummary}'),
                 const Divider(height: 20),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,

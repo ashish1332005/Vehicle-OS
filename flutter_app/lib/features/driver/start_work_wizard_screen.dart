@@ -63,6 +63,12 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
   void initState() {
     super.initState();
     _selectedVehicle = widget.vehicle;
+    // Always silently refresh vehicles & parties so newly added machines/renamed parties show up immediately!
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AppDataProvider>().loadForDriver().catchError((_) {});
+      }
+    });
   }
 
   String _shortVehicleLabel(VehicleModel v) {
@@ -511,7 +517,9 @@ class _StartWorkWizardScreenState extends State<StartWorkWizardScreen> {
                         children: [
                           if (villages.isNotEmpty) ...[
                             DropdownButtonFormField<String?>(
-                              value: _selectedVillageFilter,
+                              value: (_selectedVillageFilter != null && villages.contains(_selectedVillageFilter))
+                                  ? _selectedVillageFilter
+                                  : null,
                               decoration: const InputDecoration(
                                 labelText: '1. पहले गाँव चुनें (Dropdown)',
                                 prefixIcon: Icon(Icons.location_city_outlined),

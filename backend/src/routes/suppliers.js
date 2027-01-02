@@ -732,6 +732,16 @@ router.put(
     if (data.notes !== undefined) supplier.notes = data.notes || undefined;
     await supplier.save();
 
+    // Cascade renamed supplier to all linked CreditParts & Expenses so old bills show the new name everywhere
+    if (data.name !== undefined && oldData.name !== supplier.name) {
+      await CreditPart.updateMany({ supplierId: supplier._id }, { $set: { shopName: supplier.name } });
+      const linkedCps = await CreditPart.find({ supplierId: supplier._id, expenseId: { $ne: null } }).select('expenseId');
+      const expIds = linkedCps.map((c) => c.expenseId).filter(Boolean);
+      if (expIds.length > 0) {
+        await Expense.updateMany({ _id: { $in: expIds } }, { $set: { vendorName: supplier.name } });
+      }
+    }
+
     await logAudit({
       user: req.user,
       action: 'UPDATE',
@@ -991,6 +1001,8 @@ router.post(
         notes: 'खरीदी के समय भुगतान',
         createdBy: req.user.id,
       });
+      created.supplierPaymentId = supplierPayment._id;
+      await created.save();
     }
 
     await logAudit({

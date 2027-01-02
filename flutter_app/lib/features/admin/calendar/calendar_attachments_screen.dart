@@ -79,11 +79,15 @@ class _CalendarAttachmentsScreenState extends State<CalendarAttachmentsScreen> {
 
     setState(() => _uploading = true);
     try {
-      final tokenRes = await ApiClient.uploadFile(
-        file: File(picked.path),
+      final bytes = await picked.readAsBytes();
+      final tokenRes = await ApiClient.uploadBytes(
+        bytes: bytes,
+        filename: picked.name.isNotEmpty ? picked.name : 'calendar_${_selectedDate}.jpg',
         entityType: 'calendar',
         entityId: _selectedDate,
         category: 'document',
+        date: _selectedDate,
+        title: titleCtrl.text.trim().isNotEmpty ? titleCtrl.text.trim() : null,
       );
       // Reload calendar after upload
       if (tokenRes['success'] == true) {

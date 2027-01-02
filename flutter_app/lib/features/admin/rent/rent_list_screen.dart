@@ -157,7 +157,7 @@ class RentListScreen extends StatelessWidget {
                                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                                                 ),
                                                 Text(
-                                                  '${r.vehicleName} • ${r.quantity} ${r.billingMode.replaceAll('_', ' ')} × ₹${r.rate}',
+                                                  '${r.vehicleName} • ${r.formattedWorkSummary}',
                                                   style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
                                                 ),
                                                 if (r.location != null && r.location!.isNotEmpty)

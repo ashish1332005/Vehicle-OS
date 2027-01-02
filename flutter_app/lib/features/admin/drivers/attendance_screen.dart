@@ -19,6 +19,37 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   String _month = DateFormat('yyyy-MM').format(DateTime.now());
   bool _saving = false;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadDateAttendance(_selectedDate));
+  }
+
+  Future<void> _loadDateAttendance(String dateStr) async {
+    try {
+      final m = dateStr.substring(0, 7);
+      final res = await ApiClient.get('/drivers/attendance/calendar', query: {'month': m});
+      final list = res['data'] as List<dynamic>? ?? [];
+      final loaded = <String, String>{};
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        final dId = raw['driverId']?.toString();
+        final daysMap = raw['days'] as Map?;
+        final st = daysMap?[dateStr]?.toString();
+        if (dId != null && st != null && st.isNotEmpty) {
+          loaded[dId] = st;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _statuses
+            ..clear()
+            ..addAll(loaded);
+        });
+      }
+    } catch (_) {}
+  }
+
   Future<void> _pickDate() async {
     final init = DateTime.tryParse(_selectedDate) ?? DateTime.now();
     final picked = await showDatePicker(
@@ -28,10 +59,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       lastDate: DateTime.now(),
     );
     if (picked != null) {
+      final nextDate = DateFormat('yyyy-MM-dd').format(picked);
       setState(() {
-        _selectedDate = DateFormat('yyyy-MM-dd').format(picked);
+        _selectedDate = nextDate;
         _month = DateFormat('yyyy-MM').format(picked);
       });
+      await _loadDateAttendance(nextDate);
     }
   }
 
@@ -49,6 +82,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     Map<String, dynamic> days = {};
     Map<String, dynamic> summary = {};
     bool loading = true;
+    bool initialized = false;
 
     Future<void> loadCal(StateSetter setD) async {
       setD(() => loading = true);
@@ -70,7 +104,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
-          if (loading && days.isEmpty) {
+          if (!initialized) {
+            initialized = true;
             Future.microtask(() => loadCal(setD));
           }
           final dt = DateTime.tryParse('$calMonth-01') ?? DateTime.now();

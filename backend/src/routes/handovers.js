@@ -66,15 +66,17 @@ router.post(
     });
     const data = schema.parse(req.body);
     const created = await FamilyMember.create(data);
+    const safeMember = created.toJSON();
+    delete safeMember.secretPin;
     await logAudit({
       user: req.user,
       action: 'CREATE',
       entityType: 'family_member',
       entityId: created._id,
       summary: `Added family verifier ${created.name} (${created.relation})`,
-      newData: created.toJSON(),
+      newData: safeMember,
     });
-    res.status(201).json({ success: true, data: created.toJSON() });
+    res.status(201).json({ success: true, data: safeMember });
   })
 );
 

@@ -153,7 +153,11 @@ router.get(
       expFilter.driverId = driverId;
     }
 
-    const driverQuery = driverId ? { _id: driverId } : { isActive: true };
+    const driverQuery = driverId
+      ? { _id: driverId }
+      : vehicleId
+        ? { isActive: true, assignedVehicleId: vehicleId }
+        : { isActive: true };
     const [rents, expenses, vehicles, drivers, businessName] = await Promise.all([
       RentEntry.find(rentFilter),
       Expense.find(expFilter),
@@ -177,7 +181,17 @@ router.get(
     let totalDriverSalary = 0;
     for (const m of months) {
       const salaries = await Promise.all(drivers.map((d) => calculateDriverSalaryForMonth(d, m)));
-      totalDriverSalary += salaries.reduce((s, x) => s + x.grossEarned, 0);
+      const monthStart = `${m}-01`;
+      const daysInM = salaries[0]?.daysInMonth || 30;
+      const monthEnd = `${m}-${String(daysInM).padStart(2, '0')}`;
+      const effStart = from > monthStart ? from : monthStart;
+      const effEnd = to < monthEnd ? to : monthEnd;
+      const overlapDays = Math.max(
+        0,
+        Math.round((new Date(`${effEnd}T00:00:00Z`) - new Date(`${effStart}T00:00:00Z`)) / 86400000) + 1
+      );
+      const ratio = Math.min(1, overlapDays / daysInM);
+      totalDriverSalary += salaries.reduce((s, x) => s + (x.salaryType === 'fixed_monthly' ? x.grossEarned * ratio : x.grossEarned), 0);
     }
     totalDriverSalary = round2(totalDriverSalary);
     const netProfit = round2(totalRentIncome - (totalExpenses + totalDriverSalary));

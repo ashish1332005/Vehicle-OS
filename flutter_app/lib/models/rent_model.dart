@@ -43,6 +43,23 @@ class RentModel {
     this.notes,
   });
 
+  String get formattedWorkSummary {
+    if (billingMode == 'per_trip') {
+      final trips = quantity == quantity.roundToDouble() ? quantity.round().toString() : quantity.toStringAsFixed(1);
+      return '$trips फेरे @ ₹${rate.round()}';
+    }
+    if (billingMode.contains('minute') || quantity > 24) {
+      final mins = quantity.round();
+      final h = mins ~/ 60;
+      final rem = mins % 60;
+      final hrRate = (rate > 0 && rate < 100) ? (rate * 60).round() : rate.round();
+      final durStr = h > 0 ? (rem > 0 ? '$h घं $rem मि' : '$h घं') : '$rem मि';
+      return '$durStr @ ₹$hrRate/घंटा';
+    }
+    final hrs = quantity == quantity.roundToDouble() ? quantity.round().toString() : quantity.toStringAsFixed(1);
+    return '$hrs घं @ ₹${rate.round()}/घंटा';
+  }
+
   factory RentModel.fromJson(Map<String, dynamic> json) {
     return RentModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),

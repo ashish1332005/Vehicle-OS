@@ -255,7 +255,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppDataProvider>();
-    final vehicle = widget.vehicle;
+    final matchedVehs = data.vehicles.where((v) => v.id == widget.vehicle.id);
+    final vehicle = matchedVehs.isNotEmpty ? matchedVehs.first : widget.vehicle;
     final workHistory = data.rentEntries.where((r) => r.vehicleId == vehicle.id).toList();
     final expenseHistory = data.expenses.where((e) => e.vehicleId == vehicle.id).toList();
 

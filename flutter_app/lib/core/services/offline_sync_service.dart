@@ -22,6 +22,7 @@ class OfflineSyncService {
     'creditParts',
     'readings',
     'handovers',
+    'receipts',
   ];
 
   static String generateClientId() => _uuid.v4();
@@ -124,16 +125,41 @@ class OfflineSyncService {
       }
       queue['creditParts'] = parts;
 
-      // 3. Batch sync everything preserving original device timestamps!
-      await ApiClient.post('/sync/batch', body: queue);
-      await StorageService.saveOfflineQueue({
-        'timerSessions': [],
-        'rentEntries': [],
-        'expenses': [],
-        'creditParts': [],
-        'readings': [],
-        'handovers': [],
-      });
+      // 3. Snapshot clientIds we are syncing right now (so concurrent enqueue() items are never lost!)
+      final sentIdsByBucket = <String, Set<String>>{};
+      for (final b in _buckets) {
+        final items = (queue[b] as List<dynamic>? ?? []);
+        sentIdsByBucket[b] = items
+            .whereType<Map>()
+            .map((e) => e['clientId']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+      }
+
+      // 4. Batch sync everything preserving original device timestamps!
+      final res = await ApiClient.post('/sync/batch', body: queue);
+      final resultsMap = (res['results'] as Map?) ?? {};
+
+      // Keep any errored items + any new items enqueued while sync was in-flight!
+      final latestQueue = await StorageService.getOfflineQueue();
+      for (final b in _buckets) {
+        final sentIds = sentIdsByBucket[b] ?? <String>{};
+        final bucketResult = (resultsMap[b] as Map?) ?? {};
+        final erroredIds = ((bucketResult['errors'] as List<dynamic>?) ?? [])
+            .whereType<Map>()
+            .map((e) => e['clientId']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        final currentItems = (latestQueue[b] as List<dynamic>? ?? []);
+        latestQueue[b] = currentItems.where((raw) {
+          if (raw is! Map) return false;
+          final cid = raw['clientId']?.toString() ?? '';
+          if (cid.isEmpty) return false;
+          // Retain if it failed on server OR if it was newly enqueued after snapshot
+          return erroredIds.contains(cid) || !sentIds.contains(cid);
+        }).toList();
+      }
+      await StorageService.saveOfflineQueue(latestQueue);
       return true;
     } catch (_) {
       return false;

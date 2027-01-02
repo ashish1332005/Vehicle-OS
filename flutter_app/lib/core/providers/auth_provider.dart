@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../models/user_model.dart';
 import '../localization/app_strings.dart';
 import '../services/api_client.dart';
+import '../services/location_service.dart';
+import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -20,6 +22,11 @@ class AuthProvider extends ChangeNotifier {
   String? get error => _error;
 
   Future<void> init() async {
+    ApiClient.onUnauthorized = () async {
+      if (_user != null) {
+        await logout();
+      }
+    };
     _language = await StorageService.getLanguage();
     final savedUser = await StorageService.getUser();
     final token = await StorageService.getToken();
@@ -76,7 +83,13 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await StorageService.clearAuth();
+    try {
+      await LocationService.stopBackgroundTracking();
+    } catch (_) {}
+    try {
+      await NotificationService.clearDriverWorkBanner();
+    } catch (_) {}
+    await StorageService.clearAllSessionData();
     _user = null;
     _error = null;
     notifyListeners();

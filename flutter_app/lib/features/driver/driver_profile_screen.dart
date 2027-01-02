@@ -284,6 +284,7 @@ class _DriverProfileScreenState extends State<DriverProfileScreen> {
                 confirmText: s.logout,
               );
               if (ok && context.mounted) {
+                context.read<AppDataProvider>().clearAll();
                 await auth.logout();
               }
             },

@@ -28,14 +28,17 @@ const googleSchema = z.object({
   language: z.enum(['hi', 'gu', 'en']).optional(),
 });
 
+const optStr = (minLen = 1) =>
+  z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().min(minLen).optional());
+
 const createUserSchema = z.object({
   name: z.string().min(2),
-  mobile: z.string().min(10).max(15).optional(),
-  email: z.string().email().optional(),
+  mobile: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().min(10).max(15).optional()),
+  email: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().email().optional()),
   password: z.string().min(4),
   role: z.enum(['owner', 'manager', 'operator', 'driver']).default('operator'),
   language: z.enum(['hi', 'gu', 'en']).default('hi'),
-  driverId: z.string().nullable().optional(),
+  driverId: z.preprocess((v) => (v === '' ? null : v), z.string().nullable().optional()),
   fingerprintEnabled: z.boolean().optional(),
 });
 
@@ -141,15 +144,38 @@ router.post(
 router.post(
   '/google',
   asyncHandler(async (req, res) => {
-    const { googleId, email, name, language } = googleSchema.parse(req.body);
+    const tokenSchema = z.object({
+      idToken: z.string().min(20),
+      language: z.enum(['hi', 'gu', 'en']).optional(),
+    });
+    const { idToken, language } = tokenSchema.parse(req.body);
+
+    // Verify Google ID token directly with Google tokeninfo endpoint
+    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+    if (!verifyRes.ok) {
+      return res.status(401).json({ success: false, error: 'Invalid or expired Google ID token' });
+    }
+    const payload = await verifyRes.json();
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID;
+    if (expectedClientId && payload.aud !== expectedClientId) {
+      return res.status(401).json({ success: false, error: 'Google token audience mismatch' });
+    }
+    if (!payload.sub || !payload.email || payload.email_verified === 'false') {
+      return res.status(401).json({ success: false, error: 'Unverified Google account' });
+    }
+
+    const googleId = String(payload.sub);
+    const email = String(payload.email).toLowerCase();
+    const name = String(payload.name || email.split('@')[0]);
+
     let user = await User.findOne({
-      $or: [{ googleId }, { email: email.toLowerCase() }],
+      $or: [{ googleId }, { email }],
     });
     if (!user) {
       const anyOwner = await User.findOne({ role: 'owner' });
       user = await User.create({
         name,
-        email: email.toLowerCase(),
+        email,
         googleId,
         role: anyOwner ? 'operator' : 'owner',
         language: language || 'hi',
@@ -293,14 +319,14 @@ router.patch(
     }
     const schema = z.object({
       name: z.string().min(2).optional(),
-      mobile: z.string().min(10).max(15).optional(),
-      email: z.string().email().optional(),
+      mobile: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().min(10).max(15).optional()),
+      email: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().email().optional()),
       role: z.enum(['owner', 'manager', 'operator', 'driver']).optional(),
       language: z.enum(['hi', 'gu', 'en']).optional(),
-      driverId: z.string().nullable().optional(),
+      driverId: z.preprocess((v) => (v === '' ? null : v), z.string().nullable().optional()),
       fingerprintEnabled: z.boolean().optional(),
       isActive: z.boolean().optional(),
-      password: z.string().min(4).optional(),
+      password: optStr(4),
     });
     const data = schema.parse(req.body);
     const updates = { ...data };

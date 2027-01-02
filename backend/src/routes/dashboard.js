@@ -175,7 +175,7 @@ router.get(
       Expense.find({ date: dateQuery, paymentMode: { $ne: 'credit' } }).populate('vehicleId', 'name').populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
       DriverAdvance.find({ date: dateQuery }).populate('driverId', 'name').sort({ date: -1, createdAt: -1 }),
       SupplierPayment.find({ date: dateQuery }).populate('supplierId', 'name type').sort({ date: -1, createdAt: -1 }),
-      Payment.find({ date: priorQuery }).select('amount paymentMode'),
+      Payment.find({ date: priorQuery }).select('partyId amount paymentMode'),
       Expense.find({ date: priorQuery, paymentMode: { $ne: 'credit' } }).select('amount paymentMode'),
       DriverAdvance.find({ date: priorQuery }).select('amount paymentMode'),
       SupplierPayment.find({ date: priorQuery }).select('amount paymentMode'),
@@ -189,13 +189,18 @@ router.get(
 
     const toChannel = (m) => (m === 'upi' || m === 'bank' ? 'online' : 'cash');
 
+    // Ignore orphan priorPayments from deleted parties so Opening Galla balance never jumps
+    const activePartyDocsForPrior = await Party.find().select('_id');
+    const activePartyIdsForPrior = new Set(activePartyDocsForPrior.map((p) => String(p._id)));
+    const validPriorPayments = priorPayments.filter((p) => p.partyId && activePartyIdsForPrior.has(String(p.partyId)));
+
     // True brought-forward balance = base opening + all prior IN - all prior OUT before `from`
-    const priorCashIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'cash').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
+    const priorCashIn = validPriorPayments.filter((p) => toChannel(p.paymentMode) === 'cash').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
     const priorCashOut =
       priorExpenses.filter((e) => toChannel(e.paymentMode) === 'cash').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
       priorAdvances.filter((a) => toChannel(a.paymentMode) === 'cash').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0) +
       priorSupplierPayments.filter((sp) => toChannel(sp.paymentMode) === 'cash').reduce((s, sp) => s + Math.round(Number(sp.amount || 0)), 0);
-    const priorOnlineIn = priorPayments.filter((p) => toChannel(p.paymentMode) === 'online').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
+    const priorOnlineIn = validPriorPayments.filter((p) => toChannel(p.paymentMode) === 'online').reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
     const priorOnlineOut =
       priorExpenses.filter((e) => toChannel(e.paymentMode) === 'online').reduce((s, e) => s + Math.round(Number(e.amount || 0)), 0) +
       priorAdvances.filter((a) => toChannel(a.paymentMode) === 'online').reduce((s, a) => s + Math.round(Number(a.amount || 0)), 0) +
@@ -326,12 +331,13 @@ router.get(
     const filtered = modeFilter === 'all' ? allEntries : allEntries.filter((x) => x.channel === modeFilter);
 
     // Build All-Time Driver Cash Settlement Summary (Collected vs Handed Over vs Pending with Driver) + Party Due Total
-    const [activeDrivers, allCashDriverPayments, allHandoversAllTime, allDriverCashExps, allPartiesBal, allRentsBal, allPaysBal] =
+    const [activeDrivers, allCashDriverPayments, allHandoversAllTime, allDriverCashExps, allDriverCashParts, allPartiesBal, allRentsBal, allPaysBal] =
       await Promise.all([
         Driver.find({ isActive: true }).select('name mobile').sort({ name: 1 }),
         Payment.find({ collectedByDriverId: { $ne: null }, paymentMode: 'cash' }).select('collectedByDriverId amount date'),
         CashHandover.find().select('driverId amount date receiverName verifiedByBiometric verificationMethod').sort({ date: -1, createdAt: -1 }),
         Expense.find({ driverId: { $ne: null }, paymentMode: 'cash' }).select('driverId amount'),
+        CreditPart.find({ driverId: { $ne: null }, isCashPurchase: true, paymentMode: 'cash' }).select('driverId billedAmount paidNowAmount'),
         Party.find().select('_id openingBalance'),
         RentEntry.find().select('partyId totalAmount'),
         Payment.find().select('partyId amount'),
@@ -344,11 +350,17 @@ router.get(
           .filter((p) => String(p.collectedByDriverId) === did)
           .reduce((s, p) => s + Number(p.amount || 0), 0)
       );
-      const cashExp = Math.round(
+      const directCashExp = Math.round(
         allDriverCashExps
           .filter((e) => String(e.driverId) === did)
           .reduce((s, e) => s + Number(e.amount || 0), 0)
       );
+      const cashPartsExp = Math.round(
+        allDriverCashParts
+          .filter((cp) => String(cp.driverId) === did)
+          .reduce((s, cp) => s + Number(cp.paidNowAmount || cp.billedAmount || 0), 0)
+      );
+      const cashExp = directCashExp + cashPartsExp;
       const drvHandovers = allHandoversAllTime.filter((h) => String(h.driverId) === did);
       const handedOver = Math.round(drvHandovers.reduce((s, h) => s + Number(h.amount || 0), 0));
       const pendingToHandover = Math.round(collected - cashExp - handedOver);
@@ -450,9 +462,9 @@ router.get(
       Party.find().select('_id openingBalance'),
       RentEntry.find().select('partyId totalAmount'),
       Payment.find().select('partyId amount'),
-      Supplier.find({ isActive: true }).select('openingBalance'),
-      CreditPart.find({ status: 'billed' }).select('billedAmount'),
-      SupplierPayment.find().select('amount'),
+      Supplier.find({ isActive: true }).select('_id openingBalance'),
+      CreditPart.find({ status: 'billed' }).select('supplierId billedAmount'),
+      SupplierPayment.find().select('supplierId amount'),
       Driver.find({ isActive: true }),
       Vehicle.countDocuments({ status: { $ne: 'inactive' } }),
       TimerSession.countDocuments({ status: 'running' }),
@@ -484,9 +496,14 @@ router.get(
       }, 0)
     );
 
+    const activeSupplierIds = new Set(allSuppliers.map((sp) => String(sp._id)));
     const supplierOpening = allSuppliers.reduce((s, sp) => s + Number(sp.openingBalance || 0), 0);
-    const totalSupplierPurchased = allBilledParts.reduce((s, cp) => s + Number(cp.billedAmount || 0), 0);
-    const totalSupplierPaid = allSupplierPayments.reduce((s, sp) => s + Number(sp.amount || 0), 0);
+    const totalSupplierPurchased = allBilledParts
+      .filter((cp) => cp.supplierId && activeSupplierIds.has(String(cp.supplierId)))
+      .reduce((s, cp) => s + Number(cp.billedAmount || 0), 0);
+    const totalSupplierPaid = allSupplierPayments
+      .filter((sp) => sp.supplierId && activeSupplierIds.has(String(sp.supplierId)))
+      .reduce((s, sp) => s + Number(sp.amount || 0), 0);
     const totalPayableToSuppliers = round2(Math.max(0, supplierOpening + totalSupplierPurchased - totalSupplierPaid));
 
     const salarySummaries = await Promise.all(drivers.map((d) => calculateDriverSalaryForMonth(d, month)));

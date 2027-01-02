@@ -194,6 +194,8 @@ router.post(
         notes: 'खरीदी के समय भुगतान',
         createdBy: req.user.id,
       });
+      created.supplierPaymentId = supplierPayment._id;
+      await created.save();
     }
 
     await logAudit({
@@ -224,6 +226,87 @@ router.post(
       expense: expense ? expense.toJSON() : null,
       supplierPayment: supplierPayment ? supplierPayment.toJSON() : null,
     });
+  })
+);
+
+// PUT /api/credit-parts/:id - Direct Admin edit (date, amount, item, billNo, or mark cash/UPI paid)
+router.put(
+  '/:id',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await CreditPart.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: 'Credit part not found' });
+
+    const schema = z.object({
+      date: z.string().optional(),
+      itemDescription: z.string().min(1).optional(),
+      billedAmount: z.number().min(0).optional(),
+      fuelLitres: z.number().min(0).nullable().optional(),
+      billNo: z.string().nullable().optional(),
+      notes: z.string().nullable().optional(),
+      markPaidNow: z.boolean().optional(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).optional(),
+    });
+    const data = schema.parse(req.body);
+    const oldData = existing.toJSON();
+
+    if (data.date !== undefined) {
+      existing.date = data.date;
+      existing.billedDate = data.date;
+    }
+    if (data.itemDescription !== undefined) existing.itemDescription = data.itemDescription.trim();
+    if (data.billedAmount !== undefined) {
+      existing.billedAmount = round2(data.billedAmount);
+      if (existing.billedAmount > 0 && existing.status === 'pending_bill') existing.status = 'billed';
+    }
+    if (data.fuelLitres !== undefined) existing.fuelLitres = data.fuelLitres ?? undefined;
+    if (data.billNo !== undefined) existing.billNo = data.billNo || undefined;
+    if (data.notes !== undefined) existing.notes = data.notes || undefined;
+
+    // Sync linked Expense
+    if (existing.expenseId) {
+      const expUpdates = {};
+      if (data.date !== undefined) expUpdates.date = data.date;
+      if (data.billedAmount !== undefined) expUpdates.amount = existing.billedAmount;
+      if (data.fuelLitres !== undefined) expUpdates.fuelLitres = existing.fuelLitres;
+      if (data.itemDescription !== undefined) expUpdates.description = existing.itemDescription;
+      if (data.billNo !== undefined) expUpdates.billNo = existing.billNo;
+      if (Object.keys(expUpdates).length > 0) {
+        await Expense.findByIdAndUpdate(existing.expenseId, expUpdates);
+      }
+    }
+
+    // Optional: Mark previously udhaar bill as Cash/UPI Paid now
+    if (data.markPaidNow && !existing.isCashPurchase && existing.supplierId && (existing.billedAmount || 0) > 0) {
+      const mode = data.paymentMode || 'upi';
+      const sp = await SupplierPayment.create({
+        supplierId: existing.supplierId,
+        date: existing.date,
+        amount: existing.billedAmount,
+        paymentMode: mode,
+        paidByName: req.user.name || undefined,
+        referenceNo: existing.billNo || undefined,
+        notes: 'बिल भुगतान (एडमिन अपडेट)',
+        createdBy: req.user.id,
+      });
+      existing.isCashPurchase = true;
+      existing.paidNowAmount = existing.billedAmount;
+      existing.paymentMode = mode;
+      existing.supplierPaymentId = sp._id;
+    }
+
+    await existing.save();
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'credit_part',
+      entityId: existing._id,
+      summary: `Edited purchase ${existing.shopName} (${existing.itemDescription}) -> Rs.${existing.billedAmount || 0}`,
+      oldData,
+      newData: existing.toJSON(),
+    });
+    res.json({ success: true, data: existing.toJSON() });
   })
 );
 
@@ -337,7 +420,34 @@ router.delete(
       user: req.user,
     });
     if (existing.expenseId) {
-      await Expense.findByIdAndDelete(existing.expenseId);
+      const linkedExp = await Expense.findById(existing.expenseId);
+      if (linkedExp) {
+        await moveToTrash({
+          entityType: 'expense',
+          doc: linkedExp,
+          title: linkedExp.vendorName || existing.shopName,
+          subtitle: `${linkedExp.date} • लिंक्ड खरीदी खर्च`,
+          amount: linkedExp.amount,
+          date: linkedExp.date,
+          user: req.user,
+        });
+        await Expense.findByIdAndDelete(existing.expenseId);
+      }
+    }
+    if (existing.supplierPaymentId) {
+      const linkedPay = await SupplierPayment.findById(existing.supplierPaymentId);
+      if (linkedPay) {
+        await moveToTrash({
+          entityType: 'supplier_payment',
+          doc: linkedPay,
+          title: `भुगतान — ${existing.shopName}`,
+          subtitle: `${linkedPay.date} • ${linkedPay.paymentMode}`,
+          amount: linkedPay.amount,
+          date: linkedPay.date,
+          user: req.user,
+        });
+        await SupplierPayment.findByIdAndDelete(existing.supplierPaymentId);
+      }
     }
     await CreditPart.findByIdAndDelete(req.params.id);
     await logAudit({

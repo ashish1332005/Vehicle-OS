@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -146,21 +148,27 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
     bool isCash = false;
     String payMode = 'cash';
     File? billPhoto;
+    Uint8List? billPhotoBytes;
+    String? billPhotoName;
     bool scanning = false;
     String? ocrStatusMsg;
     List<Map<String, dynamic>> scannedItems = [];
     final picker = ImagePicker();
-    final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    String dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
     Future<void> pickAndScan(ImageSource src, StateSetter setD) async {
       final x = await picker.pickImage(source: src, imageQuality: 75, maxWidth: 1400);
       if (x == null) return;
-      final f = File(x.path);
+      final bytes = await x.readAsBytes();
+      final f = kIsWeb ? null : File(x.path);
       setD(() {
         billPhoto = f;
-        scanning = true;
-        ocrStatusMsg = null;
+        billPhotoBytes = bytes;
+        billPhotoName = x.name.isNotEmpty ? x.name : 'bill.jpg';
+        scanning = !kIsWeb;
+        ocrStatusMsg = kIsWeb ? 'फोटो जुड़ गई है (वेब मोड) — कृपया विवरण भरें' : null;
       });
+      if (kIsWeb || f == null) return;
       final ocr = await FuelSlipOcrService.scanSmart(f);
       setD(() {
         scanning = false;
@@ -279,11 +287,11 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                           const SizedBox(height: 4),
                           const Text('AI पर्ची पढ़ रहा है...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                         ],
-                        if (billPhoto != null) ...[
+                        if (billPhotoBytes != null) ...[
                           const SizedBox(height: 8),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: Image.file(billPhoto!, height: 120, width: double.infinity, fit: BoxFit.cover),
+                            child: Image.memory(billPhotoBytes!, height: 120, width: double.infinity, fit: BoxFit.cover),
                           ),
                         ],
                         if (ocrStatusMsg != null) ...[
@@ -363,6 +371,30 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                       ),
                     ),
                   ],
+                  const SizedBox(height: 10),
+                  // Bill Date Picker (allows backdated bills like Nov 2026!)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      final initDt = DateTime.tryParse(dateStr) ?? DateTime.now();
+                      final pickedDt = await showDatePicker(
+                        context: ctx,
+                        initialDate: initDt.isAfter(DateTime.now()) ? DateTime.now() : initDt,
+                        firstDate: DateTime(2023),
+                        lastDate: DateTime.now(),
+                      );
+                      if (pickedDt != null) {
+                        setD(() => dateStr = DateFormat('yyyy-MM-dd').format(pickedDt));
+                      }
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: '📅 बिल की तारीख (बदलने के लिए टच करें)',
+                        prefixIcon: Icon(Icons.calendar_today, size: 18),
+                      ),
+                      child: Text(dateStr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -470,55 +502,190 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
     );
 
     final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
-    if (ok == true && itemCtrl.text.trim().isNotEmpty && amt > 0) {
-      String? uploadedPhotoUrl;
-      if (billPhoto != null) {
-        try {
-          final up = await ApiClient.uploadFile(
-            file: billPhoto!,
-            entityType: 'credit_part',
-            entityId: supplierId == '__NEW__' ? 'new_shop' : supplierId,
+    if (ok == true) {
+      if (itemCtrl.text.trim().isEmpty || amt <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('कृपया सामान का विवरण और सही कुल राशि (₹) ज़रूर भरें!'),
+              backgroundColor: AppColors.danger,
+            ),
           );
-          uploadedPhotoUrl = ((up['data'] as Map?)?['url'] ?? (up['data'] as Map?)?['fileUrl'])?.toString();
-        } catch (_) {}
+        }
+        return;
       }
-      if (supplierId == '__NEW__') {
-        final shopName = newShopCtrl.text.trim();
-        if (shopName.isEmpty) return;
-        await ApiClient.post('/credit-parts', body: {
-          'date': dateStr,
-          'shopName': shopName,
-          'categoryKey': (double.tryParse(litresCtrl.text.trim()) ?? 0) > 0 ? 'fuel' : 'spare_parts',
-          if (vehId != null) 'vehicleId': vehId,
-          'itemDescription': itemCtrl.text.trim(),
-          'billedAmount': amt,
-          if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
-          if ((double.tryParse(rateCtrl.text.trim()) ?? 0) > 0) 'unitRate': double.parse(rateCtrl.text.trim()),
-          if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
-          if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
-          'isCashPurchase': isCash,
-          'paymentMode': payMode,
-          if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
-        });
-      } else {
-        await ApiClient.post('/suppliers/$supplierId/purchase', body: {
-          'date': dateStr,
-          'vehicleId': vehId,
-          'itemDescription': itemCtrl.text.trim(),
-          'billedAmount': amt,
-          if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
-          if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
-          if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
-          'isCashPurchase': isCash,
-          'paymentMode': payMode,
-          if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
-        });
+      if (supplierId == '__NEW__' && newShopCtrl.text.trim().isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('कृपया नई दुकान / पंप का नाम लिखें!'),
+              backgroundColor: AppColors.danger,
+            ),
+          );
+        }
+        return;
       }
-      await _loadAllTabs();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('बिल और फोटो सफलतापूर्वक सेव हो गए ✅'), backgroundColor: AppColors.success),
-        );
+      try {
+        String? uploadedPhotoUrl;
+        if (billPhotoBytes != null) {
+          try {
+            final up = await ApiClient.uploadBytes(
+              bytes: billPhotoBytes!,
+              filename: billPhotoName ?? 'bill.jpg',
+              entityType: 'credit_part',
+              entityId: supplierId == '__NEW__' ? 'new_shop' : supplierId,
+              date: dateStr,
+            );
+            uploadedPhotoUrl = ((up['data'] as Map?)?['url'] ?? (up['data'] as Map?)?['fileUrl'])?.toString();
+          } catch (_) {}
+        }
+        if (supplierId == '__NEW__') {
+          final shopName = newShopCtrl.text.trim();
+          await ApiClient.post('/credit-parts', body: {
+            'date': dateStr,
+            'shopName': shopName,
+            'categoryKey': (double.tryParse(litresCtrl.text.trim()) ?? 0) > 0 ? 'fuel' : 'spare_parts',
+            if (vehId != null) 'vehicleId': vehId,
+            'itemDescription': itemCtrl.text.trim(),
+            'billedAmount': amt,
+            if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
+            if ((double.tryParse(rateCtrl.text.trim()) ?? 0) > 0) 'unitRate': double.parse(rateCtrl.text.trim()),
+            if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
+            if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
+            'isCashPurchase': isCash,
+            'paymentMode': payMode,
+            if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
+          });
+        } else {
+          await ApiClient.post('/suppliers/$supplierId/purchase', body: {
+            'date': dateStr,
+            'vehicleId': vehId,
+            'itemDescription': itemCtrl.text.trim(),
+            'billedAmount': amt,
+            if ((double.tryParse(litresCtrl.text.trim()) ?? 0) > 0) 'fuelLitres': double.parse(litresCtrl.text.trim()),
+            if (billNoCtrl.text.trim().isNotEmpty) 'billNo': billNoCtrl.text.trim(),
+            if (uploadedPhotoUrl != null) 'billPhotoUrl': uploadedPhotoUrl,
+            'isCashPurchase': isCash,
+            'paymentMode': payMode,
+            if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
+          });
+        }
+        await _loadAllTabs();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('बिल और फोटो सफलतापूर्वक सेव हो गए ✅'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _editPurchaseDialog(Map<String, dynamic> p) async {
+    String dateStr = p['date']?.toString() ?? DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final itemCtrl = TextEditingController(text: p['itemDescription']?.toString() ?? '');
+    final amtCtrl = TextEditingController(text: (p['billedAmount'] ?? '').toString());
+    final billNoCtrl = TextEditingController(text: p['billNo']?.toString() ?? '');
+    bool markPaidNow = false;
+    String payMode = 'upi';
+    final alreadyPaid = p['isCashPurchase'] == true;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text('✏️ बिल सुधारें — ${p['supplierName'] ?? p['shopName'] ?? ''}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(
+                  onTap: () async {
+                    final initDt = DateTime.tryParse(dateStr) ?? DateTime.now();
+                    final pickedDt = await showDatePicker(
+                      context: ctx,
+                      initialDate: initDt.isAfter(DateTime.now()) ? DateTime.now() : initDt,
+                      firstDate: DateTime(2023),
+                      lastDate: DateTime.now(),
+                    );
+                    if (pickedDt != null) setD(() => dateStr = DateFormat('yyyy-MM-dd').format(pickedDt));
+                  },
+                  child: InputDecorator(
+                    decoration: const InputDecoration(labelText: '📅 तारीख', prefixIcon: Icon(Icons.calendar_today, size: 16)),
+                    child: Text(dateStr, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: itemCtrl, decoration: const InputDecoration(labelText: 'सामान / विवरण *')),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'कुल राशि ₹ *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: billNoCtrl, decoration: const InputDecoration(labelText: 'बिल नं.')),
+                if (!alreadyPaid) ...[
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('✅ भुगतान हो गया?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                    value: markPaidNow,
+                    onChanged: (v) => setD(() => markPaidNow = v),
+                  ),
+                  if (markPaidNow)
+                    DropdownButtonFormField<String>(
+                      value: payMode,
+                      decoration: const InputDecoration(labelText: 'माध्यम'),
+                      items: const [
+                        DropdownMenuItem(value: 'upi', child: Text('UPI / PhonePe')),
+                        DropdownMenuItem(value: 'cash', child: Text('नकद (Cash)')),
+                        DropdownMenuItem(value: 'bank', child: Text('बैंक (Bank)')),
+                      ],
+                      onChanged: (v) => setD(() => payMode = v ?? 'upi'),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('सेव करें'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      try {
+        await ApiClient.put('/credit-parts/${p['id']}', body: {
+          'date': dateStr,
+          'itemDescription': itemCtrl.text.trim(),
+          'billedAmount': double.tryParse(amtCtrl.text.trim()) ?? 0,
+          'billNo': billNoCtrl.text.trim().isEmpty ? null : billNoCtrl.text.trim(),
+          if (markPaidNow) 'markPaidNow': true,
+          if (markPaidNow) 'paymentMode': payMode,
+        });
+        await _loadAllTabs();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('बिल अपडेट हो गया ✅'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
       }
     }
   }
@@ -1205,6 +1372,12 @@ class _CreditPartsScreenState extends State<CreditPartsScreen> {
                               icon: const Icon(Icons.photo_camera_back, size: 19, color: AppColors.darkNavy),
                               onPressed: () => _showBillPhoto(photoUrl),
                             ),
+                          IconButton(
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.only(left: 6),
+                            icon: const Icon(Icons.edit_outlined, size: 19, color: AppColors.darkNavy),
+                            onPressed: () => _editPurchaseDialog(Map<String, dynamic>.from(p as Map)),
+                          ),
                           IconButton(
                             constraints: const BoxConstraints(),
                             padding: const EdgeInsets.only(left: 6),

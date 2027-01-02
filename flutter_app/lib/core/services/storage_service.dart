@@ -46,6 +46,23 @@ class StorageService {
     await prefs.remove(_userKey);
   }
 
+  /// Full session cleanup on Logout (prevents data leak on shared phones between drivers/admins)
+  static Future<void> clearAllSessionData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_tokenKey);
+    await prefs.remove(_userKey);
+    await prefs.remove(_activeDriverTimerKey);
+    await prefs.remove(_offlineQueueKey);
+    await prefs.remove('offline_business_cache');
+    await prefs.remove('biometric_login_enabled');
+    await prefs.remove('biometric_identifier');
+    await prefs.remove('biometric_secret');
+    final keys = prefs.getKeys().where((k) => k.startsWith('offline_cache_')).toList();
+    for (final k in keys) {
+      await prefs.remove(k);
+    }
+  }
+
   static Future<void> saveOfflineQueue(Map<String, dynamic> queue) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_offlineQueueKey, jsonEncode(queue));

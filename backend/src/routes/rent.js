@@ -19,7 +19,7 @@ const rentItemZod = z.object({
 
 const rentSchema = z.object({
   clientId: z.string().optional(),
-  date: z.string().default(todayStr()),
+  date: z.string().default(() => todayStr()),
   vehicleId: z.string().min(1),
   partyId: z.string().min(1),
   driverId: z.string().nullable().optional(),
@@ -69,7 +69,11 @@ router.get(
     }
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
     if (req.query.partyId) filter.partyId = req.query.partyId;
-    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.user.role === 'driver') {
+      filter.driverId = req.user.driverId || '__none__';
+    } else if (req.query.driverId) {
+      filter.driverId = req.query.driverId;
+    }
 
     const docs = await RentEntry.find(filter)
       .populate('vehicleId', 'name registrationNo type')
@@ -98,6 +102,7 @@ router.get(
 router.post(
   '/',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const data = rentSchema.parse(req.body);
     let normalizedItems = [];
@@ -162,10 +167,12 @@ router.post(
 router.put(
   '/:id',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const existing = await RentEntry.findById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Rent entry not found' });
     const data = rentSchema.partial().parse(req.body);
+    if (data.driverId === '') data.driverId = null;
 
     let normalizedItems = existing.items || [];
     let originalAmount = existing.originalAmount ?? existing.totalAmount;
@@ -253,6 +260,14 @@ router.delete(
       user: req.user,
     });
     await RentEntry.findByIdAndDelete(req.params.id);
+    // Unlink/cancel any TimerSession pointing to this deleted RentEntry & reconcile party FIFO
+    await TimerSession.updateMany(
+      { rentEntryId: existing._id },
+      { $set: { rentEntryId: null, status: 'cancelled' } }
+    );
+    if (existing.partyId?._id || existing.partyId) {
+      await reconcilePartyTimers(existing.partyId._id || existing.partyId);
+    }
     await logAudit({
       user: req.user,
       action: 'DELETE',

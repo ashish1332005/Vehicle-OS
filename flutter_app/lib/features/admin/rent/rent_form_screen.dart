@@ -248,7 +248,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: [
             DropdownButtonFormField<String>(
-              value: _vehicleId,
+              value: data.vehicles.any((v) => v.id == _vehicleId) ? _vehicleId : null,
               decoration: const InputDecoration(labelText: 'वाहन चुनें (Vehicle) *'),
               items: data.vehicles
                   .map((v) => DropdownMenuItem(value: v.id, child: Text('${v.name} (${v.registrationNo})')))
@@ -265,7 +265,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: _partyId,
+              value: data.parties.any((p) => p.id == _partyId) ? _partyId : null,
               decoration: const InputDecoration(labelText: 'पार्टी / ग्राहक चुनें *'),
               items: data.parties
                   .map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayLabel, overflow: TextOverflow.ellipsis)))
@@ -274,7 +274,7 @@ class _RentFormScreenState extends State<RentFormScreen> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
-              value: _driverId,
+              value: (_driverId != null && data.drivers.any((d) => d.id == _driverId)) ? _driverId : null,
               decoration: const InputDecoration(labelText: 'ड्राइवर (वैकल्पिक)'),
               items: [
                 const DropdownMenuItem(value: null, child: Text('-- कोई नहीं --')),

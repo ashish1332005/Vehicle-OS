@@ -11,7 +11,7 @@ const router = Router();
 
 const expenseSchema = z.object({
   clientId: z.string().optional(),
-  date: z.string().default(todayStr()),
+  date: z.string().default(() => todayStr()),
   categoryKey: z.string().min(1),
   vehicleId: z.string().nullable().optional(),
   driverId: z.string().nullable().optional(),
@@ -139,7 +139,11 @@ router.get(
     }
     if (req.query.categoryKey) filter.categoryKey = req.query.categoryKey;
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
-    if (req.query.driverId) filter.driverId = req.query.driverId;
+    if (req.user.role === 'driver') {
+      filter.driverId = req.user.driverId || '__none__';
+    } else if (req.query.driverId) {
+      filter.driverId = req.query.driverId;
+    }
     if (req.query.paymentMode) filter.paymentMode = req.query.paymentMode;
 
     const [docs, categories] = await Promise.all([
@@ -262,12 +266,29 @@ router.post(
 router.put(
   '/:id',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const existing = await Expense.findById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: 'Expense not found' });
     const data = expenseSchema.partial().parse(req.body);
+    if (data.vehicleId === '') data.vehicleId = null;
+    if (data.driverId === '') data.driverId = null;
     if (data.amount != null) data.amount = round2(data.amount);
     const updated = await Expense.findByIdAndUpdate(req.params.id, data, { new: true });
+
+    // Sync linked CreditPart so Supplier Ledger & Vehicle Expenses never disagree!
+    const linkedCp = await CreditPart.findOne({ expenseId: updated._id });
+    if (linkedCp) {
+      if (data.amount != null) linkedCp.billedAmount = updated.amount;
+      if (data.date !== undefined) {
+        linkedCp.date = updated.date;
+        linkedCp.billedDate = updated.date;
+      }
+      if (data.vehicleId !== undefined) linkedCp.vehicleId = updated.vehicleId;
+      if (data.driverId !== undefined) linkedCp.driverId = updated.driverId;
+      if (data.fuelLitres !== undefined) linkedCp.fuelLitres = updated.fuelLitres;
+      await linkedCp.save();
+    }
     await logAudit({
       user: req.user,
       action: 'UPDATE',
@@ -299,6 +320,20 @@ router.delete(
       user: req.user,
     });
     await Expense.findByIdAndDelete(req.params.id);
+    // Also move any linked CreditPart to Trash so no orphaned supplier ledger bill remains
+    const linkedCp = await CreditPart.findOne({ expenseId: existing._id });
+    if (linkedCp) {
+      await moveToTrash({
+        entityType: 'credit_part',
+        doc: linkedCp,
+        title: `${linkedCp.shopName} — ${linkedCp.itemDescription}`,
+        subtitle: `${linkedCp.date} • लिंक्ड खर्च डिलीट`,
+        amount: linkedCp.billedAmount,
+        date: linkedCp.date,
+        user: req.user,
+      });
+      await CreditPart.findByIdAndDelete(linkedCp._id);
+    }
     await logAudit({
       user: req.user,
       action: 'DELETE',

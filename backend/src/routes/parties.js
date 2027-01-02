@@ -12,6 +12,13 @@ import { allocateReceiptNumberForYear } from './timers.js';
 
 const router = Router();
 
+function istDateFromIso(iso) {
+  if (!iso) return todayStr();
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return todayStr();
+  return new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 const partySchema = z.object({
   name: z.string().min(1),
   fatherName: z.string().nullable().optional(),
@@ -168,6 +175,7 @@ function formatRentQtyForDisplay(r) {
 router.get(
   '/:id/ledger',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const party = await Party.findById(req.params.id);
     if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
@@ -268,7 +276,7 @@ router.get(
       return {
         id: t.id,
         billCode: t.billCode || (t.serialNo ? `#${t.serialNo}` : ''),
-        date: String(t.startTime || '').slice(0, 10),
+        date: istDateFromIso(t.startTime),
         vehicleName: t.vehicleId?.name || 'JCB',
         driverName: t.driverId?.name || '',
         totalAmount: total,
@@ -296,7 +304,7 @@ router.get(
       return {
         id: t.id,
         billCode: t.billCode || (t.serialNo ? `#${t.serialNo}` : ''),
-        date: String(t.startTime || '').slice(0, 10),
+        date: istDateFromIso(t.startTime),
         vehicleName: t.vehicleId?.name || 'JCB',
         totalAmount: total,
         paidAmount: Math.round(Number(t.paidAmount || 0)),
@@ -318,6 +326,7 @@ router.get(
 router.get(
   '/:id/statement-pdf',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const party = await Party.findById(req.params.id);
     if (!party) return res.status(404).json({ success: false, error: 'Party not found' });
@@ -455,6 +464,16 @@ router.put(
     if (!existing) return res.status(404).json({ success: false, error: 'Party not found' });
     const data = partySchema.partial().parse(req.body);
     const updated = await Party.findByIdAndUpdate(req.params.id, data, { new: true });
+
+    // Cascade updated Party name/village/mobile to all linked TimerSessions so Driver App, Calendar & Bill PDFs stay 100% synced!
+    const timerUpdates = {};
+    if (data.name !== undefined) timerUpdates.customerName = updated.name;
+    if (data.village !== undefined) timerUpdates.customerVillage = updated.village || '';
+    if (data.mobile !== undefined) timerUpdates.customerMobile = updated.mobile || '';
+    if (Object.keys(timerUpdates).length > 0) {
+      await TimerSession.updateMany({ partyId: updated._id }, { $set: timerUpdates });
+    }
+
     await logAudit({
       user: req.user,
       action: 'UPDATE',
@@ -606,17 +625,22 @@ router.get(
   })
 );
 
-// Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO: Opening Balance FIRST, then oldest bills!)
+// Reconcile a party's TimerSession paidAmount/paymentStatus cleanly from all remaining Payments (FIFO: Opening Balance + Manual Rents FIRST, then oldest timer bills!)
 export async function reconcilePartyTimers(partyId) {
-  const [party, timers, payments] = await Promise.all([
+  const [party, timers, payments, allRents] = await Promise.all([
     Party.findById(partyId).select('openingBalance'),
     TimerSession.find({ partyId, status: { $in: ['completed', 'billed'] } }).sort({ startTime: 1 }),
     Payment.find({ partyId }).sort({ date: 1, createdAt: 1 }),
+    RentEntry.find({ partyId }).select('_id totalAmount'),
   ]);
   const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
-  // Clear oldest Opening Balance FIRST before applying remaining payment pool to TimerSession bills!
-  const openingBal = Math.max(0, Number(party?.openingBalance || 0));
-  let pool = Math.max(0, totalPaid - openingBal);
+  const timerRentIds = new Set(timers.map((ts) => (ts.rentEntryId ? String(ts.rentEntryId) : '')).filter(Boolean));
+  const manualRentSum = allRents
+    .filter((r) => !timerRentIds.has(String(r._id)))
+    .reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+  // Clear oldest Opening Balance + non-timer Manual Rents FIRST before applying remaining payment pool to TimerSession bills!
+  const priorObligation = Math.max(0, Number(party?.openingBalance || 0) + manualRentSum);
+  let pool = Math.max(0, totalPaid - priorObligation);
   const lastPay = payments[payments.length - 1] || null;
   for (const ts of timers) {
     const mins = ts.totalWorkMinutes || ts.durationMinutes || 0;

@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -25,7 +25,8 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   final _licExpCtrl = TextEditingController();
   final _loginPassCtrl = TextEditingController(text: '1234');
   final _picker = ImagePicker();
-  File? _photoFile;
+  Uint8List? _photoBytes;
+  String? _photoName;
   String? _existingPhotoUrl;
   String _salaryType = 'fixed_monthly';
   String? _vehicleId;
@@ -64,7 +65,15 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   Future<void> _pickPhoto(ImageSource src) async {
     try {
       final p = await _picker.pickImage(source: src, imageQuality: 70, maxWidth: 800);
-      if (p != null && mounted) setState(() => _photoFile = File(p.path));
+      if (p != null) {
+        final bytes = await p.readAsBytes();
+        if (mounted) {
+          setState(() {
+            _photoBytes = bytes;
+            _photoName = p.name.isNotEmpty ? p.name : 'driver.jpg';
+          });
+        }
+      }
     } catch (_) {}
   }
 
@@ -89,10 +98,11 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
     setState(() => _saving = true);
     try {
       String? photoUrl = _existingPhotoUrl;
-      if (_photoFile != null) {
+      if (_photoBytes != null) {
         try {
-          final up = await ApiClient.uploadFile(
-            file: _photoFile!,
+          final up = await ApiClient.uploadBytes(
+            bytes: _photoBytes!,
+            filename: _photoName ?? 'driver.jpg',
             entityType: 'driver',
             entityId: widget.driver?['id']?.toString() ?? 'new',
             category: 'driver_photo',
@@ -177,10 +187,10 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
                   CircleAvatar(
                     radius: 44,
                     backgroundColor: AppColors.primaryLight,
-                    backgroundImage: _photoFile != null
-                        ? FileImage(_photoFile!)
+                    backgroundImage: _photoBytes != null
+                        ? MemoryImage(_photoBytes!)
                         : (hasExisting ? NetworkImage(_fullPhotoUrl(_existingPhotoUrl)) as ImageProvider : null),
-                    child: (_photoFile == null && !hasExisting)
+                    child: (_photoBytes == null && !hasExisting)
                         ? const Icon(Icons.person, size: 46, color: AppColors.darkNavy)
                         : null,
                   ),

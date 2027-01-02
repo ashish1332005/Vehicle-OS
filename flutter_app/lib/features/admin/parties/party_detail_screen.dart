@@ -301,11 +301,15 @@ class _PartyDetailScreenState extends State<PartyDetailScreen> {
 
   Future<void> _setFollowUpDate() async {
     final now = DateTime.now();
-    final initial = _followUpDate != null ? (DateTime.tryParse(_followUpDate!) ?? now) : now.add(const Duration(days: 3));
+    final firstAllowed = now.subtract(const Duration(days: 1));
+    final parsed = _followUpDate != null ? DateTime.tryParse(_followUpDate!) : null;
+    final initial = (parsed != null && !parsed.isBefore(firstAllowed))
+        ? parsed
+        : now.add(const Duration(days: 3));
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: now.subtract(const Duration(days: 1)),
+      firstDate: firstAllowed,
       lastDate: now.add(const Duration(days: 365)),
     );
     if (picked == null) return;

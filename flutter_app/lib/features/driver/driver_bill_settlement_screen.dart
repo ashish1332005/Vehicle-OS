@@ -44,6 +44,7 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
   bool _loadingPreview = false;
   bool _submitting = false;
   bool _settled = false;
+  bool _userTouchedPayment = false;
   String? _listeningField; // 'name' | 'village' | 'mobile'
   String? _selectedPartyId;
 
@@ -128,7 +129,7 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
       _custVillageCtrl.text = t.customerVillage ?? '';
     }
     if (t.discountAmount > 0 && (_discountCtrl.text.trim().isEmpty || _discountCtrl.text.trim() == '0')) {
-      // Rate-based discount is already reflected via maxRate vs rate; keep flat discount 0 unless manually entered
+      _discountCtrl.text = t.discountAmount.toStringAsFixed(0);
     }
   }
 
@@ -169,7 +170,9 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
       if (tMap != null) {
         _timer = TimerModel.fromJson(Map<String, dynamic>.from(tMap));
         _hydrateCustomerFields(_timer);
-        _checkAlreadySettled(_timer!);
+        if (!_userTouchedPayment) {
+          _checkAlreadySettled(_timer!);
+        }
       }
       _businessName = res['businessName']?.toString() ?? _businessName;
       _upiId = res['upiId']?.toString() ?? _upiId;
@@ -448,6 +451,17 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
   }
 
   Future<void> _openPdf() async {
+    if (widget.timerId.startsWith('offline_')) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ऑफलाइन बिल का PDF नेट आने और सिंक होने के बाद खुलेगा ⏳'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      }
+      return;
+    }
     final token = await StorageService.getToken();
     final url =
         '${ApiConfig.apiRoot}/timers/${widget.timerId}/jcb-bill-pdf?token=${Uri.encodeComponent(token ?? '')}';
@@ -1101,7 +1115,10 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
     final selected = _paymentStatus == mode;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: () => setState(() => _paymentStatus = mode),
+      onTap: () => setState(() {
+        _userTouchedPayment = true;
+        _paymentStatus = mode;
+      }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(

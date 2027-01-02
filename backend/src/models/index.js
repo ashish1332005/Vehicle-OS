@@ -342,6 +342,7 @@ const creditPartSchema = new Schema(
     isCashPurchase: { type: Boolean, default: false },
     paidNowAmount: { type: Number, default: 0 },
     expenseId: { type: Schema.Types.ObjectId, ref: 'Expense', default: null },
+    supplierPaymentId: { type: Schema.Types.ObjectId, ref: 'SupplierPayment', default: null },
     status: { type: String, enum: ['pending_bill', 'billed', 'cancelled'], default: 'pending_bill' },
     billedAmount: Number,
     billNo: String,

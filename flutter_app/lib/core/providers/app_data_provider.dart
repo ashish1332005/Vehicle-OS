@@ -47,6 +47,24 @@ class AppDataProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void clearAll() {
+    loading = false;
+    error = null;
+    dashboardCards = {};
+    alerts = [];
+    vehicles = [];
+    parties = [];
+    drivers = [];
+    rentEntries = [];
+    expenses = [];
+    expenseCategories = [];
+    timers = [];
+    cachedActiveTimer = null;
+    creditParts = [];
+    suppliers = [];
+    notifyListeners();
+  }
+
   Future<void> loadAll() async {
     loading = true;
     error = null;

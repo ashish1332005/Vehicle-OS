@@ -25,6 +25,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
   late final TextEditingController _oilIntervalCtrl;
   late final TextEditingController _insCtrl;
   late final TextEditingController _fitCtrl;
+  late final TextEditingController _permitCtrl;
   late final TextEditingController _pucCtrl;
   String _type = 'jcb';
   String _trackingMode = 'hours';
@@ -44,6 +45,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
     _oilIntervalCtrl = TextEditingController(text: (v?.engineOilIntervalHours ?? 500).toString());
     _insCtrl = TextEditingController(text: v?.insuranceExpiry ?? '');
     _fitCtrl = TextEditingController(text: v?.fitnessExpiry ?? '');
+    _permitCtrl = TextEditingController(text: v?.permitExpiry ?? '');
     _pucCtrl = TextEditingController(text: v?.pucExpiry ?? '');
     if (v != null) {
       _type = v.type;
@@ -53,7 +55,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_nameCtrl, _regCtrl, _hoursCtrl, _kmCtrl, _hourRateCtrl, _breakerRateCtrl, _tripRateCtrl, _oilIntervalCtrl, _insCtrl, _fitCtrl, _pucCtrl]) {
+    for (final c in [_nameCtrl, _regCtrl, _hoursCtrl, _kmCtrl, _hourRateCtrl, _breakerRateCtrl, _tripRateCtrl, _oilIntervalCtrl, _insCtrl, _fitCtrl, _permitCtrl, _pucCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -76,6 +78,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
         'engineOilIntervalHours': double.tryParse(_oilIntervalCtrl.text) ?? 500,
         'insuranceExpiry': _insCtrl.text.trim().isEmpty ? null : _insCtrl.text.trim(),
         'fitnessExpiry': _fitCtrl.text.trim().isEmpty ? null : _fitCtrl.text.trim(),
+        'permitExpiry': _permitCtrl.text.trim().isEmpty ? null : _permitCtrl.text.trim(),
         'pucExpiry': _pucCtrl.text.trim().isEmpty ? null : _pucCtrl.text.trim(),
       };
       if (widget.vehicle == null) {
@@ -256,6 +259,11 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
             TextFormField(
               controller: _fitCtrl,
               decoration: const InputDecoration(labelText: 'Fitness Expiry'),
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _permitCtrl,
+              decoration: const InputDecoration(labelText: 'Permit Expiry'),
             ),
             const SizedBox(height: 10),
             TextFormField(
