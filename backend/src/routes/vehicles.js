@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking, TimerSession, Attachment, RentEntry } from '../models/index.js';
+import { Vehicle, VehicleReading, ServiceLog, Expense, VehicleBooking, TimerSession, Attachment, RentEntry, Driver } from '../models/index.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -89,6 +89,13 @@ router.get(
     const filter = {};
     if (req.query.type) filter.type = req.query.type;
     if (req.query.status) filter.status = req.query.status;
+    // Strict Driver Vehicle Allotment: if Admin allotted specific vehicles to this driver, ONLY return those!
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        filter._id = { $in: drv.allowedVehicleIds };
+      }
+    }
     const rows = await Vehicle.find(filter).sort({ createdAt: -1 });
     res.json({ success: true, count: rows.length, data: rows.map(enrichVehicle) });
   })
@@ -101,6 +108,15 @@ router.get(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const readings = await VehicleReading.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(30);
     const serviceLogs = await ServiceLog.find({ vehicleId: vehicle._id }).sort({ date: -1, createdAt: -1 }).limit(20);
     res.json({
@@ -204,6 +220,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const schema = z.object({
       clientId: z.string().optional(),
       date: z.string().default(todayStr()),
@@ -245,6 +270,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
 
     const schema = z.object({
       date: z.string().default(() => todayStr()),
@@ -279,7 +313,7 @@ router.post(
     const tr = enriched.serviceStatus.transmission;
     if (eo.isDue || eo.isUpcoming) {
       await pushNotification({
-        type: 'service_due',
+        type: 'service_alert',
         title: `🔧 इंजन ऑयल सर्विस — ${vehicle.name}`,
         message: eo.isDue
           ? `मीटर ${exactHours} hrs पहुँच गया! इंजन ऑयल सर्विस ${Math.abs(eo.hoursRemaining)} घंटे ओवरड्यू है (नियत: ${eo.nextDueAtHours} hrs)।`
@@ -290,7 +324,7 @@ router.post(
     }
     if (tr.isDue || tr.isUpcoming) {
       await pushNotification({
-        type: 'service_due',
+        type: 'service_alert',
         title: `⚙️ ट्रांसमिशन सर्विस — ${vehicle.name}`,
         message: tr.isDue
           ? `मीटर ${exactHours} hrs पहुँच गया! ट्रांसमिशन सर्विस ${Math.abs(tr.hoursRemaining)} घंटे ओवरड्यू है (नियत: ${tr.nextDueAtHours} hrs)।`
@@ -320,6 +354,15 @@ router.get(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
 
     const [readings, timers, fuelExpenses, rents] = await Promise.all([
       VehicleReading.find({ vehicleId: vehicle._id })
@@ -581,6 +624,15 @@ router.patch(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const schema = z.object({
       hoursReading: z.number().min(0),
       date: z.string().default(todayStr()),
@@ -610,6 +662,15 @@ router.get(
     const month = req.query.month || currentMonthStr();
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const readings = await VehicleReading.find({ vehicleId: vehicle._id, month }).sort({ date: 1, createdAt: 1 });
     const opening = readings.find((r) => r.readingType === 'opening') || readings[0] || null;
     const closing = [...readings].reverse().find((r) => r.readingType === 'closing') || readings[readings.length - 1] || null;
@@ -669,6 +730,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const schema = z.object({
       date: z.string().default(todayStr()),
       serviceType: z.enum(['engine_oil', 'transmission', 'general', 'tyre', 'hydraulic', 'other']),
@@ -752,6 +822,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
+    if (req.user.role === 'driver' && req.user.driverId) {
+      const drv = await Driver.findById(req.user.driverId).select('allowedVehicleIds').lean();
+      if (drv && Array.isArray(drv.allowedVehicleIds) && drv.allowedVehicleIds.length > 0) {
+        const ok = drv.allowedVehicleIds.some((vid) => String(vid) === String(vehicle._id));
+        if (!ok) {
+          return res.status(403).json({ success: false, error: 'यह गाड़ी आपको अलॉट नहीं है — मालिक से संपर्क करें।' });
+        }
+      }
+    }
     const schema = z.object({
       date: z.string().min(10),
       partyName: z.string().min(1),

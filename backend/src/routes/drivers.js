@@ -20,6 +20,7 @@ const driverSchema = z.object({
   licenseNo: z.string().nullable().optional(),
   licenseExpiry: z.string().nullable().optional(),
   assignedVehicleId: z.string().nullable().optional(),
+  allowedVehicleIds: z.array(z.string()).optional(),
   joiningDate: z.string().nullable().optional(),
   isActive: z.boolean().default(true),
   notes: z.string().nullable().optional(),
@@ -336,6 +337,7 @@ router.get(
         assignedVehicleName: d.assignedVehicleId?.name || null,
         assignedVehicleRegNo: d.assignedVehicleId?.registrationNo || null,
         assignedVehicleId: d.assignedVehicleId?.id || d.assignedVehicleId || null,
+        allowedVehicleIds: Array.isArray(d.allowedVehicleIds) ? d.allowedVehicleIds.map((x) => String(x)) : [],
         licenseAlert:
           licDays !== null && licDays <= 15
             ? { expiryDate: d.licenseExpiry, daysRemaining: licDays, expired: licDays < 0 }

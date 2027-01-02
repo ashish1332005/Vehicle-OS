@@ -563,13 +563,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
                               });
                               if (mounted) {
                                 await context.read<AppDataProvider>().loadForDriver();
-                                Navigator.pop(ctx);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('मीटर रीडिंग $hrs घंटे और फोटो सेव हो गए ✅'),
-                                    backgroundColor: AppColors.success,
-                                  ),
-                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('मीटर रीडिंग $hrs घंटे और फोटो सेव हो गए ✅'),
+                                      backgroundColor: AppColors.success,
+                                    ),
+                                  );
+                                }
                               }
                             } catch (e) {
                               if (mounted) {

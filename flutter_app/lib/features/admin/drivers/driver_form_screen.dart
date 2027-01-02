@@ -30,6 +30,7 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   String? _existingPhotoUrl;
   String _salaryType = 'fixed_monthly';
   String? _vehicleId;
+  final Set<String> _allowedVehicleIds = {};
   bool _createLogin = true;
   bool _fingerprintEnabled = true;
   bool _saving = false;
@@ -49,6 +50,12 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
       _licExpCtrl.text = d['licenseExpiry']?.toString() ?? '';
       _salaryType = d['salaryType']?.toString() ?? 'fixed_monthly';
       _vehicleId = d['assignedVehicleId']?.toString();
+      final allowed = d['allowedVehicleIds'];
+      if (allowed is List) {
+        for (final x in allowed) {
+          if (x != null && x.toString().isNotEmpty) _allowedVehicleIds.add(x.toString());
+        }
+      }
       _existingPhotoUrl = d['photoUrl']?.toString();
       _createLogin = false;
     }
@@ -121,6 +128,7 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
         'licenseNo': _licCtrl.text.trim().isEmpty ? null : _licCtrl.text.trim(),
         'licenseExpiry': _licExpCtrl.text.trim().isEmpty ? null : _licExpCtrl.text.trim(),
         'assignedVehicleId': _vehicleId,
+        'allowedVehicleIds': _allowedVehicleIds.toList(),
       };
 
       String msg;
@@ -253,12 +261,69 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
               value: vehicles.any((v) => v.id == _vehicleId) ? _vehicleId : null,
-              decoration: const InputDecoration(labelText: 'असाइन वाहन (Assigned Vehicle)'),
+              decoration: const InputDecoration(labelText: 'मुख्य असाइन वाहन (Default Vehicle)'),
               items: [
                 const DropdownMenuItem(value: null, child: Text('-- कोई नहीं --')),
                 ...vehicles.map((v) => DropdownMenuItem(value: v.id, child: Text(v.name))),
               ],
               onChanged: (v) => setState(() => _vehicleId = v),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.primaryLight,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.primaryDark),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '🚜 ड्राइवर को अलॉट गाड़ियाँ (सिर्फ़ चुनी हुई गाड़ियाँ दिखेंगी)',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.darkNavy),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _allowedVehicleIds.isEmpty
+                        ? 'कोई लॉक नहीं — अभी इस ड्राइवर को सभी गाड़ियाँ दिखेंगी। चुनने के लिए नीचे टैप करें:'
+                        : 'चुनी गई गाड़ियाँ (${_allowedVehicleIds.length}) — ड्राइवर सिर्फ़ इन्हीं में से बदल सकता है:',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: vehicles.map((v) {
+                      final sel = _allowedVehicleIds.contains(v.id);
+                      return FilterChip(
+                        label: Text(
+                          v.name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                            color: sel ? AppColors.primary : AppColors.darkNavy,
+                          ),
+                        ),
+                        selected: sel,
+                        selectedColor: AppColors.darkNavy,
+                        checkmarkColor: AppColors.primary,
+                        backgroundColor: Colors.white,
+                        onSelected: (on) {
+                          setState(() {
+                            if (on) {
+                              _allowedVehicleIds.add(v.id);
+                              _vehicleId ??= v.id;
+                            } else {
+                              _allowedVehicleIds.remove(v.id);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             TextFormField(controller: _licCtrl, decoration: const InputDecoration(labelText: 'लाइसेंस नंबर')),

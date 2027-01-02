@@ -7,6 +7,7 @@ import '../../../core/services/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/loading_view.dart';
+import '../../../models/party_model.dart';
 import '../parties/party_detail_screen.dart';
 import 'rent_form_screen.dart';
 
@@ -330,7 +331,8 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
     List<Map<String, dynamic>> clientRows = [];
     Map<String, dynamic> clientTotals = {};
 
-    Future<void> loadClient(StateSetter setS) async {
+    Future<void> loadClient(StateSetter setS, BuildContext sheetCtx) async {
+      if (!sheetCtx.mounted) return;
       setS(() => loadingClient = true);
       try {
         final res = await ApiClient.get('/rent/summary', query: {
@@ -341,7 +343,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
         clientRows = (res['rows'] as List<dynamic>? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         clientTotals = Map<String, dynamic>.from((res['totals'] as Map?) ?? {});
       } catch (_) {}
-      setS(() => loadingClient = false);
+      if (sheetCtx.mounted) setS(() => loadingClient = false);
     }
 
     bool initialized = false;
@@ -355,7 +357,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
         builder: (ctx, setS) {
           if (!initialized) {
             initialized = true;
-            Future.microtask(() => loadClient(setS));
+            Future.microtask(() => loadClient(setS, ctx));
           }
           final cAmt = (clientTotals['totalAmount'] as num?)?.round() ?? 0;
           final cPaid = (clientTotals['totalPaid'] as num?)?.round() ?? 0;
@@ -403,7 +405,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
                             if (picked != null) {
                               cFrom = DateFormat('yyyy-MM-dd').format(picked.start);
                               cTo = DateFormat('yyyy-MM-dd').format(picked.end);
-                              loadClient(setS);
+                              loadClient(setS, ctx);
                             }
                           },
                         ),
@@ -413,7 +415,7 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
                         onPressed: () {
                           cFrom = '';
                           cTo = '';
-                          loadClient(setS);
+                          loadClient(setS, ctx);
                         },
                         child: const Text('पूरा इतिहास', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
                       ),
@@ -511,11 +513,22 @@ class _RentListScreenState extends State<RentListScreen> with SingleTickerProvid
                             icon: const Icon(Icons.menu_book_outlined, size: 18),
                             label: const Text('पार्टी खाताबही खोलें', style: TextStyle(fontWeight: FontWeight.w900)),
                             onPressed: () {
+                              final allParties = context.read<AppDataProvider>().parties;
+                              final matched = allParties.where((p) => p.id == partyId);
+                              final partyObj = matched.isNotEmpty
+                                  ? matched.first
+                                  : PartyModel(
+                                      id: partyId,
+                                      name: partyName,
+                                      village: village.isNotEmpty ? village : null,
+                                      mobile: mobile.isNotEmpty ? mobile : null,
+                                      displayLabel: village.isNotEmpty ? '$partyName ($village)' : partyName,
+                                    );
                               Navigator.pop(ctx);
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) => PartyDetailScreen(partyId: partyId, partyName: partyName),
+                                  builder: (_) => PartyDetailScreen(party: partyObj),
                                 ),
                               );
                             },

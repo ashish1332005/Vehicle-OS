@@ -285,13 +285,14 @@ router.put(
       }
     }
 
-    // Optional: Mark previously udhaar bill as Full OR Partial Cash/UPI/Bank Paid now!
+    // Optional: Mark previously udhaar bill as Full OR Partial Cash/UPI/Bank Paid now (never double-pay!)
     if (data.markPaidNow && existing.supplierId && (existing.billedAmount || 0) > 0) {
       const mode = data.paymentMode || 'upi';
       const remainingToPay = Math.max(0, round2(Number(existing.billedAmount || 0) - Number(existing.paidNowAmount || 0)));
-      const payAmt = data.paidNowAmount != null
-        ? Math.min(remainingToPay || existing.billedAmount, round2(data.paidNowAmount))
-        : (remainingToPay > 0 ? remainingToPay : existing.billedAmount);
+      const payAmt =
+        remainingToPay > 0
+          ? (data.paidNowAmount != null ? Math.min(remainingToPay, round2(data.paidNowAmount)) : remainingToPay)
+          : 0;
       if (payAmt > 0) {
         const sp = await SupplierPayment.create({
           supplierId: existing.supplierId,

@@ -66,6 +66,7 @@ const driverSchema = new Schema(
     licenseNo: String,
     licenseExpiry: String,
     assignedVehicleId: { type: Schema.Types.ObjectId, ref: 'Vehicle', default: null },
+    allowedVehicleIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Vehicle' }], default: [] },
     joiningDate: String,
     isActive: { type: Boolean, default: true },
     notes: String,
