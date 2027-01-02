@@ -517,8 +517,17 @@ router.put(
     );
 
     // Permanently keep linked TimerSession + Party FIFO status 100% synced whenever Admin edits a RentEntry!
+    const oldPartyId = existing.partyId ? String(existing.partyId) : null;
+    const newPartyId = updated?.partyId ? String(updated.partyId) : null;
     const linkedTimer = await TimerSession.findOne({ rentEntryId: updated._id });
     if (linkedTimer) {
+      if (newPartyId && oldPartyId !== newPartyId) {
+        const newPartyDoc = await Party.findById(newPartyId).select('name village mobile').lean();
+        linkedTimer.partyId = updated.partyId;
+        if (newPartyDoc?.name) linkedTimer.partyName = newPartyDoc.name;
+        if (newPartyDoc?.village !== undefined) linkedTimer.partyVillage = newPartyDoc.village || undefined;
+        if (newPartyDoc?.mobile !== undefined) linkedTimer.partyMobile = newPartyDoc.mobile || undefined;
+      }
       linkedTimer.finalAmount = Math.round(Number(updated.totalAmount || 0));
       linkedTimer.discountAmount = Math.round(Number(updated.discountAmount || 0));
       if (String(updated.billingMode).includes('minute') || Number(updated.quantity || 0) > 24) {
@@ -533,8 +542,11 @@ router.put(
       if (hrRate > 0) linkedTimer.rate = hrRate;
       await linkedTimer.save();
     }
-    if (updated?.partyId) {
-      await reconcilePartyTimers(updated.partyId);
+    if (oldPartyId && oldPartyId !== newPartyId) {
+      await reconcilePartyTimers(oldPartyId);
+    }
+    if (newPartyId) {
+      await reconcilePartyTimers(newPartyId);
     }
     await logAudit({
       user: req.user,
