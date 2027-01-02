@@ -127,20 +127,22 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> with WidgetsBinding
       } else {
         _confirmPocketAction(
           title: '⏸️ ब्रेक चालू करें?',
-          message: 'क्या काम रोककर ब्रेक शुरू करना है?',
-          confirmLabel: 'हाँ, ब्रेक लें',
+          voicePrompt: 'क्या काम रोककर ब्रेक शुरू करना है?',
+          confirmText: 'हाँ, ब्रेक लें',
           confirmColor: AppColors.warning,
-          onConfirm: () => _handlePause(active),
-        );
+        ).then((ok) {
+          if (ok && mounted) _handlePause(active);
+        });
       }
     } else if (actionId == 'stop_work') {
       _confirmPocketAction(
         title: '⏹️ काम बंद करें?',
-        message: 'क्या काम पूरा हो गया है? काम बंद करके बिल स्क्रीन खुलेगी।',
-        confirmLabel: 'हाँ, काम बंद करें',
+        voicePrompt: 'क्या काम पूरा हो गया है? काम बंद करके बिल स्क्रीन खुलेगी।',
+        confirmText: 'हाँ, काम बंद करें',
         confirmColor: AppColors.danger,
-        onConfirm: () => _handleStop(active),
-      );
+      ).then((ok) {
+        if (ok && mounted) _handleStop(active);
+      });
     }
   }
 

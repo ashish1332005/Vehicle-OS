@@ -19,6 +19,15 @@ router.get(
       const owner = await User.findOne({ role: 'owner', isActive: { $ne: false } }).select('mobile').lean();
       if (owner?.mobile) map.owner_phone = owner.mobile;
     }
+    if (req.user.role === 'driver') {
+      // Drivers only need business name, UPI QR details & owner phone — never expose owner financial balances!
+      const safeKeys = ['business_name', 'business_phone', 'owner_phone', 'upi_id', 'upi_name', 'default_language'];
+      const filtered = {};
+      for (const k of safeKeys) {
+        if (map[k] !== undefined) filtered[k] = map[k];
+      }
+      return res.json({ success: true, data: filtered });
+    }
     res.json({ success: true, data: map });
   })
 );
@@ -31,7 +40,19 @@ router.put(
   asyncHandler(async (req, res) => {
     const schema = z.record(z.string(), z.union([z.string(), z.number()]));
     const updates = schema.parse(req.body);
+    const numericKeys = new Set([
+      'doc_expiry_alert_days',
+      'service_alert_buffer_hours',
+      'opening_cash_balance',
+      'opening_online_balance',
+    ]);
     for (const [key, val] of Object.entries(updates)) {
+      if (numericKeys.has(key)) {
+        const num = Number(val);
+        if (!Number.isFinite(num)) {
+          return res.status(400).json({ success: false, error: `Invalid numeric value for ${key}` });
+        }
+      }
       await Setting.findOneAndUpdate(
         { key },
         { key, value: String(val) },
@@ -48,6 +69,15 @@ router.put(
       summary: `Updated settings keys: ${Object.keys(updates).join(', ')}`,
       newData: updates,
     });
+    if (req.user.role === 'driver') {
+      // Drivers only need business name, UPI QR details & owner phone — never expose owner financial balances!
+      const safeKeys = ['business_name', 'business_phone', 'owner_phone', 'upi_id', 'upi_name', 'default_language'];
+      const filtered = {};
+      for (const k of safeKeys) {
+        if (map[k] !== undefined) filtered[k] = map[k];
+      }
+      return res.json({ success: true, data: filtered });
+    }
     res.json({ success: true, data: map });
   })
 );

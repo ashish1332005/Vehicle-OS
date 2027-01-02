@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -129,9 +131,36 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
     String? drvId;
     bool isCash = false;
     String payMode = 'cash';
-    File? billPhoto;
+    Uint8List? billPhotoBytes;
+    String? billPhotoName;
     bool scanning = false;
     final picker = ImagePicker();
+
+    Future<void> handlePick(ImageSource src, StateSetter setD) async {
+      final x = await picker.pickImage(source: src, imageQuality: 75, maxWidth: 1400);
+      if (x == null) return;
+      final bytes = await x.readAsBytes();
+      setD(() {
+        billPhotoBytes = bytes;
+        billPhotoName = x.name.isNotEmpty ? x.name : 'bill.jpg';
+        scanning = !kIsWeb;
+      });
+      if (kIsWeb) return;
+      final ocr = await FuelSlipOcrService.scanSmart(File(x.path));
+      setD(() {
+        scanning = false;
+        if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
+        if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
+        if (ocr.billNo?.isNotEmpty == true) billCtrl.text = ocr.billNo!;
+        if (ocr.vehicleHint?.isNotEmpty == true) {
+          final vh = ocr.vehicleHint!.toLowerCase();
+          final m = data.vehicles.where((v) =>
+              v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
+          if (m.isNotEmpty) vehId = m.first.id;
+        }
+        if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
+      });
+    }
 
     final ok = await showDialog<bool>(
       context: context,
@@ -150,29 +179,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                       child: OutlinedButton.icon(
                         icon: const Icon(Icons.camera_alt, size: 18),
                         label: const Text('📷 फोटो लें', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        onPressed: () async {
-                          final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 75, maxWidth: 1400);
-                          if (x == null) return;
-                          final f = File(x.path);
-                          setD(() {
-                            billPhoto = f;
-                            scanning = true;
-                          });
-                          final ocr = await FuelSlipOcrService.scanSmart(f);
-                          setD(() {
-                            scanning = false;
-                            if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
-                            if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
-                            if (ocr.billNo?.isNotEmpty == true) billCtrl.text = ocr.billNo!;
-                            if (ocr.vehicleHint?.isNotEmpty == true) {
-                              final vh = ocr.vehicleHint!.toLowerCase();
-                              final m = data.vehicles.where((v) =>
-                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
-                              if (m.isNotEmpty) vehId = m.first.id;
-                            }
-                            if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
-                          });
-                        },
+                        onPressed: () => handlePick(ImageSource.camera, setD),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -180,41 +187,36 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                       child: OutlinedButton.icon(
                         icon: const Icon(Icons.photo_library_outlined, size: 18),
                         label: const Text('🖼️ गैलरी', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        onPressed: () async {
-                          final x = await picker.pickImage(source: ImageSource.gallery, imageQuality: 75, maxWidth: 1400);
-                          if (x == null) return;
-                          final f = File(x.path);
-                          setD(() {
-                            billPhoto = f;
-                            scanning = true;
-                          });
-                          final ocr = await FuelSlipOcrService.scanSmart(f);
-                          setD(() {
-                            scanning = false;
-                            if (ocr.amount != null) amountCtrl.text = ocr.amount!.toStringAsFixed(0);
-                            if (ocr.litres != null) litresCtrl.text = ocr.litres!.toString();
-                            if (ocr.billNo?.isNotEmpty == true) billCtrl.text = ocr.billNo!;
-                            if (ocr.vehicleHint?.isNotEmpty == true) {
-                              final vh = ocr.vehicleHint!.toLowerCase();
-                              final m = data.vehicles.where((v) =>
-                                  v.registrationNo.toLowerCase().contains(vh) || v.name.toLowerCase().contains(vh));
-                              if (m.isNotEmpty) vehId = m.first.id;
-                            }
-                            if (ocr.itemsSummary?.isNotEmpty == true) itemCtrl.text = ocr.itemsSummary!;
-                          });
-                        },
+                        onPressed: () => handlePick(ImageSource.gallery, setD),
                       ),
                     ),
                   ],
                 ),
                 if (scanning) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 3)),
-                if (billPhoto != null) ...[
+                if (billPhotoBytes != null) ...[
                   const SizedBox(height: 6),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.file(billPhoto!, height: 90, width: double.infinity, fit: BoxFit.cover),
+                    child: Image.memory(billPhotoBytes!, height: 90, width: double.infinity, fit: BoxFit.cover),
                   ),
                 ],
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () async {
+                    final initDt = DateTime.tryParse(dateStr) ?? DateTime.now();
+                    final pickedDt = await showDatePicker(
+                      context: ctx,
+                      initialDate: initDt.isAfter(DateTime.now()) ? DateTime.now() : initDt,
+                      firstDate: DateTime(2023),
+                      lastDate: DateTime.now(),
+                    );
+                    if (pickedDt != null) setD(() => dateStr = DateFormat('yyyy-MM-dd').format(pickedDt));
+                  },
+                  child: InputDecorator(
+                    decoration: const InputDecoration(labelText: '📅 बिल की तारीख', prefixIcon: Icon(Icons.calendar_today, size: 16)),
+                    child: Text(dateStr, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String?>(
                   value: vehId,
@@ -302,14 +304,24 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
       ),
     );
 
-    if (ok == true && itemCtrl.text.trim().isNotEmpty && (double.tryParse(amountCtrl.text.trim()) ?? 0) > 0) {
+    if (ok == true) {
+      if (itemCtrl.text.trim().isEmpty || (double.tryParse(amountCtrl.text.trim()) ?? 0) <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सामान का नाम और सही राशि (₹) ज़रूर भरें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
       try {
         String? uploadedPhotoUrl;
-        if (billPhoto != null) {
-          final up = await ApiClient.uploadFile(
-            file: billPhoto!,
+        if (billPhotoBytes != null) {
+          final up = await ApiClient.uploadBytes(
+            bytes: billPhotoBytes!,
+            filename: billPhotoName ?? 'bill.jpg',
             entityType: 'credit_part',
             entityId: widget.supplierId,
+            date: dateStr,
           );
           uploadedPhotoUrl = ((up['data'] as Map?)?['url'] ?? (up['data'] as Map?)?['fileUrl'])?.toString();
         }
@@ -535,7 +547,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> {
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'नाम *')),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  value: type,
+                  value: _supplierTypes.any((t) => t.$1 == type) ? type : 'spare_parts',
                   decoration: const InputDecoration(labelText: 'प्रकार'),
                   items: _supplierTypes.map((t) => DropdownMenuItem(value: t.$1, child: Text(t.$2))).toList(),
                   onChanged: (v) => setD(() => type = v ?? 'spare_parts'),

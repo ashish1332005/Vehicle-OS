@@ -42,7 +42,19 @@ class AppDataProvider extends ChangeNotifier {
   }
 
   Future<void> setActiveTimerLocal(TimerModel? timer) async {
+    final prevId = cachedActiveTimer?.id;
     cachedActiveTimer = (timer != null && timer.isActive) ? timer : null;
+    if (timer != null) {
+      final idx = timers.indexWhere((t) => t.id == timer.id);
+      if (idx >= 0) {
+        timers[idx] = timer;
+      } else if (timer.isActive) {
+        timers.insert(0, timer);
+      }
+    } else if (prevId != null) {
+      // Remove stopped timer from active running list immediately so UI never shows stale running state offline!
+      timers.removeWhere((t) => t.id == prevId && t.isActive);
+    }
     await StorageService.saveActiveDriverTimer(cachedActiveTimer?.toJson());
     notifyListeners();
   }

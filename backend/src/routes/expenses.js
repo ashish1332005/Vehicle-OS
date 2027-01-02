@@ -140,7 +140,10 @@ router.get(
     if (req.query.categoryKey) filter.categoryKey = req.query.categoryKey;
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
     if (req.user.role === 'driver') {
-      filter.driverId = req.user.driverId || '__none__';
+      if (!req.user.driverId) {
+        return res.json({ success: true, summary: { count: 0, totalAmount: 0 }, clusters: [], data: [] });
+      }
+      filter.driverId = req.user.driverId;
     } else if (req.query.driverId) {
       filter.driverId = req.query.driverId;
     }

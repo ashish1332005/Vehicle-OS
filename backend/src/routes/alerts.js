@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Vehicle, Driver, CreditPart, Party, Setting } from '../models/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { getMessages } from '../config/i18n.js';
 import { daysUntil, round2 } from '../utils/helpers.js';
@@ -17,8 +17,10 @@ export async function collectAllAlerts(lang = 'hi') {
   const sMap = {};
   for (const s of settingsDocs) sMap[s.key] = s.value;
 
-  const expiryThreshold = Number(sMap.doc_expiry_alert_days || 15);
-  const serviceBuffer = Number(sMap.service_alert_buffer_hours || 25);
+  const parsedExp = Number(sMap.doc_expiry_alert_days);
+  const parsedBuf = Number(sMap.service_alert_buffer_hours);
+  const expiryThreshold = Number.isFinite(parsedExp) && parsedExp > 0 ? parsedExp : 15;
+  const serviceBuffer = Number.isFinite(parsedBuf) && parsedBuf > 0 ? parsedBuf : 25;
 
   const [vehicles, drivers, pendingParts, followUpParties] = await Promise.all([
     Vehicle.find({ status: { $ne: 'inactive' } }),
@@ -134,6 +136,7 @@ export async function collectAllAlerts(lang = 'hi') {
 router.get(
   '/',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const lang = req.query.lang || req.user.language || 'hi';
     const alerts = await collectAllAlerts(lang);

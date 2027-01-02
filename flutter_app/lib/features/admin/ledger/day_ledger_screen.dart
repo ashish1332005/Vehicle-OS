@@ -108,19 +108,35 @@ class _DayLedgerScreenState extends State<DayLedgerScreen> {
         ],
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      await ApiClient.post('/handovers/family', body: {
-        'name': nameCtrl.text.trim(),
-        'relation': relCtrl.text.trim(),
-        if (mobCtrl.text.trim().isNotEmpty) 'mobile': mobCtrl.text.trim(),
-        if (pinCtrl.text.trim().isNotEmpty) 'secretPin': pinCtrl.text.trim(),
-        'fingerprintEnabled': true,
-      });
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('परिवार सदस्य जुड़ गया!'), backgroundColor: AppColors.success),
-        );
+    if (ok == true) {
+      if (nameCtrl.text.trim().isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सदस्य का नाम लिखें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
+      try {
+        await ApiClient.post('/handovers/family', body: {
+          'name': nameCtrl.text.trim(),
+          'relation': relCtrl.text.trim(),
+          if (mobCtrl.text.trim().isNotEmpty) 'mobile': mobCtrl.text.trim(),
+          if (pinCtrl.text.trim().isNotEmpty) 'secretPin': pinCtrl.text.trim(),
+          'fingerprintEnabled': true,
+        });
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('परिवार सदस्य जुड़ गया!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
       }
     }
   }

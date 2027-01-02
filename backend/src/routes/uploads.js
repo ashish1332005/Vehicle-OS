@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { v2 as cloudinary } from 'cloudinary';
 import { env } from '../config/env.js';
 import { Attachment } from '../models/index.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { upload, inferMimeType } from '../middleware/upload.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAudit } from '../utils/audit.js';
@@ -295,6 +295,7 @@ router.post(
 router.get(
   '/calendar',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const month = req.query.month || currentMonthStr();
     const { start, end } = getMonthRange(month);
@@ -318,6 +319,7 @@ router.get(
 router.get(
   '/',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const filter = {};
     if (req.query.entityType) filter.entityType = req.query.entityType;

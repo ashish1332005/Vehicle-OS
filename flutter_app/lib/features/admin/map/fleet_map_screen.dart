@@ -50,6 +50,7 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
   @override
   void dispose() {
     _autoRefresh?.cancel();
+    _mapCtrl.dispose();
     super.dispose();
   }
 
@@ -110,10 +111,13 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
           final pts = (route['points'] as List<dynamic>? ?? []);
           if (pts.isNotEmpty) {
             final last = Map<String, dynamic>.from(pts.last as Map);
-            _mapCtrl.move(
-              LatLng((last['lat'] as num).toDouble(), (last['lng'] as num).toDouble()),
-              _mapCtrl.camera.zoom,
-            );
+            final lat = (last['lat'] as num?)?.toDouble();
+            final lng = (last['lng'] as num?)?.toDouble();
+            if (lat != null && lng != null) {
+              try {
+                _mapCtrl.move(LatLng(lat, lng), _mapCtrl.camera.zoom);
+              } catch (_) {}
+            }
           }
         }
       }
@@ -131,7 +135,16 @@ class _FleetMapScreenState extends State<FleetMapScreen> {
       final pts = (route['points'] as List<dynamic>? ?? []);
       if (pts.isNotEmpty) {
         final last = Map<String, dynamic>.from(pts.last as Map);
-        _mapCtrl.move(LatLng((last['lat'] as num).toDouble(), (last['lng'] as num).toDouble()), 14);
+        final lat = (last['lat'] as num?)?.toDouble();
+        final lng = (last['lng'] as num?)?.toDouble();
+        if (lat != null && lng != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            try {
+              _mapCtrl.move(LatLng(lat, lng), 14);
+            } catch (_) {}
+          });
+        }
       }
     } catch (e) {
       if (mounted) {

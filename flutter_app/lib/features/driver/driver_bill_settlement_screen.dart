@@ -253,8 +253,8 @@ class _DriverBillSettlementScreenState extends State<DriverBillSettlementScreen>
   }
 
   double get _totalDiscount {
-    final d = _grossAmount - _finalAmount;
-    return (d < 0 ? 0 : d).roundToDouble();
+    // Only true flat money discount counts as discount — negotiated rate (maxRate vs rate) is NOT a discount!
+    return _flatDiscount.roundToDouble();
   }
 
   double get _effectivePaid {

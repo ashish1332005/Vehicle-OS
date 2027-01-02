@@ -337,7 +337,7 @@ router.get(
         Payment.find({ collectedByDriverId: { $ne: null }, paymentMode: 'cash' }).select('collectedByDriverId amount date'),
         CashHandover.find().select('driverId amount date receiverName verifiedByBiometric verificationMethod').sort({ date: -1, createdAt: -1 }),
         Expense.find({ driverId: { $ne: null }, paymentMode: 'cash' }).select('driverId amount'),
-        CreditPart.find({ driverId: { $ne: null }, isCashPurchase: true, paymentMode: 'cash' }).select('driverId billedAmount paidNowAmount'),
+        CreditPart.find({ driverId: { $ne: null }, status: { $ne: 'cancelled' }, isCashPurchase: true, $or: [{ paymentMode: 'cash' }, { paymentMode: null }, { paymentMode: { $exists: false } }] }).select('driverId billedAmount paidNowAmount'),
         Party.find().select('_id openingBalance'),
         RentEntry.find().select('partyId totalAmount'),
         Payment.find().select('partyId amount'),

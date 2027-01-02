@@ -143,7 +143,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty && mobileCtrl.text.trim().length >= 10) {
+    if (ok == true) {
+      if (nameCtrl.text.trim().isEmpty || mobileCtrl.text.trim().length < 10) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('कृपया नाम और 10 अंकों का मोबाइल नंबर ज़रूर भरें!'),
+              backgroundColor: AppColors.danger,
+            ),
+          );
+        }
+        return;
+      }
       try {
         await ApiClient.post('/auth/users', body: {
           'name': nameCtrl.text.trim(),
@@ -182,9 +193,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         builder: (ctx, setD) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: Text('${u['name']} — लॉगिन अपडेट करें'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
               TextField(
                 controller: mobileCtrl,
                 keyboardType: TextInputType.phone,
@@ -217,6 +229,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: (v) => setD(() => fpEnabled = v),
               ),
             ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),

@@ -1419,7 +1419,10 @@ router.get(
       : '2up';
     const timerQuery = { _id: { $in: rawIds } };
     if (req.user.role === 'driver') {
-      timerQuery.driverId = req.user.driverId || '__none__';
+      if (!req.user.driverId) {
+        return res.status(403).json({ success: false, error: 'Forbidden' });
+      }
+      timerQuery.driverId = req.user.driverId;
     }
     const [docs, bizDoc] = await Promise.all([
       TimerSession.find(timerQuery)

@@ -199,6 +199,7 @@ router.delete(
 router.post(
   '/:id/readings',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
@@ -515,6 +516,7 @@ router.get(
 router.post(
   '/:id/bookings',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const vehicle = await Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, error: 'Vehicle not found' });
@@ -561,6 +563,7 @@ router.post(
 router.delete(
   '/:id/bookings/:bookingId',
   authenticate,
+  authorize('owner', 'manager', 'operator'),
   asyncHandler(async (req, res) => {
     const deleted = await VehicleBooking.findOneAndDelete({
       _id: req.params.bookingId,

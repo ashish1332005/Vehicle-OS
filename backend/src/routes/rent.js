@@ -70,7 +70,10 @@ router.get(
     if (req.query.vehicleId) filter.vehicleId = req.query.vehicleId;
     if (req.query.partyId) filter.partyId = req.query.partyId;
     if (req.user.role === 'driver') {
-      filter.driverId = req.user.driverId || '__none__';
+      if (!req.user.driverId) {
+        return res.json({ success: true, summary: { count: 0, totalAmount: 0, totalQuantity: 0 }, clusters: [], data: [] });
+      }
+      filter.driverId = req.user.driverId;
     } else if (req.query.driverId) {
       filter.driverId = req.query.driverId;
     }

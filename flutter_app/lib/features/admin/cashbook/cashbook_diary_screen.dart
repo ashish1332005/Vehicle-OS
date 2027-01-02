@@ -242,15 +242,33 @@ class _CashbookDiaryScreenState extends State<CashbookDiaryScreen> {
       ),
     );
     if (ok == true) {
-      await ApiClient.put('/settings', body: {
-        'opening_cash_balance': cashCtrl.text.trim().isEmpty ? '0' : cashCtrl.text.trim(),
-        'opening_online_balance': onlineCtrl.text.trim().isEmpty ? '0' : onlineCtrl.text.trim(),
-      });
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ओपनिंग बैलेंस अपडेट हो गया!'), backgroundColor: AppColors.success),
-        );
+      final parsedCash = double.tryParse(cashCtrl.text.trim().isEmpty ? '0' : cashCtrl.text.trim());
+      final parsedOnline = double.tryParse(onlineCtrl.text.trim().isEmpty ? '0' : onlineCtrl.text.trim());
+      if (parsedCash == null || parsedOnline == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('कृपया सही संख्या (₹) दर्ज करें!'), backgroundColor: AppColors.danger),
+          );
+        }
+        return;
+      }
+      try {
+        await ApiClient.put('/settings', body: {
+          'opening_cash_balance': parsedCash.round().toString(),
+          'opening_online_balance': parsedOnline.round().toString(),
+        });
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ओपनिंग बैलेंस अपडेट हो गया!'), backgroundColor: AppColors.success),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+          );
+        }
       }
     }
   }

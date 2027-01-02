@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import {
   RentEntry,
@@ -72,16 +73,37 @@ router.post(
     for (const ts of batch.timerSessions) {
       try {
         if (ts.clientId) {
-          const existingTs = await TimerSession.findOne({ clientId: ts.clientId });
+          let existingTs = await TimerSession.findOne({ clientId: ts.clientId });
+          if (!existingTs && mongoose.Types.ObjectId.isValid(ts.clientId)) {
+            existingTs = await TimerSession.findById(ts.clientId);
+          }
           if (existingTs) {
-            // If previously synced as unpaid and now carries offline settlement/discount, apply settlement instead of dropping!
+            const wasStillActive = existingTs.status === 'running' || existingTs.status === 'paused';
             const incomingStatus = ts.paymentStatus || 'unpaid';
-            if (
+            const needsClose = wasStillActive && Boolean(ts.endTime || ts.status === 'completed' || ts.status === 'billed');
+            const needsSettle =
               (existingTs.paymentStatus === 'unpaid' || existingTs.paymentStatus === 'due') &&
-              incomingStatus !== 'unpaid'
-            ) {
+              incomingStatus !== 'unpaid';
+
+            if (needsClose || needsSettle) {
+              if (needsClose) {
+                const slots = Array.isArray(ts.workSlots) && ts.workSlots.length > 0 ? ts.workSlots : existingTs.workSlots;
+                existingTs.workSlots = slots;
+                existingTs.endTime = ts.endTime || new Date().toISOString();
+                existingTs.totalWorkMinutes =
+                  ts.totalWorkMinutes != null ? Number(ts.totalWorkMinutes) : sumWorkSlotsMins(slots, 'work');
+                existingTs.totalBreakMinutes =
+                  ts.totalBreakMinutes != null ? Number(ts.totalBreakMinutes) : sumWorkSlotsMins(slots, 'break');
+                existingTs.durationMinutes = existingTs.totalWorkMinutes;
+                existingTs.durationHours = round2(existingTs.totalWorkMinutes / 60);
+                if (ts.endLat != null) existingTs.endLat = Number(ts.endLat);
+                if (ts.endLng != null) existingTs.endLng = Number(ts.endLng);
+                existingTs.status = incomingStatus !== 'unpaid' ? 'billed' : 'completed';
+              }
+
               const disc = Math.max(0, round2(Number(ts.discountAmount || 0)));
               const mins = existingTs.totalWorkMinutes || existingTs.durationMinutes || 0;
+              const isTrip = existingTs.billingMode === 'per_trip';
               const summary = computeBillSettlement({
                 billingMode: existingTs.billingMode,
                 durationMinutes: mins,
@@ -89,33 +111,62 @@ router.post(
                 baseRate: existingTs.rate || 0,
                 maxRate: existingTs.maxRate || existingTs.rate || 0,
                 flatDiscount: disc,
-                paymentStatus: incomingStatus,
+                paymentStatus: incomingStatus !== 'unpaid' ? incomingStatus : 'due',
                 paidAmount: Number(ts.paidAmount || 0),
                 paymentMode: ts.paidMode || null,
               });
               existingTs.discountAmount = summary.totalDiscount;
               existingTs.finalAmount = summary.finalAmount;
-              existingTs.paymentStatus = incomingStatus;
-              existingTs.paidAmount = summary.effectivePaid;
-              existingTs.paidMode = summary.paidMode;
-              existingTs.settledAt = ts.settledAt || new Date().toISOString();
+              if (incomingStatus !== 'unpaid') {
+                existingTs.paymentStatus = incomingStatus;
+                existingTs.paidAmount = summary.effectivePaid;
+                existingTs.paidMode = summary.paidMode;
+                existingTs.settledAt = ts.settledAt || new Date().toISOString();
+                existingTs.status = 'billed';
+              }
               if (ts.customerName) existingTs.customerName = ts.customerName;
               if (ts.customerMobile) existingTs.customerMobile = ts.customerMobile;
               if (ts.customerVillage) existingTs.customerVillage = ts.customerVillage;
-              await existingTs.save();
+
+              const workDate = istDateFromIso(existingTs.startTime);
               if (existingTs.rentEntryId) {
                 await RentEntry.findByIdAndUpdate(existingTs.rentEntryId, {
+                  quantity: isTrip ? existingTs.tripsCount || 1 : mins,
                   discountAmount: summary.totalDiscount,
                   totalAmount: summary.finalAmount,
                 });
+              } else if (existingTs.partyId && (isTrip || mins >= 1 || summary.finalAmount > 0)) {
+                const rent = await RentEntry.create({
+                  date: workDate,
+                  vehicleId: existingTs.vehicleId,
+                  partyId: existingTs.partyId,
+                  driverId: existingTs.driverId,
+                  billingMode: existingTs.billingMode,
+                  items: [
+                    {
+                      itemType: isTrip ? 'per_trip' : 'jcb_minute',
+                      label: isTrip ? 'Trip' : formatMinutesToHHMM(mins),
+                      quantity: isTrip ? existingTs.tripsCount || 1 : mins,
+                      rate: isTrip ? summary.effectiveRate : round2(summary.effectiveRate / 60),
+                      amount: summary.finalAmount,
+                    },
+                  ],
+                  quantity: isTrip ? existingTs.tripsCount || 1 : mins,
+                  rate: summary.effectiveRate,
+                  discountAmount: summary.totalDiscount,
+                  totalAmount: summary.finalAmount,
+                  createdBy: req.user.id,
+                });
+                existingTs.rentEntryId = rent._id;
               }
-              if (existingTs.partyId && summary.effectivePaid > 0) {
-                const payDate = istDateFromIso(existingTs.startTime);
-                const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(payDate);
+              await existingTs.save();
+
+              if (existingTs.partyId && summary.effectivePaid > 0 && needsSettle) {
+                const { receiptYear, receiptNo } = await allocateReceiptNumberForYear(workDate);
                 await Payment.create({
                   receiptYear,
                   receiptNo,
-                  date: payDate,
+                  date: workDate,
                   partyId: existingTs.partyId,
                   amount: summary.effectivePaid,
                   paymentMode: summary.paidMode || 'cash',
