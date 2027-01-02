@@ -1071,11 +1071,77 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
                             ],
                           ),
                         ),
-                        attStatus == 'full'
-                            ? StatusBadge.success(attLabel)
-                            : attStatus == 'absent'
-                                ? StatusBadge.danger(attLabel)
-                                : StatusBadge.warning(attLabel),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () async {
+                            final picked = await showDialog<String>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                title: Text('हाज़िरी बदलें ($_selectedDate)',
+                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                                content: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ElevatedButton(
+                                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.success, foregroundColor: Colors.white),
+                                        onPressed: () => Navigator.pop(ctx, 'full'),
+                                        child: const Text('✅ हाज़िर (Full Day)', style: TextStyle(fontWeight: FontWeight.w900)),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ElevatedButton(
+                                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.warning, foregroundColor: Colors.white),
+                                        onPressed: () => Navigator.pop(ctx, 'half'),
+                                        child: const Text('🟡 आधा दिन (Half Day)', style: TextStyle(fontWeight: FontWeight.w900)),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ElevatedButton(
+                                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                                        onPressed: () => Navigator.pop(ctx, 'absent'),
+                                        child: const Text('❌ अनुपस्थित (Absent)', style: TextStyle(fontWeight: FontWeight.w900)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (picked != null) {
+                              await ApiClient.post('/drivers/attendance/bulk', body: {
+                                'date': _selectedDate,
+                                'records': [
+                                  {'driverId': widget.driverId, 'status': picked}
+                                ],
+                              });
+                              await _load();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$_selectedDate की हाज़िरी अपडेट हो गई ✅'), backgroundColor: AppColors.success),
+                                );
+                              }
+                            }
+                          },
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              attStatus == 'full'
+                                  ? StatusBadge.success('$attLabel ✏️')
+                                  : attStatus == 'absent'
+                                      ? StatusBadge.danger('$attLabel ✏️')
+                                      : StatusBadge.warning('$attLabel ✏️'),
+                              const SizedBox(height: 2),
+                              const Text('बदलने को टच करें',
+                                  style: TextStyle(fontSize: 9, color: AppColors.textSecondary, fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
