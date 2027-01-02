@@ -235,14 +235,65 @@ export function computeSupplierLedger({
 /**
  * Finds an existing Supplier by case-insensitive exact name, or auto-creates one.
  */
+function normalizeNameForFuzzy(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+/**
+ * Finds an existing Supplier by exact OR strict high-confidence fuzzy name (>=84% similarity,
+ * e.g. HIMALAYA FUEL PLAZA == HIMALIYA FUEL PLAZA, preventing 1-letter OCR typos from creating duplicates
+ * while never merging genuinely different shops!).
+ */
 export async function findOrCreateSupplierByName(shopName, categoryKey = 'spare_parts') {
   const trimmed = String(shopName || '').trim();
   if (!trimmed) throw new Error('shopName is required');
 
   const existing = await Supplier.findOne({
+    isActive: { $ne: false },
     name: { $regex: new RegExp(`^${escapeRegex(trimmed)}$`, 'i') },
   });
   if (existing) return existing;
+
+  // High-confidence fuzzy match against active suppliers (prevents 1-2 letter OCR typos!)
+  const normInput = normalizeNameForFuzzy(trimmed);
+  if (normInput.length >= 5) {
+    const allActive = await Supplier.find({ isActive: { $ne: false } });
+    let best = null;
+    let bestSim = 0;
+    for (const sup of allActive) {
+      const normSup = normalizeNameForFuzzy(sup.name);
+      if (!normSup) continue;
+      const maxLen = Math.max(normInput.length, normSup.length);
+      const dist = levenshtein(normInput, normSup);
+      const sim = 1 - dist / maxLen;
+      if (sim >= 0.84 && sim > bestSim) {
+        bestSim = sim;
+        best = sup;
+      }
+    }
+    if (best) return best;
+  }
 
   return Supplier.create({
     name: trimmed,
