@@ -107,12 +107,14 @@ class LocationService {
       final LocationSettings settings = (!kIsWeb && Platform.isAndroid)
           ? AndroidSettings(
               accuracy: LocationAccuracy.bestForNavigation,
-              distanceFilter: 5,
-              intervalDuration: const Duration(seconds: 6),
+              distanceFilter: 0,
+              intervalDuration: const Duration(seconds: 10),
+              forceLocationManager: false,
               foregroundNotificationConfig: ForegroundNotificationConfig(
                 notificationTitle: 'Vehicle OS — $vehicleName',
                 notificationText: 'काम चालू है • ड्यूटी एक्टिव',
                 enableWakeLock: true,
+                setOngoing: true,
               ),
             )
           : const LocationSettings(
