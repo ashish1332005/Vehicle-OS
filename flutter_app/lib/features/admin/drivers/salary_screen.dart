@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/loading_view.dart';
 import 'driver_detail_screen.dart';
+import 'driver_khata_screen.dart';
 
 /// Complete Monthly & Daily Driver Hisab (Salary + Upad + Cash-in-Hand Reconciliation).
 class SalaryScreen extends StatefulWidget {
@@ -234,9 +235,20 @@ class _SalaryScreenState extends State<SalaryScreen> {
                                   ),
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36)),
-                                    icon: const Icon(Icons.history, size: 16),
-                                    label: const Text('उपाड़', style: TextStyle(fontSize: 12)),
-                                    onPressed: () => _showUpadHistory(driverId, driverName),
+                                    icon: const Icon(Icons.menu_book_outlined, size: 16),
+                                    label: const Text('खाताबही', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                    onPressed: () async {
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => DriverKhataScreen(
+                                            driverId: driverId,
+                                            driverName: driverName,
+                                          ),
+                                        ),
+                                      );
+                                      _load();
+                                    },
                                   ),
                                   const SizedBox(width: 6),
                                   ElevatedButton.icon(

@@ -11,6 +11,7 @@ import '../../../core/widgets/loading_view.dart';
 import '../../../core/widgets/photo_viewer_dialog.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../map/fleet_map_screen.dart';
+import 'driver_khata_screen.dart';
 
 /// Clean Table-Based Driver Day Detail Screen:
 /// 1. Calendar picker (Yellow = worked days)
@@ -954,6 +955,19 @@ class _DriverDetailScreenState extends State<DriverDetailScreen> {
       appBar: AppBar(
         title: Text(widget.driverName, style: const TextStyle(fontWeight: FontWeight.w800)),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.menu_book_outlined, color: AppColors.darkNavy, size: 18),
+            label: const Text('खाताबही', style: TextStyle(color: AppColors.darkNavy, fontWeight: FontWeight.w900, fontSize: 12)),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => DriverKhataScreen(
+                  driverId: widget.driverId,
+                  driverName: widget.driverName,
+                ),
+              ),
+            ),
+          ),
           if ((driver['mobile']?.toString() ?? '').isNotEmpty)
             IconButton(
               tooltip: 'Call Driver',

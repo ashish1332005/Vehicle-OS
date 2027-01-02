@@ -612,6 +612,190 @@ router.get(
   })
 );
 
+// GET /api/drivers/:id/khata — Complete Party-style All-Time Running Driver Khata Book (Salary + Advances + Running Balance)
+router.get(
+  '/:id/khata',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    if (req.user.role === 'driver' && String(req.user.driverId) !== String(req.params.id)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    const driver = await Driver.findById(req.params.id).populate('assignedVehicleId', 'name registrationNo');
+    if (!driver) return res.status(404).json({ success: false, error: 'Driver not found' });
+
+    const [allAttendance, allAdvances] = await Promise.all([
+      Attendance.find({ driverId: driver._id }).sort({ date: 1 }),
+      DriverAdvance.find({ driverId: driver._id }).sort({ date: 1, createdAt: 1 }),
+    ]);
+
+    const byMonth = new Map();
+    let fullDays = 0;
+    let halfDays = 0;
+    let absentDays = 0;
+    for (const row of allAttendance) {
+      if (row.status === 'full') fullDays += 1;
+      else if (row.status === 'half') halfDays += 1;
+      else if (row.status === 'absent') absentDays += 1;
+      const m = String(row.date || '').slice(0, 7);
+      if (m) {
+        if (!byMonth.has(m)) byMonth.set(m, { full: 0, half: 0, absent: 0, lastDate: row.date });
+        const b = byMonth.get(m);
+        if (row.status === 'full') b.full += 1;
+        else if (row.status === 'half') b.half += 1;
+        else if (row.status === 'absent') b.absent += 1;
+        if (row.date > b.lastDate) b.lastDate = row.date;
+      }
+    }
+
+    const events = [];
+    let totalEarned = 0;
+    const sortedMonths = Array.from(byMonth.keys()).sort();
+    for (const m of sortedMonths) {
+      const b = byMonth.get(m);
+      const { daysInMonth } = getMonthRange(m);
+      const effDays = round2(b.full + b.half * 0.5);
+      let earned = 0;
+      if (driver.salaryType === 'daily_rate') {
+        earned = Math.round(effDays * Number(driver.salaryAmount || 0));
+      } else {
+        const perDay = Number(driver.salaryAmount || 0) / daysInMonth;
+        const deducted = b.absent + b.half * 0.5;
+        earned = Math.round(Math.max(0, Number(driver.salaryAmount || 0) - deducted * perDay));
+      }
+      totalEarned += earned;
+      events.push({
+        id: `sal_${m}`,
+        entryType: 'salary',
+        month: m,
+        date: b.lastDate || `${m}-${String(daysInMonth).padStart(2, '0')}`,
+        sortOrder: 0,
+        description: `महीने की सैलरी (${m}) • Full ${b.full}${b.half > 0 ? `, Half ${b.half}` : ''}${b.absent > 0 ? `, Absent ${b.absent}` : ''}`,
+        credit: earned, // Driver earned (+)
+        debit: 0,
+      });
+    }
+
+    let totalAdvance = 0;
+    for (const a of allAdvances) {
+      const amt = Math.round(Number(a.amount || 0));
+      totalAdvance += amt;
+      const modeLabel = String(a.paymentMode || 'cash').toUpperCase();
+      events.push({
+        id: String(a._id),
+        entryType: 'advance',
+        date: a.date,
+        createdAt: a.createdAt || null,
+        sortOrder: 1,
+        paymentMode: a.paymentMode || 'cash',
+        notes: a.notes || '',
+        description: `उपाड़ / भुगतान (${modeLabel})${a.notes ? ` — ${a.notes}` : ''}`,
+        credit: 0,
+        debit: amt, // Paid to driver (-)
+      });
+    }
+
+    events.sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+    });
+
+    let running = 0;
+    const timeline = events.map((ev) => {
+      running = Math.round(running + ev.credit - ev.debit);
+      return { ...ev, runningBalance: running };
+    });
+
+    res.json({
+      success: true,
+      driver: driver.toJSON(),
+      summary: {
+        fullDays,
+        halfDays,
+        absentDays,
+        effectiveDays: round2(fullDays + halfDays * 0.5),
+        monthsWorked: sortedMonths.length,
+        totalEarned: Math.round(totalEarned),
+        totalAdvance: Math.round(totalAdvance),
+        netBalance: Math.round(totalEarned - totalAdvance),
+      },
+      timeline: timeline.reverse(),
+    });
+  })
+);
+
+// PUT /api/drivers/:id/advances/:advanceId — Full Admin Edit on Driver Advance/Salary Payment
+router.put(
+  '/:id/advances/:advanceId',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await DriverAdvance.findOne({ _id: req.params.advanceId, driverId: req.params.id });
+    if (!existing) return res.status(404).json({ success: false, error: 'Advance entry not found' });
+    const schema = z.object({
+      date: z.string().optional(),
+      amount: z.number().positive().optional(),
+      paymentMode: z.enum(['cash', 'bank', 'upi']).optional(),
+      notes: z.string().nullable().optional(),
+    });
+    const data = schema.parse(req.body);
+    const oldData = existing.toJSON();
+    if (data.date !== undefined) existing.date = data.date;
+    if (data.amount !== undefined) existing.amount = round2(data.amount);
+    if (data.paymentMode !== undefined) existing.paymentMode = data.paymentMode;
+    if (data.notes !== undefined) existing.notes = data.notes || undefined;
+    await existing.save();
+
+    await logAudit({
+      user: req.user,
+      action: 'UPDATE',
+      entityType: 'driver_advance',
+      entityId: existing._id,
+      summary: `Edited driver advance: Rs.${oldData.amount} -> Rs.${existing.amount}`,
+      oldData,
+      newData: existing.toJSON(),
+    });
+    res.json({ success: true, data: existing.toJSON() });
+  })
+);
+
+// DELETE /api/drivers/:id/advances/:advanceId — Soft-delete Driver Advance to Trash Backup
+router.delete(
+  '/:id/advances/:advanceId',
+  authenticate,
+  authorize('owner', 'manager'),
+  asyncHandler(async (req, res) => {
+    const existing = await DriverAdvance.findOne({ _id: req.params.advanceId, driverId: req.params.id });
+    if (!existing) return res.status(404).json({ success: false, error: 'Advance entry not found' });
+    const driver = await Driver.findById(req.params.id).select('name');
+    const trash = await moveToTrash({
+      entityType: 'driver_advance',
+      doc: existing,
+      title: `उपाड़ — ${driver?.name || 'Driver'}`,
+      subtitle: `${existing.date} • ${existing.paymentMode || 'cash'}${existing.notes ? ` • ${existing.notes}` : ''}`,
+      amount: existing.amount,
+      date: existing.date,
+      user: req.user,
+    });
+    await DriverAdvance.findByIdAndDelete(existing._id);
+    await logAudit({
+      user: req.user,
+      action: 'DELETE',
+      entityType: 'driver_advance',
+      entityId: existing._id,
+      summary: `Moved driver advance Rs.${existing.amount} (${driver?.name || ''}) to Trash Backup`,
+      oldData: existing.toJSON(),
+    });
+    res.json({
+      success: true,
+      message: 'Advance moved to Trash Backup',
+      trashId: String(trash._id),
+      entityType: 'driver_advance',
+      originalId: String(existing._id),
+    });
+  })
+);
+
 // GET /api/drivers/:id/advances
 router.get(
   '/:id/advances',
