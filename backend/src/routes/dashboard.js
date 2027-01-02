@@ -207,6 +207,7 @@ router.get(
     const allEntries = [];
 
     for (const p of payments) {
+      if (!p.partyId) continue; // Ignore orphan payments from already-deleted parties!
       const ch = toChannel(p.paymentMode);
       allEntries.push({
         id: `pay_${p._id}`,
